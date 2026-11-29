@@ -212,7 +212,7 @@ const CLIPPING_OVERFLOW_RE = /(?:hidden|clip|auto|scroll)/i;
  * @param {HTMLElement} anchorRootEl
  * @returns {{ left: number, top: number, right: number, bottom: number, width: number, height: number } | null}
  */
-function resolvePopupBoundaryRect(anchorRootEl) {
+export function resolvePopupBoundaryRect(anchorRootEl, { extraClipSelector = '' } = {}) {
   if (!anchorRootEl) return null;
   const winW = typeof window !== 'undefined' ? Number(window.innerWidth || 0) : 0;
   const winH = typeof window !== 'undefined' ? Number(window.innerHeight || 0) : 0;
@@ -236,7 +236,8 @@ function resolvePopupBoundaryRect(anchorRootEl) {
           cls?.contains?.('wm-multi-panel') ||
           cls?.contains?.('app-shell') ||
           cls?.contains?.('custom-scroll-host') ||
-          cls?.contains?.('custom-scroll-content')
+          cls?.contains?.('custom-scroll-content') ||
+          (extraClipSelector && cur.matches?.(extraClipSelector))
       );
       let clipsX = isShell;
       let clipsY = isShell;

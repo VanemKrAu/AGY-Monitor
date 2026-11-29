@@ -528,7 +528,7 @@ export const StepTrendChart = defineComponent({
       tooltipEl,
       defaultTipWidth: 184,
       defaultTipHeight: 46,
-      clipSelector: '.view-pane, .panel',
+      clipSelector: '.view-pane, .custom-scroll-content',
     });
     let lastPointer = null;
 

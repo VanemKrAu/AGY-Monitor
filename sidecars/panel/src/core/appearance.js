@@ -275,15 +275,7 @@ function readStyleProp(el, cs, prop) {
   return compVal ? String(compVal).trim() : '';
 }
 
-/**
- * Detect whether the active host surface is `'light'` or `'dark'`.
- * Inspects explicit Antigravity / VS Code theme classes & attributes first,
- * then actual computed surface/text luminance, then `prefers-color-scheme`.
- *
- * @param {HTMLElement | null | undefined} [targetEl]
- * @returns {'light' | 'dark'}
- */
-export function detectHostColorScheme(targetEl = null) {
+function inspectHostColorScheme(targetEl = null) {
   const doc = typeof document !== 'undefined' ? document : null;
   const win = typeof window !== 'undefined' ? window : null;
   let workbenchEl = null;
@@ -307,41 +299,41 @@ export function detectHostColorScheme(targetEl = null) {
       .trim()
       .toLowerCase();
     if (vscodeKind) {
-      if (vscodeKind.includes('light')) return 'light';
-      if (vscodeKind.includes('dark') || vscodeKind.includes('high-contrast')) return 'dark';
+      if (vscodeKind.includes('light')) return { scheme: 'light', source: 'host' };
+      if (vscodeKind.includes('dark') || vscodeKind.includes('high-contrast')) {
+        return { scheme: 'dark', source: 'host' };
+      }
     }
     const dataTheme = String(
       el.getAttribute?.('data-theme') || el.getAttribute?.('data-color-mode') || ''
     )
       .trim()
       .toLowerCase();
-    if (dataTheme === 'light' || dataTheme.endsWith('-light')) return 'light';
-    if (dataTheme === 'dark' || dataTheme.endsWith('-dark')) return 'dark';
+    if (dataTheme === 'light' || dataTheme.endsWith('-light')) {
+      return { scheme: 'light', source: 'host' };
+    }
+    if (dataTheme === 'dark' || dataTheme.endsWith('-dark')) {
+      return { scheme: 'dark', source: 'host' };
+    }
 
     const rawCls = typeof el.className === 'string' ? el.className : '';
     if (rawCls) {
       const tokens = rawCls.trim().toLowerCase().split(/\s+/);
       for (const tok of tokens) {
-        if (LIGHT_THEME_CLASSES.has(tok)) return 'light';
-        if (DARK_THEME_CLASSES.has(tok)) return 'dark';
+        if (LIGHT_THEME_CLASSES.has(tok)) return { scheme: 'light', source: 'host' };
+        if (DARK_THEME_CLASSES.has(tok)) return { scheme: 'dark', source: 'host' };
       }
     }
   }
 
-  // 2. Computed / inline surface background luminance
+  // 2. Host CSS variables & computed / inline surface background luminance
   const bgTargets = [];
   for (const el of [targetEl, doc?.body, doc?.documentElement, workbenchEl]) {
     if (el && !bgTargets.includes(el)) {
       bgTargets.push(el);
     }
   }
-  const bgProps = [
-    '--background',
-    '--card',
-    '--vscode-sideBar-background',
-    '--vscode-editor-background',
-    'backgroundColor',
-  ];
+  const hostBgVars = ['--background', '--card', '--vscode-sideBar-background', '--vscode-editor-background'];
   for (const el of bgTargets) {
     let cs = null;
     try {
@@ -349,16 +341,29 @@ export function detectHostColorScheme(targetEl = null) {
     } catch {
       cs = null;
     }
-    for (const prop of bgProps) {
+    for (const prop of hostBgVars) {
       const lum = parseCssColorLuminance(readStyleProp(el, cs, prop));
       if (lum !== null) {
-        return lum > 0.52 ? 'light' : 'dark';
+        return { scheme: lum > 0.52 ? 'light' : 'dark', source: 'host' };
+      }
+    }
+    const inlineBg = el?.style?.backgroundColor;
+    const inlineBgLum = inlineBg ? parseCssColorLuminance(inlineBg) : null;
+    if (inlineBgLum !== null) {
+      return { scheme: inlineBgLum > 0.52 ? 'light' : 'dark', source: 'host' };
+    }
+    const compBgLum = parseCssColorLuminance(cs?.backgroundColor);
+    if (compBgLum !== null) {
+      const fbBgLum = parseCssColorLuminance(readStyleProp(el, cs, '--fallback-bg'));
+      // Ignore our own base.css surface fallback so OS theme changes never lock onto fallback colors.
+      if (fbBgLum === null || Math.abs(compBgLum - fbBgLum) > 0.02) {
+        return { scheme: compBgLum > 0.52 ? 'light' : 'dark', source: 'host' };
       }
     }
   }
 
-  // 3. Computed / inline foreground text luminance
-  const fgProps = ['--foreground', '--vscode-foreground', '--vscode-editor-foreground', 'color'];
+  // 3. Host foreground CSS variables & computed / inline foreground text luminance
+  const hostFgVars = ['--foreground', '--vscode-foreground', '--vscode-editor-foreground'];
   for (const el of bgTargets) {
     let cs = null;
     try {
@@ -366,10 +371,22 @@ export function detectHostColorScheme(targetEl = null) {
     } catch {
       cs = null;
     }
-    for (const prop of fgProps) {
+    for (const prop of hostFgVars) {
       const lum = parseCssColorLuminance(readStyleProp(el, cs, prop));
       if (lum !== null) {
-        return lum < 0.48 ? 'light' : 'dark';
+        return { scheme: lum < 0.48 ? 'light' : 'dark', source: 'host' };
+      }
+    }
+    const inlineFg = el?.style?.color;
+    const inlineFgLum = inlineFg ? parseCssColorLuminance(inlineFg) : null;
+    if (inlineFgLum !== null) {
+      return { scheme: inlineFgLum < 0.48 ? 'light' : 'dark', source: 'host' };
+    }
+    const compFgLum = parseCssColorLuminance(cs?.color);
+    if (compFgLum !== null) {
+      const fbFgLum = parseCssColorLuminance(readStyleProp(el, cs, '--fallback-fg'));
+      if (fbFgLum === null || Math.abs(compFgLum - fbFgLum) > 0.02) {
+        return { scheme: compFgLum < 0.48 ? 'light' : 'dark', source: 'host' };
       }
     }
   }
@@ -377,13 +394,25 @@ export function detectHostColorScheme(targetEl = null) {
   // 4. OS media query fallback
   try {
     if (win?.matchMedia?.('(prefers-color-scheme: dark)')?.matches) {
-      return 'dark';
+      return { scheme: 'dark', source: 'os' };
     }
   } catch {
     // ignore matchMedia errors
   }
 
-  return 'light';
+  return { scheme: 'light', source: 'os' };
+}
+
+/**
+ * Detect whether the active host surface is `'light'` or `'dark'`.
+ * Inspects explicit Antigravity / VS Code theme classes & attributes first,
+ * then actual computed surface/text luminance, then `prefers-color-scheme`.
+ *
+ * @param {HTMLElement | null | undefined} [targetEl]
+ * @returns {'light' | 'dark'}
+ */
+export function detectHostColorScheme(targetEl = null) {
+  return inspectHostColorScheme(targetEl).scheme;
 }
 
 function setAttrIfChanged(el, name, value) {
@@ -444,8 +473,13 @@ export function applyAppearanceToRoot(targetEl, settings, { includeFontScale = t
   }
   setAttrIfChanged(targetEl, 'data-accent', preset.key);
 
-  const colorScheme = detectHostColorScheme(targetEl);
+  const { scheme: colorScheme, source: schemeSource } = inspectHostColorScheme(targetEl);
   setAttrIfChanged(targetEl, 'data-color-scheme', colorScheme);
+  if (schemeSource === 'host') {
+    setAttrIfChanged(targetEl, 'data-host-color-scheme', colorScheme);
+  } else {
+    removeAttrIfPresent(targetEl, 'data-host-color-scheme');
+  }
 
   const isModernUi = resolveSettingsModernUi(settings);
   if (isModernUi) {

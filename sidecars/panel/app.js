@@ -2751,15 +2751,7 @@ function readStyleProp(el, cs, prop) {
   return compVal ? String(compVal).trim() : '';
 }
 
-/**
- * Detect whether the active host surface is `'light'` or `'dark'`.
- * Inspects explicit Antigravity / VS Code theme classes & attributes first,
- * then actual computed surface/text luminance, then `prefers-color-scheme`.
- *
- * @param {HTMLElement | null | undefined} [targetEl]
- * @returns {'light' | 'dark'}
- */
-function detectHostColorScheme(targetEl = null) {
+function inspectHostColorScheme(targetEl = null) {
   const doc = typeof document !== 'undefined' ? document : null;
   const win = typeof window !== 'undefined' ? window : null;
   let workbenchEl = null;
@@ -2783,41 +2775,41 @@ function detectHostColorScheme(targetEl = null) {
       .trim()
       .toLowerCase();
     if (vscodeKind) {
-      if (vscodeKind.includes('light')) return 'light';
-      if (vscodeKind.includes('dark') || vscodeKind.includes('high-contrast')) return 'dark';
+      if (vscodeKind.includes('light')) return { scheme: 'light', source: 'host' };
+      if (vscodeKind.includes('dark') || vscodeKind.includes('high-contrast')) {
+        return { scheme: 'dark', source: 'host' };
+      }
     }
     const dataTheme = String(
       el.getAttribute?.('data-theme') || el.getAttribute?.('data-color-mode') || ''
     )
       .trim()
       .toLowerCase();
-    if (dataTheme === 'light' || dataTheme.endsWith('-light')) return 'light';
-    if (dataTheme === 'dark' || dataTheme.endsWith('-dark')) return 'dark';
+    if (dataTheme === 'light' || dataTheme.endsWith('-light')) {
+      return { scheme: 'light', source: 'host' };
+    }
+    if (dataTheme === 'dark' || dataTheme.endsWith('-dark')) {
+      return { scheme: 'dark', source: 'host' };
+    }
 
     const rawCls = typeof el.className === 'string' ? el.className : '';
     if (rawCls) {
       const tokens = rawCls.trim().toLowerCase().split(/\s+/);
       for (const tok of tokens) {
-        if (LIGHT_THEME_CLASSES.has(tok)) return 'light';
-        if (DARK_THEME_CLASSES.has(tok)) return 'dark';
+        if (LIGHT_THEME_CLASSES.has(tok)) return { scheme: 'light', source: 'host' };
+        if (DARK_THEME_CLASSES.has(tok)) return { scheme: 'dark', source: 'host' };
       }
     }
   }
 
-  // 2. Computed / inline surface background luminance
+  // 2. Host CSS variables & computed / inline surface background luminance
   const bgTargets = [];
   for (const el of [targetEl, doc?.body, doc?.documentElement, workbenchEl]) {
     if (el && !bgTargets.includes(el)) {
       bgTargets.push(el);
     }
   }
-  const bgProps = [
-    '--background',
-    '--card',
-    '--vscode-sideBar-background',
-    '--vscode-editor-background',
-    'backgroundColor',
-  ];
+  const hostBgVars = ['--background', '--card', '--vscode-sideBar-background', '--vscode-editor-background'];
   for (const el of bgTargets) {
     let cs = null;
     try {
@@ -2825,16 +2817,29 @@ function detectHostColorScheme(targetEl = null) {
     } catch {
       cs = null;
     }
-    for (const prop of bgProps) {
+    for (const prop of hostBgVars) {
       const lum = parseCssColorLuminance(readStyleProp(el, cs, prop));
       if (lum !== null) {
-        return lum > 0.52 ? 'light' : 'dark';
+        return { scheme: lum > 0.52 ? 'light' : 'dark', source: 'host' };
+      }
+    }
+    const inlineBg = el?.style?.backgroundColor;
+    const inlineBgLum = inlineBg ? parseCssColorLuminance(inlineBg) : null;
+    if (inlineBgLum !== null) {
+      return { scheme: inlineBgLum > 0.52 ? 'light' : 'dark', source: 'host' };
+    }
+    const compBgLum = parseCssColorLuminance(cs?.backgroundColor);
+    if (compBgLum !== null) {
+      const fbBgLum = parseCssColorLuminance(readStyleProp(el, cs, '--fallback-bg'));
+      // Ignore our own base.css surface fallback so OS theme changes never lock onto fallback colors.
+      if (fbBgLum === null || Math.abs(compBgLum - fbBgLum) > 0.02) {
+        return { scheme: compBgLum > 0.52 ? 'light' : 'dark', source: 'host' };
       }
     }
   }
 
-  // 3. Computed / inline foreground text luminance
-  const fgProps = ['--foreground', '--vscode-foreground', '--vscode-editor-foreground', 'color'];
+  // 3. Host foreground CSS variables & computed / inline foreground text luminance
+  const hostFgVars = ['--foreground', '--vscode-foreground', '--vscode-editor-foreground'];
   for (const el of bgTargets) {
     let cs = null;
     try {
@@ -2842,10 +2847,22 @@ function detectHostColorScheme(targetEl = null) {
     } catch {
       cs = null;
     }
-    for (const prop of fgProps) {
+    for (const prop of hostFgVars) {
       const lum = parseCssColorLuminance(readStyleProp(el, cs, prop));
       if (lum !== null) {
-        return lum < 0.48 ? 'light' : 'dark';
+        return { scheme: lum < 0.48 ? 'light' : 'dark', source: 'host' };
+      }
+    }
+    const inlineFg = el?.style?.color;
+    const inlineFgLum = inlineFg ? parseCssColorLuminance(inlineFg) : null;
+    if (inlineFgLum !== null) {
+      return { scheme: inlineFgLum < 0.48 ? 'light' : 'dark', source: 'host' };
+    }
+    const compFgLum = parseCssColorLuminance(cs?.color);
+    if (compFgLum !== null) {
+      const fbFgLum = parseCssColorLuminance(readStyleProp(el, cs, '--fallback-fg'));
+      if (fbFgLum === null || Math.abs(compFgLum - fbFgLum) > 0.02) {
+        return { scheme: compFgLum < 0.48 ? 'light' : 'dark', source: 'host' };
       }
     }
   }
@@ -2853,13 +2870,25 @@ function detectHostColorScheme(targetEl = null) {
   // 4. OS media query fallback
   try {
     if (win?.matchMedia?.('(prefers-color-scheme: dark)')?.matches) {
-      return 'dark';
+      return { scheme: 'dark', source: 'os' };
     }
   } catch {
     // ignore matchMedia errors
   }
 
-  return 'light';
+  return { scheme: 'light', source: 'os' };
+}
+
+/**
+ * Detect whether the active host surface is `'light'` or `'dark'`.
+ * Inspects explicit Antigravity / VS Code theme classes & attributes first,
+ * then actual computed surface/text luminance, then `prefers-color-scheme`.
+ *
+ * @param {HTMLElement | null | undefined} [targetEl]
+ * @returns {'light' | 'dark'}
+ */
+function detectHostColorScheme(targetEl = null) {
+  return inspectHostColorScheme(targetEl).scheme;
 }
 
 function setAttrIfChanged(el, name, value) {
@@ -2920,8 +2949,13 @@ function applyAppearanceToRoot(targetEl, settings, { includeFontScale = true } =
   }
   setAttrIfChanged(targetEl, 'data-accent', preset.key);
 
-  const colorScheme = detectHostColorScheme(targetEl);
+  const { scheme: colorScheme, source: schemeSource } = inspectHostColorScheme(targetEl);
   setAttrIfChanged(targetEl, 'data-color-scheme', colorScheme);
+  if (schemeSource === 'host') {
+    setAttrIfChanged(targetEl, 'data-host-color-scheme', colorScheme);
+  } else {
+    removeAttrIfPresent(targetEl, 'data-host-color-scheme');
+  }
 
   const isModernUi = resolveSettingsModernUi(settings);
   if (isModernUi) {
@@ -3008,7 +3042,7 @@ return { THEME_ACCENT_PRESETS, FONT_SCALE_FACTORS, PANEL_SCALE_FACTORS, normaliz
 })();
 
 // --- src/core/domPatch.js ---
-const { h, patchText, patchAttr, patchClasses, patchStyleVar, isEventInside, patchKeyedList, positionAnchoredPopup } = (() => {
+const { h, patchText, patchAttr, patchClasses, patchStyleVar, isEventInside, patchKeyedList, resolvePopupBoundaryRect, positionAnchoredPopup } = (() => {
 /**
  * @fileoverview Incremental DOM patching utilities and keyed list reconciler.
  * Prevents full innerHTML replacements and preserves active DOM element state.
@@ -3223,7 +3257,7 @@ const CLIPPING_OVERFLOW_RE = /(?:hidden|clip|auto|scroll)/i;
  * @param {HTMLElement} anchorRootEl
  * @returns {{ left: number, top: number, right: number, bottom: number, width: number, height: number } | null}
  */
-function resolvePopupBoundaryRect(anchorRootEl) {
+function resolvePopupBoundaryRect(anchorRootEl, { extraClipSelector = '' } = {}) {
   if (!anchorRootEl) return null;
   const winW = typeof window !== 'undefined' ? Number(window.innerWidth || 0) : 0;
   const winH = typeof window !== 'undefined' ? Number(window.innerHeight || 0) : 0;
@@ -3247,7 +3281,8 @@ function resolvePopupBoundaryRect(anchorRootEl) {
           cls?.contains?.('wm-multi-panel') ||
           cls?.contains?.('app-shell') ||
           cls?.contains?.('custom-scroll-host') ||
-          cls?.contains?.('custom-scroll-content')
+          cls?.contains?.('custom-scroll-content') ||
+          (extraClipSelector && cur.matches?.(extraClipSelector))
       );
       let clipsX = isShell;
       let clipsY = isShell;
@@ -3422,7 +3457,7 @@ function positionAnchoredPopup(
     }
   }
 }
-return { h, patchText, patchAttr, patchClasses, patchStyleVar, isEventInside, patchKeyedList, positionAnchoredPopup };
+return { h, patchText, patchAttr, patchClasses, patchStyleVar, isEventInside, patchKeyedList, resolvePopupBoundaryRect, positionAnchoredPopup };
 })();
 
 // --- src/core/component.js ---
@@ -13151,8 +13186,13 @@ function createFloatingChartTooltipController({
     const anchorY = hasPointer ? Number(pointer.clientY) - wrapRect.top : fallbackY;
 
     if (cachedClipRect === undefined) {
-      const clipEl = containerEl.closest?.(clipSelector) || null;
-      cachedClipRect = clipEl?.getBoundingClientRect?.() || null;
+      const intersected = resolvePopupBoundaryRect(containerEl, { extraClipSelector: clipSelector });
+      if (intersected) {
+        cachedClipRect = intersected;
+      } else {
+        const clipEl = containerEl.closest?.(clipSelector) || null;
+        cachedClipRect = clipEl?.getBoundingClientRect?.() || null;
+      }
     }
     const clipRect = cachedClipRect;
     const hasClip = Boolean(
@@ -13160,18 +13200,20 @@ function createFloatingChartTooltipController({
     );
     const minY = hasClip ? clipRect.top - wrapRect.top + 6 : -tipH - 16;
     const maxY = hasClip ? clipRect.bottom - wrapRect.top - tipH - 6 : wrapH + 16;
-
-    const maxLeft = Math.max(4, wrapW - tipW - 4);
-    let leftPx = Math.max(4, Math.min(maxLeft, anchorX - tipW / 2));
+    const minX = hasClip && clipRect.width > 0 ? Math.max(4, clipRect.left - wrapRect.left + 6) : 4;
+    const maxLeft = hasClip && clipRect.width > 0
+      ? Math.max(minX, Math.min(wrapW - tipW - 4, clipRect.right - wrapRect.left - tipW - 6))
+      : Math.max(4, wrapW - tipW - 4);
+    let leftPx = Math.max(minX, Math.min(maxLeft, anchorX - tipW / 2));
     const aboveY = anchorY - tipH - 14;
     let topPx;
 
     if (aboveY >= minY) {
       topPx = Math.min(maxY, aboveY);
-    } else if (anchorX + 16 + tipW <= wrapW - 4) {
+    } else if (anchorX + 16 + tipW <= maxLeft + tipW) {
       leftPx = anchorX + 16;
       topPx = Math.max(minY, Math.min(maxY, anchorY - tipH / 2));
-    } else if (anchorX - 16 - tipW >= 4) {
+    } else if (anchorX - 16 - tipW >= minX) {
       leftPx = anchorX - 16 - tipW;
       topPx = Math.max(minY, Math.min(maxY, anchorY - tipH / 2));
     } else {
@@ -15510,7 +15552,7 @@ const StepTrendChart = defineComponent({
       tooltipEl,
       defaultTipWidth: 184,
       defaultTipHeight: 46,
-      clipSelector: '.view-pane, .panel',
+      clipSelector: '.view-pane, .custom-scroll-content',
     });
     let lastPointer = null;
 
@@ -16016,7 +16058,7 @@ function extractContextHistory(rawSteps, currentTokens = 0) {
 
   for (let i = 0; i < steps.length; i += 1) {
     const st = steps[i];
-    if (!st) continue;
+    if (!st || st.isImageGenStep) continue;
     const isCompaction = Boolean(st.isCompactionStep);
     if (isCompaction) compactionCount += 1;
 

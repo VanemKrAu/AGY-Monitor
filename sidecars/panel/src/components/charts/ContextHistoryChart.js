@@ -47,7 +47,7 @@ export function extractContextHistory(rawSteps, currentTokens = 0) {
 
   for (let i = 0; i < steps.length; i += 1) {
     const st = steps[i];
-    if (!st) continue;
+    if (!st || st.isImageGenStep) continue;
     const isCompaction = Boolean(st.isCompactionStep);
     if (isCompaction) compactionCount += 1;
 

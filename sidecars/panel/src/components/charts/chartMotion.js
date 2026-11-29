@@ -3,7 +3,7 @@
  * for the consumption trend chart and heatmap.
  */
 
-import { patchAttr, patchClasses, patchStyleVar } from '../../core/domPatch.js';
+import { patchAttr, patchClasses, patchStyleVar, resolvePopupBoundaryRect } from '../../core/domPatch.js';
 
 export const CHART_CURVE_MORPH_MS = 240;
 
@@ -624,8 +624,13 @@ export function createFloatingChartTooltipController({
     const anchorY = hasPointer ? Number(pointer.clientY) - wrapRect.top : fallbackY;
 
     if (cachedClipRect === undefined) {
-      const clipEl = containerEl.closest?.(clipSelector) || null;
-      cachedClipRect = clipEl?.getBoundingClientRect?.() || null;
+      const intersected = resolvePopupBoundaryRect(containerEl, { extraClipSelector: clipSelector });
+      if (intersected) {
+        cachedClipRect = intersected;
+      } else {
+        const clipEl = containerEl.closest?.(clipSelector) || null;
+        cachedClipRect = clipEl?.getBoundingClientRect?.() || null;
+      }
     }
     const clipRect = cachedClipRect;
     const hasClip = Boolean(
@@ -633,18 +638,20 @@ export function createFloatingChartTooltipController({
     );
     const minY = hasClip ? clipRect.top - wrapRect.top + 6 : -tipH - 16;
     const maxY = hasClip ? clipRect.bottom - wrapRect.top - tipH - 6 : wrapH + 16;
-
-    const maxLeft = Math.max(4, wrapW - tipW - 4);
-    let leftPx = Math.max(4, Math.min(maxLeft, anchorX - tipW / 2));
+    const minX = hasClip && clipRect.width > 0 ? Math.max(4, clipRect.left - wrapRect.left + 6) : 4;
+    const maxLeft = hasClip && clipRect.width > 0
+      ? Math.max(minX, Math.min(wrapW - tipW - 4, clipRect.right - wrapRect.left - tipW - 6))
+      : Math.max(4, wrapW - tipW - 4);
+    let leftPx = Math.max(minX, Math.min(maxLeft, anchorX - tipW / 2));
     const aboveY = anchorY - tipH - 14;
     let topPx;
 
     if (aboveY >= minY) {
       topPx = Math.min(maxY, aboveY);
-    } else if (anchorX + 16 + tipW <= wrapW - 4) {
+    } else if (anchorX + 16 + tipW <= maxLeft + tipW) {
       leftPx = anchorX + 16;
       topPx = Math.max(minY, Math.min(maxY, anchorY - tipH / 2));
-    } else if (anchorX - 16 - tipW >= 4) {
+    } else if (anchorX - 16 - tipW >= minX) {
       leftPx = anchorX - 16 - tipW;
       topPx = Math.max(minY, Math.min(maxY, anchorY - tipH / 2));
     } else {
