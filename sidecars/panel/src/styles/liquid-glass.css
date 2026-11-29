@@ -1110,6 +1110,7 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
 [data-ui-theme="liquid-glass"] .app-toast,
 [data-ui-theme="liquid-glass"] .dt-popover,
 [data-ui-theme="liquid-glass"] .trend-tooltip,
+[data-ui-theme="liquid-glass"] .step-trend-tooltip,
 [data-ui-theme="liquid-glass"] .step-anomaly-tip,
 [data-ui-theme="liquid-glass"] .turn-prompt-tip {
   border-radius: 16px;

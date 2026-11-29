@@ -189,6 +189,12 @@ export const I18N_MESSAGES_ZH_CN = Object.freeze({
   'ctx.ch.skillsTitle': '已挂载的 Skills 技能索引与说明',
   'ctx.ch.userRules': '用户规则',
   'ctx.ch.userRulesTitle': '全局与工作区自定义规则 (user_rules)',
+  'ctx.historyTitle': '上下文历史',
+  'ctx.historyCompactions': '已压缩 {count} 次',
+  'ctx.historyNoCompaction': '未压缩',
+  'ctx.historyPeak': '峰值 {peak}',
+  'ctx.historyHoverStep': '#{step} · {tokens}',
+  'ctx.historyCompactedTag': '自动压缩',
 
   // Live Activity Widget
   'live.currentSession': '当前会话',

@@ -624,6 +624,7 @@ export function buildBundle(panelDir = PANEL_DIR) {
     'src/components/charts/chartMotion.js',
     'src/components/charts/TrendAreaChart.js',
     'src/components/charts/StepTrendChart.js',
+    'src/components/charts/ContextHistoryChart.js',
     'src/registries/metricRegistry.js',
     'src/components/widgets/MetricMatrixWidget.js',
     'src/components/widgets/ContextWindowWidget.js',

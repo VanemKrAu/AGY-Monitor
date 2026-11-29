@@ -1504,13 +1504,15 @@ test('StepTrendChart computes robust 4-metric scales and StepsDetailView switche
   assert.equal(view.refs.stepTrendChart.refs.cellMap.cost.numEl.textContent, '$0.078');
 
   const scrubPill = view.el.querySelector('.steps-header-scrub-pill');
+  const floatingTip = view.el.querySelector('.step-trend-tooltip');
   assert.equal(scrubPill.hasAttribute('hidden'), true);
+  assert.equal(floatingTip.hasAttribute('hidden'), true);
   view.refs.stepTrendChart.refs.setHoverIndexForTest(1);
-  assert.equal(scrubPill.hasAttribute('hidden'), false);
+  assert.equal(scrubPill.hasAttribute('hidden'), true, 'Header scrub pill stays hidden so narrow headers never wrap');
+  assert.equal(floatingTip.hasAttribute('hidden'), false, 'Floating tooltip renders near hovered step');
   const expectedScrubClock = formatStepClockTime(2000, { stepIndex: 650 });
-  assert.ok(scrubPill.textContent.startsWith(expectedScrubClock.text));
-  assert.doesNotMatch(scrubPill.textContent, /#650/);
-  assert.equal(scrubPill.hasAttribute('title'), false);
+  assert.ok(floatingTip.textContent.startsWith(expectedScrubClock.text));
+  assert.doesNotMatch(floatingTip.textContent, /#650/);
   assert.equal(view.refs.stepTrendChart.refs.cellMap.tps.numEl.textContent, '1283');
   assert.equal(view.refs.stepTrendChart.refs.cellMap.ttft.numEl.textContent, '13.1');
   assert.equal(view.refs.stepTrendChart.refs.cellMap.cache.numEl.textContent, '99.3');
@@ -1527,7 +1529,7 @@ test('StepTrendChart computes robust 4-metric scales and StepsDetailView switche
   assert.equal(uiStore.getState().stepsViewMode, 'table');
   assert.equal(view.refs.stepTrendChart.el.hasAttribute('hidden'), true);
   assert.equal(view.refs.stepsScroll.el.hasAttribute('hidden'), false);
-  assert.equal(scrubPill.hasAttribute('hidden'), true, 'Header scrub pill hides in table mode');
+  assert.equal(floatingTip.hasAttribute('hidden'), true, 'Floating tooltip hides in table mode');
 });
 
 test('Default theme hides .ctx-hover-readout unless .is-visible is active and shares core visual parity rules', () => {

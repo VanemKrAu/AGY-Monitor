@@ -580,21 +580,7 @@ export const StepsDetailView = defineComponent({
       headerScrubPillEl,
     ]);
 
-    const stepTrendChart = StepTrendChart({
-      onHoverChange: (info) => {
-        if (!info || currentViewMode === 'table') {
-          patchAttr(headerScrubPillEl, 'hidden', true);
-          return;
-        }
-        const clock = formatStepClockTime(resolveStepTimestampMs(info.step), {
-          stepIndex: info.stepIndex,
-        });
-        patchText(headerScrubStepEl, clock.title ? clock.text : '—');
-        const metaParts = [info.modelText, info.outputTokensText].filter(Boolean);
-        patchText(headerScrubMetaEl, metaParts.length > 0 ? ` · ${metaParts.join(' · ')}` : '');
-        patchAttr(headerScrubPillEl, 'hidden', false);
-      },
-    });
+    const stepTrendChart = StepTrendChart();
 
     function applyStepsViewMode(nextMode, { skipChartUpdate = false } = {}) {
       const resolved =

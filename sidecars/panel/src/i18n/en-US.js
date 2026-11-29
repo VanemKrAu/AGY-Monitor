@@ -189,6 +189,12 @@ export const I18N_MESSAGES_EN_US = Object.freeze({
   'ctx.ch.skillsTitle': 'Installed Skills index and instructions',
   'ctx.ch.userRules': 'User Rules',
   'ctx.ch.userRulesTitle': 'Global and workspace custom user_rules',
+  'ctx.historyTitle': 'Context History',
+  'ctx.historyCompactions': '{count} compacted',
+  'ctx.historyNoCompaction': '0 compacted',
+  'ctx.historyPeak': 'Peak {peak}',
+  'ctx.historyHoverStep': '#{step} · {tokens}',
+  'ctx.historyCompactedTag': 'Compacted',
 
   // Live Activity Widget
   'live.currentSession': 'Current Session',

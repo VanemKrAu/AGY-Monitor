@@ -24,6 +24,7 @@ import {
 } from '../../store/telemetryStore.js';
 import { uiStore } from '../../store/uiStore.js';
 import { ContextSegmentMeter } from '../ui/ContextSegmentMeter.js';
+import { ContextHistoryChart } from '../charts/ContextHistoryChart.js';
 
 const CTX_PILL_BASE_PAD_PX = 14;
 const CTX_CJK_CHAR_PX = 11;
@@ -245,6 +246,7 @@ export const ContextWindowWidget = defineComponent({
       context: {},
       onHoverSegment: interactiveInspector ? syncHoverReadout : null,
     });
+    const ctxHistoryChart = interactiveInspector ? ContextHistoryChart() : null;
 
     const ctxPillGroup = h('div', { className: 'ctx-pill-group' });
     const ctxInspectorBar = h(
@@ -299,7 +301,11 @@ export const ContextWindowWidget = defineComponent({
     if (interactiveInspector) {
       children.push(ctxInspectorBar);
     }
-    children.push(ctxSegmentBar.el, ctxLegendGrid);
+    children.push(
+      ctxSegmentBar.el,
+      ...(ctxHistoryChart ? [ctxHistoryChart.el] : []),
+      ctxLegendGrid
+    );
 
     const ctxPanel = h('section', { className: 'panel' }, children);
 
@@ -395,7 +401,7 @@ export const ContextWindowWidget = defineComponent({
         aggregated,
         scopedConv,
         ctxAgent,
-      } = resolveScopedConversation(data, 'all', getCtxAgentId());
+      } = resolveScopedConversation(data, 'all', getCtxAgentId(), true);
 
       const active = scopedConv || data.activeConversation || {};
       const ctx = ctxAgent?.context || active.context || {};
@@ -656,6 +662,26 @@ export const ContextWindowWidget = defineComponent({
         onHoverSegment: interactiveInspector ? syncHoverReadout : null,
       });
 
+      if (ctxHistoryChart) {
+        const historySteps =
+          ctxAgent && !ctxAgent.isMain
+            ? Array.isArray(ctxAgent.recentSteps)
+              ? ctxAgent.recentSteps
+              : []
+            : Array.isArray(ctxAgent?.recentSteps) && ctxAgent.recentSteps.length > 0
+              ? ctxAgent.recentSteps
+              : Array.isArray(data.activeConversation?.recentSteps)
+                ? data.activeConversation.recentSteps
+                : Array.isArray(active.recentSteps)
+                  ? active.recentSteps
+                  : [];
+        ctxHistoryChart.refs.update({
+          steps: historySteps,
+          limitTokens,
+          currentTokens: totalTokens,
+        });
+      }
+
       if (interactiveInspector) {
         const localeChanged = curLocale !== lastLocale;
         lastLocale = curLocale;
@@ -719,6 +745,7 @@ export const ContextWindowWidget = defineComponent({
       clearCtxExpandAnim();
       if (ro) ro.disconnect();
       ctxSegmentBar.destroy();
+      ctxHistoryChart?.destroy();
     });
 
     return {

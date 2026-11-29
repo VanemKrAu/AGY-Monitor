@@ -842,9 +842,76 @@
 
 /* 2x2 Synchronized 4-Metric Step Trend Chart (Dot-Matrix & Curve) */
 .step-trend-wrap {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
+}
+
+.step-trend-tooltip {
+  position: absolute;
+  top: 0;
+  bottom: auto;
+  left: 0;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+  min-width: 128px;
+  max-width: min(228px, calc(100% - 10px));
+  padding: 6px 9px;
+  gap: 3px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-panel);
+  box-shadow: var(--shadow-popover);
+  transform: translate3d(var(--tip-x, 0px), var(--tip-y, 0px), 0)
+    translateX(var(--tip-shift, 0px));
+  will-change: transform;
+  contain: layout style;
+}
+
+.step-trend-tooltip[hidden] {
+  display: none !important;
+}
+
+.step-trend-tooltip.is-floating-tip.is-tracking {
+  transition: transform 150ms var(--ease-modern, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .step-trend-tooltip.is-floating-tip.is-tracking {
+    transition: none !important;
+  }
+}
+
+.step-tip-head {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.step-tip-time {
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.step-tip-model {
+  font-size: var(--fs-2xs);
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.step-tip-tokens {
+  font-size: var(--fs-2xs);
+  color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .step-trend-wrap[hidden] {

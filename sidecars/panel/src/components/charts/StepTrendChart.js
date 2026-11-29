@@ -15,6 +15,22 @@ import {
   resolveModelDisplayInfo,
 } from '../../core/formatters.js';
 import { t } from '../../i18n/index.js';
+import { createFloatingChartTooltipController } from './chartMotion.js';
+
+function formatStepTimeLabel(st) {
+  if (!st || typeof st !== 'object') return '—';
+  let ms = Number(st.createdAtMs || 0);
+  if (!(ms > 0) || !Number.isFinite(ms)) {
+    ms = typeof st.createdAt === 'string' && st.createdAt.trim() ? Date.parse(st.createdAt.trim()) : 0;
+  }
+  if (!(ms > 0) || !Number.isFinite(ms)) {
+    ms = Number(st.completedAtMs || 0);
+  }
+  if (!(ms > 0) || !Number.isFinite(ms) || ms > 8.64e15) return '—';
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
 
 const DOT_ROWS = 6;
 const MAX_POINTS = 24;
@@ -497,7 +513,24 @@ export const StepTrendChart = defineComponent({
       text: t('steps.trendEmpty'),
       hidden: true,
     });
-    const rootEl = h('div', { className: 'step-trend-wrap' }, [quadGridEl, emptyEl]);
+    const tipTimeEl = h('strong', { className: 'step-tip-time text-mono', text: '' });
+    const tipModelEl = h('span', { className: 'step-tip-model', text: '' });
+    const tipHeadEl = h('div', { className: 'step-tip-head' }, [tipTimeEl, tipModelEl]);
+    const tipTokensEl = h('div', { className: 'step-tip-tokens text-mono', text: '' });
+    const tooltipEl = h(
+      'div',
+      { className: 'step-trend-tooltip', hidden: true },
+      [tipHeadEl, tipTokensEl]
+    );
+    const rootEl = h('div', { className: 'step-trend-wrap' }, [quadGridEl, emptyEl, tooltipEl]);
+    const tooltipCtrl = createFloatingChartTooltipController({
+      containerEl: rootEl,
+      tooltipEl,
+      defaultTipWidth: 184,
+      defaultTipHeight: 46,
+      clipSelector: '.view-pane, .panel',
+    });
+    let lastPointer = null;
 
     function readPalette() {
       const isGlass = isLiquidGlassActiveForElement(rootEl);
@@ -582,19 +615,44 @@ export const StepTrendChart = defineComponent({
         patchAttr(entry.unitEl, 'hidden', !parts.unit);
       }
 
-      if (onHoverChange) {
-        if (isHover && activeItem) {
-          const modelInfo = resolveModelDisplayInfo(activeItem.step, displaySettings, {
-            fallback: t('fmt.unknownModel'),
-          });
+      if (isHover && activeItem) {
+        const modelInfo = resolveModelDisplayInfo(activeItem.step, displaySettings, {
+          fallback: t('fmt.unknownModel'),
+        });
+        const modelText = modelInfo.text || modelInfo.baseText || '';
+        const outputTokensText =
+          activeItem.outputTokens > 0 ? `${formatTokens(activeItem.outputTokens)} tok` : '';
+        patchText(tipTimeEl, formatStepTimeLabel(activeItem.step));
+        patchText(tipModelEl, modelText ? ` · ${modelText}` : '');
+
+        const ctxTokens = Number(activeItem.step?.contextTokens || 0);
+        const tokenParts = [];
+        if (outputTokensText) tokenParts.push(outputTokensText);
+        if (ctxTokens > 0) tokenParts.push(`ctx ${formatTokens(ctxTokens)}`);
+        patchText(tipTokensEl, tokenParts.join(' · ') || '—');
+
+        const wrapW = Number(rootEl.clientWidth || 320);
+        const wrapH = Number(rootEl.clientHeight || 160);
+        const ratioX =
+          series.length > 1 ? hoverIdx / (series.length - 1) : 0.5;
+        tooltipCtrl.show({
+          fallbackX: 16 + ratioX * Math.max(40, wrapW - 32),
+          fallbackY: Math.max(24, wrapH * 0.45),
+          pointer: lastPointer,
+          sizeKey: `${hoverIdx}:${tokenParts.length}`,
+        });
+
+        if (onHoverChange) {
           onHoverChange({
             step: activeItem.step,
             stepIndex: activeItem.stepIndex,
-            modelText: modelInfo.text || modelInfo.baseText || '',
-            outputTokensText:
-              activeItem.outputTokens > 0 ? `${formatTokens(activeItem.outputTokens)} tok` : '',
+            modelText,
+            outputTokensText,
           });
-        } else {
+        }
+      } else {
+        tooltipCtrl.hide();
+        if (onHoverChange) {
           onHoverChange(null);
         }
       }
@@ -827,6 +885,8 @@ export const StepTrendChart = defineComponent({
     }
 
     function clearHover() {
+      lastPointer = null;
+      tooltipCtrl.hide();
       if (hoverIdx !== -1) {
         hoverIdx = -1;
         draw();
@@ -841,6 +901,9 @@ export const StepTrendChart = defineComponent({
         if (series.length === 0) return;
         const rect = entry.canvasBoxEl.getBoundingClientRect?.();
         if (!rect || rect.width <= 0) return;
+        if (Number.isFinite(Number(e.clientX)) && Number.isFinite(Number(e.clientY))) {
+          lastPointer = { clientX: Number(e.clientX), clientY: Number(e.clientY) };
+        }
         const padX = mode === 'curve' ? 4 : 1;
         const usableW = Math.max(1, rect.width - padX * 2);
         const x = clamp((e.clientX ?? 0) - rect.left - padX, 0, Math.max(0, usableW - 0.01));
@@ -851,6 +914,8 @@ export const StepTrendChart = defineComponent({
         if (idx !== hoverIdx) {
           hoverIdx = idx;
           draw();
+        } else if (hoverIdx >= 0) {
+          syncReadouts();
         }
       };
       entry.cellEl.addEventListener?.('pointermove', onMove);
@@ -863,6 +928,7 @@ export const StepTrendChart = defineComponent({
 
     if (typeof globalThis.ResizeObserver === 'function') {
       resizeObserver = new globalThis.ResizeObserver(() => {
+        tooltipCtrl.invalidateRects();
         if (!rootEl.hasAttribute('hidden')) draw();
       });
       resizeObserver.observe(quadGridEl);
@@ -895,6 +961,7 @@ export const StepTrendChart = defineComponent({
 
     onCleanup(() => {
       stopAnim();
+      tooltipCtrl.hide();
       resizeObserver?.disconnect();
       for (const fn of pointerCleanups) fn();
     });

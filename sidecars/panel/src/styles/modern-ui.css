@@ -924,6 +924,7 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
 }
 
 [data-modern-ui="true"] .trend-tooltip,
+[data-modern-ui="true"] .step-trend-tooltip,
 [data-modern-ui="true"] .turn-prompt-tip,
 [data-modern-ui="true"] .step-anomaly-tip {
   border: none;
