@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { createMockDom } from './mock-dom.mjs';
 import {
   ContextHistoryChart,
   extractContextHistory,
 } from '../src/components/charts/ContextHistoryChart.js';
+import { StepTrendChart } from '../src/components/charts/StepTrendChart.js';
 import { createFloatingChartTooltipController } from '../src/components/charts/chartMotion.js';
 import { applyAppearanceToRoot } from '../src/core/appearance.js';
 
@@ -248,4 +250,113 @@ test('floating chart tooltip clamps against the visible scroll/viewport intersec
   const topPx = parseInt(tip.style.getPropertyValue('--tip-y'), 10);
   assert.ok(topPx >= 66, `expected tooltip top (${topPx}px) to remain inside visible view-pane (>= 66px)`);
   ctrl.destroy();
+});
+
+test('extractContextHistory never rewrites a compaction point upward when a later step has larger context', () => {
+  const res = extractContextHistory(
+    [
+      { stepIndex: 1, contextTokens: 180000, isCompactionStep: false },
+      { stepIndex: 2, contextTokens: 205000, responseTokens: 3200, outputTokens: 3600, isCompactionStep: true },
+      { stepIndex: 3, contextTokens: 220000, isCompactionStep: false },
+    ],
+    220000
+  );
+
+  assert.equal(res.compactionCount, 1);
+  assert.equal(res.peakTokens, 220000);
+  const compPt = res.points.find((p) => p.stepIndex === 2);
+  assert.equal(compPt.used, 3200, 'Compaction node falls back to summary tokens rather than spiking upward');
+});
+
+test('ContextHistoryChart omits preserveAspectRatio="none" and resizes viewBox dynamically without distortion', (t) => {
+  const prevDoc = globalThis.document;
+  const prevRo = globalThis.ResizeObserver;
+  const { document } = createMockDom();
+  globalThis.document = document;
+
+  let roCallback = null;
+  globalThis.ResizeObserver = class {
+    constructor(cb) {
+      roCallback = cb;
+    }
+    observe() {}
+    disconnect() {}
+  };
+
+  t.after(() => {
+    globalThis.document = prevDoc;
+    globalThis.ResizeObserver = prevRo;
+  });
+
+  const chart = ContextHistoryChart();
+  const wrap = chart.el.querySelector('.ctx-history-chart-wrap');
+  const svg = chart.el.querySelector('.ctx-history-svg');
+  assert.equal(svg.getAttribute('preserveAspectRatio'), null);
+
+  wrap.clientWidth = 320;
+  chart.refs.update({
+    steps: [
+      { stepIndex: 1, contextTokens: 40000, isCompactionStep: false },
+      { stepIndex: 2, contextTokens: 90000, isCompactionStep: false },
+    ],
+  });
+  assert.equal(svg.getAttribute('viewBox'), '0 0 320 58');
+
+  wrap.clientWidth = 512;
+  roCallback?.();
+  assert.equal(svg.getAttribute('viewBox'), '0 0 512 58');
+  chart.destroy();
+});
+
+test('StepTrendChart excludes ctx from image-gen/compaction tooltips and hides tooltip on ancestor scroll', (t) => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { document } = createMockDom();
+  globalThis.document = document;
+  globalThis.window = { innerWidth: 800, innerHeight: 600, addEventListener() {}, removeEventListener() {} };
+
+  let chart = null;
+  t.after(() => {
+    chart?.destroy?.();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  });
+
+  const scrollPane = document.createElement('div');
+  scrollPane.className = 'custom-scroll-content';
+  scrollPane.setRect({ left: 0, top: 0, right: 640, bottom: 480, width: 640, height: 480 });
+  document.body.appendChild(scrollPane);
+
+  chart = StepTrendChart();
+  chart.el.setRect({ left: 16, top: 40, right: 600, bottom: 260, width: 584, height: 220 });
+  scrollPane.appendChild(chart.el);
+
+  chart.refs.update({
+    steps: [
+      { stepIndex: 1, createdAtMs: 1000, modelShort: 'flash-3.1-img', isImageGenStep: true, contextTokens: 4200, outputTokens: 2240, costUsd: 0.05 },
+      { stepIndex: 2, createdAtMs: 2000, modelShort: '4-neon-high', isCompactionStep: true, contextTokens: 185000, outputTokens: 3200, costUsd: 0.02 },
+      { stepIndex: 3, createdAtMs: 3000, modelShort: '4-neon-high', tokPerSec: 120, ttftSec: 1.5, cacheHitPct: 90, contextTokens: 48000, outputTokens: 500, costUsd: 0.01 },
+    ],
+    mode: 'dots',
+    immediate: true,
+  });
+
+  const tip = chart.el.querySelector('.step-trend-tooltip');
+  chart.refs.setHoverIndexForTest(0);
+  assert.equal(tip.hasAttribute('hidden'), false);
+  assert.doesNotMatch(tip.textContent, /\bctx\b/i, 'Image-gen step must not display ctx level');
+
+  chart.refs.setHoverIndexForTest(1);
+  assert.doesNotMatch(tip.textContent, /\bctx\b/i, 'Compaction step must not display ctx level');
+
+  chart.refs.setHoverIndexForTest(2);
+  assert.match(tip.textContent, /\bctx\s+48\.0k\b/i, 'Normal step displays ctx level');
+
+  scrollPane.dispatchEvent({ type: 'scroll', bubbles: true });
+  assert.equal(tip.hasAttribute('hidden'), true, 'Floating tooltip hides when ancestor scrolls');
+});
+
+test('liquid-glass.css elevates panel z-index when .step-trend-tooltip is visible', () => {
+  const lgCss = fs.readFileSync(new URL('../src/styles/liquid-glass.css', import.meta.url), 'utf8');
+  assert.match(lgCss, /\.panel:has\(\.step-trend-tooltip:not\(\[hidden\]\)\)/);
 });

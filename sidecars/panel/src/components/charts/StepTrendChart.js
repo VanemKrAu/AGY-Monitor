@@ -8,7 +8,12 @@
 
 import { defineComponent } from '../../core/component.js';
 import { isLiquidGlassActiveForElement } from '../../core/appearance.js';
-import { h, patchAttr, patchText } from '../../core/domPatch.js';
+import {
+  collectPopupClipAncestors,
+  h,
+  patchAttr,
+  patchText,
+} from '../../core/domPatch.js';
 import {
   formatTokens,
   formatUsd,
@@ -624,7 +629,10 @@ export const StepTrendChart = defineComponent({
         patchText(tipTimeEl, formatStepTimeLabel(activeItem.step));
         patchText(tipModelEl, modelText ? ` · ${modelText}` : '');
 
-        const ctxTokens = Number(activeItem.step?.contextTokens || 0);
+        const isNonContextStep = Boolean(
+          activeItem.step?.isImageGenStep || activeItem.step?.isCompactionStep
+        );
+        const ctxTokens = isNonContextStep ? 0 : Number(activeItem.step?.contextTokens || 0);
         const tokenParts = [];
         if (outputTokensText) tokenParts.push(outputTokensText);
         if (ctxTokens > 0) tokenParts.push(`ctx ${formatTokens(ctxTokens)}`);
@@ -634,6 +642,7 @@ export const StepTrendChart = defineComponent({
         const wrapH = Number(rootEl.clientHeight || 160);
         const ratioX =
           series.length > 1 ? hoverIdx / (series.length - 1) : 0.5;
+        ensureResizeObserved();
         tooltipCtrl.show({
           fallbackX: 16 + ratioX * Math.max(40, wrapW - 32),
           fallbackY: Math.max(24, wrapH * 0.45),
@@ -923,12 +932,62 @@ export const StepTrendChart = defineComponent({
       });
     }
 
+    const observedResizeEls = new Set();
+    const observedScrollEls = new Set();
+    const onAncestorScroll = (ev) => {
+      if (hoverIdx < 0) return;
+      const target = ev?.target;
+      if (!target || target === document || target === document.documentElement || target.contains?.(rootEl)) {
+        clearHover();
+      }
+    };
+
+    function ensureResizeObserved() {
+      const clipAncestors = collectPopupClipAncestors(rootEl, '.view-pane');
+      if (resizeObserver) {
+        for (const targetEl of [quadGridEl, rootEl, ...clipAncestors]) {
+          if (!targetEl || observedResizeEls.has(targetEl)) continue;
+          observedResizeEls.add(targetEl);
+          try {
+            resizeObserver.observe(targetEl);
+          } catch {
+            // 忽略无效监听节点
+          }
+        }
+      }
+      for (const scrollEl of clipAncestors) {
+        if (!scrollEl || observedScrollEls.has(scrollEl)) continue;
+        observedScrollEls.add(scrollEl);
+        scrollEl.addEventListener?.('scroll', onAncestorScroll, { passive: true });
+      }
+    }
+
+    const handleStepViewportResize = () => {
+      tooltipCtrl.invalidateRects();
+      ensureResizeObserved();
+      if (!rootEl.hasAttribute('hidden')) {
+        if (hoverIdx >= 0) {
+          syncReadouts();
+        }
+        draw();
+      }
+    };
+
     if (typeof globalThis.ResizeObserver === 'function') {
-      resizeObserver = new globalThis.ResizeObserver(() => {
-        tooltipCtrl.invalidateRects();
-        if (!rootEl.hasAttribute('hidden')) draw();
-      });
-      resizeObserver.observe(quadGridEl);
+      resizeObserver = new globalThis.ResizeObserver(handleStepViewportResize);
+      ensureResizeObserved();
+    }
+
+    let onWinResize = null;
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      onWinResize = handleStepViewportResize;
+      window.addEventListener('resize', onWinResize);
+    }
+
+    let hasDocScroll = false;
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('scroll', onAncestorScroll, { capture: true, passive: true });
+      hasDocScroll = true;
     }
 
     function refreshLabels() {
@@ -945,6 +1004,7 @@ export const StepTrendChart = defineComponent({
       displaySettings: nextDisplaySettings = {},
       immediate = false,
     } = {}) {
+      ensureResizeObserved();
       const modeChanged = nextMode !== mode;
       mode = nextMode === 'curve' ? 'curve' : 'dots';
       displaySettings = nextDisplaySettings || {};
@@ -960,6 +1020,20 @@ export const StepTrendChart = defineComponent({
       stopAnim();
       tooltipCtrl.hide();
       resizeObserver?.disconnect();
+      resizeObserver = null;
+      observedResizeEls.clear();
+      if (onWinResize && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('resize', onWinResize);
+        onWinResize = null;
+      }
+      for (const scrollEl of observedScrollEls) {
+        scrollEl.removeEventListener?.('scroll', onAncestorScroll);
+      }
+      observedScrollEls.clear();
+      if (hasDocScroll && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('scroll', onAncestorScroll, { capture: true });
+        hasDocScroll = false;
+      }
       for (const fn of pointerCleanups) fn();
     });
 

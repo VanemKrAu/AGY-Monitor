@@ -2801,7 +2801,8 @@ html[data-standalone="true"] .app-shell {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 3px 8px;
   margin-bottom: 4px;
 }
 
@@ -2810,12 +2811,17 @@ html[data-standalone="true"] .app-shell {
   align-items: center;
   gap: 6px;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .ctx-history-title {
   font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ctx-compaction-badge {
@@ -2825,6 +2831,8 @@ html[data-standalone="true"] .app-shell {
   border-radius: 999px;
   font-size: var(--fs-2xs);
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: var(--text-muted);
   background: color-mix(in srgb, var(--text-muted) 10%, transparent);
   border: 1px solid var(--border-hairline);
@@ -2837,6 +2845,11 @@ html[data-standalone="true"] .app-shell {
 }
 
 .ctx-history-meta {
+  margin-left: auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--fs-2xs);
   color: var(--text-muted);
   white-space: nowrap;
@@ -7463,6 +7476,7 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
 [data-ui-theme="liquid-glass"] .panel:has(.action-menu-popover:not([hidden])),
 [data-ui-theme="liquid-glass"] .panel:has(.dt-popover:not([hidden])),
 [data-ui-theme="liquid-glass"] .panel:has(.trend-tooltip:not([hidden])),
+[data-ui-theme="liquid-glass"] .panel:has(.step-trend-tooltip:not([hidden])),
 [data-ui-theme="liquid-glass"] .panel:has(.turn-prompt-tip:not([hidden])),
 [data-ui-theme="liquid-glass"] .panel:has(.step-anomaly-tip:not([hidden])),
 [data-ui-theme="liquid-glass"] .session-header:has(.is-open),

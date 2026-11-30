@@ -15781,7 +15781,10 @@ const StepTrendChart = defineComponent({
         patchText(tipTimeEl, formatStepTimeLabel(activeItem.step));
         patchText(tipModelEl, modelText ? ` · ${modelText}` : '');
 
-        const ctxTokens = Number(activeItem.step?.contextTokens || 0);
+        const isNonContextStep = Boolean(
+          activeItem.step?.isImageGenStep || activeItem.step?.isCompactionStep
+        );
+        const ctxTokens = isNonContextStep ? 0 : Number(activeItem.step?.contextTokens || 0);
         const tokenParts = [];
         if (outputTokensText) tokenParts.push(outputTokensText);
         if (ctxTokens > 0) tokenParts.push(`ctx ${formatTokens(ctxTokens)}`);
@@ -15791,6 +15794,7 @@ const StepTrendChart = defineComponent({
         const wrapH = Number(rootEl.clientHeight || 160);
         const ratioX =
           series.length > 1 ? hoverIdx / (series.length - 1) : 0.5;
+        ensureResizeObserved();
         tooltipCtrl.show({
           fallbackX: 16 + ratioX * Math.max(40, wrapW - 32),
           fallbackY: Math.max(24, wrapH * 0.45),
@@ -16080,12 +16084,62 @@ const StepTrendChart = defineComponent({
       });
     }
 
+    const observedResizeEls = new Set();
+    const observedScrollEls = new Set();
+    const onAncestorScroll = (ev) => {
+      if (hoverIdx < 0) return;
+      const target = ev?.target;
+      if (!target || target === document || target === document.documentElement || target.contains?.(rootEl)) {
+        clearHover();
+      }
+    };
+
+    function ensureResizeObserved() {
+      const clipAncestors = collectPopupClipAncestors(rootEl, '.view-pane');
+      if (resizeObserver) {
+        for (const targetEl of [quadGridEl, rootEl, ...clipAncestors]) {
+          if (!targetEl || observedResizeEls.has(targetEl)) continue;
+          observedResizeEls.add(targetEl);
+          try {
+            resizeObserver.observe(targetEl);
+          } catch {
+            // 忽略无效监听节点
+          }
+        }
+      }
+      for (const scrollEl of clipAncestors) {
+        if (!scrollEl || observedScrollEls.has(scrollEl)) continue;
+        observedScrollEls.add(scrollEl);
+        scrollEl.addEventListener?.('scroll', onAncestorScroll, { passive: true });
+      }
+    }
+
+    const handleStepViewportResize = () => {
+      tooltipCtrl.invalidateRects();
+      ensureResizeObserved();
+      if (!rootEl.hasAttribute('hidden')) {
+        if (hoverIdx >= 0) {
+          syncReadouts();
+        }
+        draw();
+      }
+    };
+
     if (typeof globalThis.ResizeObserver === 'function') {
-      resizeObserver = new globalThis.ResizeObserver(() => {
-        tooltipCtrl.invalidateRects();
-        if (!rootEl.hasAttribute('hidden')) draw();
-      });
-      resizeObserver.observe(quadGridEl);
+      resizeObserver = new globalThis.ResizeObserver(handleStepViewportResize);
+      ensureResizeObserved();
+    }
+
+    let onWinResize = null;
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      onWinResize = handleStepViewportResize;
+      window.addEventListener('resize', onWinResize);
+    }
+
+    let hasDocScroll = false;
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('scroll', onAncestorScroll, { capture: true, passive: true });
+      hasDocScroll = true;
     }
 
     function refreshLabels() {
@@ -16102,6 +16156,7 @@ const StepTrendChart = defineComponent({
       displaySettings: nextDisplaySettings = {},
       immediate = false,
     } = {}) {
+      ensureResizeObserved();
       const modeChanged = nextMode !== mode;
       mode = nextMode === 'curve' ? 'curve' : 'dots';
       displaySettings = nextDisplaySettings || {};
@@ -16117,6 +16172,20 @@ const StepTrendChart = defineComponent({
       stopAnim();
       tooltipCtrl.hide();
       resizeObserver?.disconnect();
+      resizeObserver = null;
+      observedResizeEls.clear();
+      if (onWinResize && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('resize', onWinResize);
+        onWinResize = null;
+      }
+      for (const scrollEl of observedScrollEls) {
+        scrollEl.removeEventListener?.('scroll', onAncestorScroll);
+      }
+      observedScrollEls.clear();
+      if (hasDocScroll && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('scroll', onAncestorScroll, { capture: true });
+        hasDocScroll = false;
+      }
       for (const fn of pointerCleanups) fn();
     });
 
@@ -16152,8 +16221,8 @@ const { extractContextHistory, ContextHistoryChart } = (() => {
 
 
 const MAX_HISTORY_POINTS = 64;
-const VB_W = 320;
-const VB_H = 62;
+const DEFAULT_VB_W = 320;
+const VB_H = 58;
 const PAD = { top: 8, right: 8, bottom: 8, left: 6 };
 
 function createSvgEl(tag, attrs = {}) {
@@ -16202,14 +16271,22 @@ function extractContextHistory(rawSteps, currentTokens = 0) {
     fullPoints.push({
       stepIndex: Number(st.stepIndex ?? i),
       used: rawUsed,
-      outputTokens: Math.max(0, Number(st.outputTokens || 0)),
+      summaryTokens:
+        Math.max(0, Number(st.responseTokens || 0)) || Math.max(0, Number(st.outputTokens || 0)),
       isCompaction,
     });
   }
 
-  // Calibrate compaction step y-values to post-compaction context level
+  // Calibrate compaction step y-values to post-compaction context level without causing upward spikes
   for (let i = 0; i < fullPoints.length; i += 1) {
     if (!fullPoints[i].isCompaction) continue;
+    let prevBaseline = null;
+    for (let k = i - 1; k >= 0; k -= 1) {
+      if (fullPoints[k].used > 0 || !fullPoints[k].isCompaction) {
+        prevBaseline = fullPoints[k].used;
+        break;
+      }
+    }
     let nextNormalUsed = null;
     for (let j = i + 1; j < fullPoints.length; j += 1) {
       if (!fullPoints[j].isCompaction && fullPoints[j].used > 0) {
@@ -16217,12 +16294,22 @@ function extractContextHistory(rawSteps, currentTokens = 0) {
         break;
       }
     }
+    const summaryFallback = fullPoints[i].summaryTokens;
+    const clampToPrev = (val) =>
+      prevBaseline !== null && prevBaseline > 0 ? Math.min(val, prevBaseline) : val;
+
     if (nextNormalUsed !== null) {
-      fullPoints[i].used = nextNormalUsed;
+      if (prevBaseline === null || nextNormalUsed < prevBaseline) {
+        fullPoints[i].used = nextNormalUsed;
+      } else {
+        fullPoints[i].used = clampToPrev(summaryFallback);
+      }
     } else if (Number(currentTokens) > 0) {
-      fullPoints[i].used = Math.max(0, Number(currentTokens));
+      const cur = Math.max(0, Number(currentTokens));
+      fullPoints[i].used =
+        prevBaseline === null || cur < prevBaseline ? cur : clampToPrev(summaryFallback);
     } else {
-      fullPoints[i].used = fullPoints[i].outputTokens;
+      fullPoints[i].used = clampToPrev(summaryFallback);
     }
     if (fullPoints[i].used > peakTokens) {
       peakTokens = fullPoints[i].used;
@@ -16309,8 +16396,7 @@ const ContextHistoryChart = defineComponent({
     const gradId = `ctx-hist-grad-${Math.random().toString(36).slice(2, 9)}`;
     const svgEl = createSvgEl('svg', {
       class: 'ctx-history-svg',
-      viewBox: `0 0 ${VB_W} ${VB_H}`,
-      preserveAspectRatio: 'none',
+      viewBox: `0 0 ${DEFAULT_VB_W} ${VB_H}`,
       'aria-hidden': 'true',
     });
 
@@ -16342,14 +16428,14 @@ const ContextHistoryChart = defineComponent({
       class: 'ctx-history-grid-line',
       x1: PAD.left,
       y1: PAD.top,
-      x2: VB_W - PAD.right,
+      x2: DEFAULT_VB_W - PAD.right,
       y2: PAD.top,
     });
     const gridLineBottom = createSvgEl('line', {
       class: 'ctx-history-grid-line',
       x1: PAD.left,
       y1: VB_H - PAD.bottom,
-      x2: VB_W - PAD.right,
+      x2: DEFAULT_VB_W - PAD.right,
       y2: VB_H - PAD.bottom,
     });
     const areaPathEl = createSvgEl('path', {
@@ -16380,7 +16466,7 @@ const ContextHistoryChart = defineComponent({
     });
     const peakLabelEl = createSvgEl('text', {
       class: 'ctx-history-peak-label',
-      x: VB_W - PAD.right,
+      x: DEFAULT_VB_W - PAD.right,
       y: PAD.top + 8,
       'text-anchor': 'end',
     });
@@ -16411,8 +16497,17 @@ const ContextHistoryChart = defineComponent({
       compactionCount: 0,
       peakTokens: 0,
       limitTokens: 0,
+      renderW: DEFAULT_VB_W,
     };
     let hoveredStepIndex = null;
+
+    function resolveRenderWidth() {
+      const cw = Number(chartWrapEl.clientWidth || 0);
+      if (cw > 60) return Math.round(cw);
+      const rect = chartWrapEl.getBoundingClientRect?.();
+      if (rect && rect.width > 60) return Math.round(rect.width);
+      return DEFAULT_VB_W;
+    }
 
     function syncDefaultMeta() {
       const { compactionCount, peakTokens } = currentState;
@@ -16470,11 +16565,12 @@ const ContextHistoryChart = defineComponent({
     }
 
     function onPointerMove(ev) {
-      const { points, coords } = currentState;
+      const { points, coords, renderW } = currentState;
       if (!points.length || !coords.length) return;
       const rect = svgEl.getBoundingClientRect();
       if (!rect || rect.width <= 0) return;
-      const relX = ((ev.clientX - rect.left) / rect.width) * VB_W;
+      const vbW = Number(renderW || DEFAULT_VB_W);
+      const relX = ((ev.clientX - rect.left) / rect.width) * vbW;
       let nearestIdx = 0;
       let bestDist = Infinity;
       for (let i = 0; i < coords.length; i += 1) {
@@ -16490,18 +16586,18 @@ const ContextHistoryChart = defineComponent({
     svgEl.addEventListener('pointermove', onPointerMove);
     svgEl.addEventListener('pointerleave', clearHover);
 
-    function update({ steps, limitTokens = 0, currentTokens = 0 } = {}) {
-      const { points, compactionCount, peakTokens } = extractContextHistory(steps, currentTokens);
+    function renderChartGeometry() {
+      const { points, compactionCount, peakTokens, limitTokens } = currentState;
       const shouldShow = points.length >= 2 || compactionCount > 0;
-      patchAttr(rootEl, 'hidden', !shouldShow);
+      if (!shouldShow) return;
 
-      if (!shouldShow) {
-        currentState = { points: [], coords: [], compactionCount, peakTokens, limitTokens };
-        clearHover();
-        return;
-      }
+      const renderW = resolveRenderWidth();
+      svgEl.setAttribute('viewBox', `0 0 ${renderW} ${VB_H}`);
+      gridLineTop.setAttribute('x2', String(renderW - PAD.right));
+      gridLineBottom.setAttribute('x2', String(renderW - PAD.right));
+      peakLabelEl.setAttribute('x', String(renderW - PAD.right));
 
-      const plotW = VB_W - PAD.left - PAD.right;
+      const plotW = Math.max(20, renderW - PAD.left - PAD.right);
       const plotH = VB_H - PAD.top - PAD.bottom;
       const baseline = VB_H - PAD.bottom;
       const maxVal = Math.max(peakTokens, 1);
@@ -16555,7 +16651,6 @@ const ContextHistoryChart = defineComponent({
         }
       }
 
-      // Highlight latest point
       if (coords.length > 0) {
         const lastC = coords[coords.length - 1];
         markersGroupEl.appendChild(
@@ -16568,7 +16663,7 @@ const ContextHistoryChart = defineComponent({
         );
       }
 
-      currentState = { points, coords, compactionCount, peakTokens, limitTokens };
+      currentState = { points, coords, compactionCount, peakTokens, limitTokens, renderW };
       if (hoveredStepIndex !== null) {
         const matchedIdx = points.findIndex((p) => p.stepIndex === hoveredStepIndex);
         if (matchedIdx >= 0) {
@@ -16581,9 +16676,64 @@ const ContextHistoryChart = defineComponent({
       }
     }
 
+    function update({ steps, limitTokens = 0, currentTokens = 0 } = {}) {
+      const { points, compactionCount, peakTokens } = extractContextHistory(steps, currentTokens);
+      const shouldShow = points.length >= 2 || compactionCount > 0;
+      patchAttr(rootEl, 'hidden', !shouldShow);
+
+      if (!shouldShow) {
+        currentState = {
+          points: [],
+          coords: [],
+          compactionCount,
+          peakTokens,
+          limitTokens,
+          renderW: resolveRenderWidth(),
+        };
+        clearHover();
+        return;
+      }
+
+      currentState = {
+        points,
+        coords: [],
+        compactionCount,
+        peakTokens,
+        limitTokens,
+        renderW: resolveRenderWidth(),
+      };
+      renderChartGeometry();
+    }
+
+    let resizeObs = null;
+    let onWinResize = null;
+    if (typeof ResizeObserver === 'function') {
+      resizeObs = new ResizeObserver(() => {
+        const nextW = resolveRenderWidth();
+        if (nextW !== currentState.renderW) {
+          renderChartGeometry();
+        }
+      });
+      resizeObs.observe(chartWrapEl);
+    } else if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      onWinResize = () => {
+        const nextW = resolveRenderWidth();
+        if (nextW !== currentState.renderW) {
+          renderChartGeometry();
+        }
+      };
+      window.addEventListener('resize', onWinResize);
+    }
+
     onCleanup(() => {
       svgEl.removeEventListener('pointermove', onPointerMove);
       svgEl.removeEventListener('pointerleave', clearHover);
+      resizeObs?.disconnect();
+      resizeObs = null;
+      if (onWinResize && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('resize', onWinResize);
+        onWinResize = null;
+      }
     });
 
     return {
