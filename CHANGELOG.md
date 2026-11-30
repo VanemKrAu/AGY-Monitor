@@ -16,7 +16,7 @@ All notable changes to **AGY Monitor** are documented in this file.
   - 在 `domPatch.js` 导出 `resolvePopupBoundaryRect` 与 `collectPopupClipAncestors`，由 `chartMotion.js` 按滚动容器（`.custom-scroll-content` 等）、浮层面板（`.wm-popover-panel` / `.app-shell` / `.view-pane`）与视口的可视交集裁剪位置；交集为空或可用宽高不足时自动隐藏浮层，滚动时即刻清理悬停。
   - 在 `TrendAreaChart.js` 中为可见 `chartWrap` 及其裁剪祖先节点注册 `ResizeObserver` 监听，并无条件挂载 `window` `resize` 监听，同时将当前语言环境、本地化调用数、格式化 Token/费用与模型分项纳入 `sizeKey` 签名，确保视口/浮窗缩放或同槽指标与语言变化后即时重算坐标并重新测量尺寸。
 
-### English
+### What's Changed
 - **Removed Steps Header Scrub Pill (Eliminates Narrow-Sidebar Wrapping Flicker)**:
   - Removed the dynamic `.steps-header-scrub-pill` (timestamp, model, output tokens) next to the Steps header, `onHoverChange` callback, unused imports, and associated styles in `StepsDetailView` and `StepTrendChart`, preventing header controls from wrapping/flickering between 1 and 2 lines when hovering dots/curve charts in narrow sidebars.
   - Preserved all in-chart 2×2 quad readouts, active point markers, dashed crosshairs, and dot-column highlights.
