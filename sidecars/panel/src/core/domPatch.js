@@ -205,14 +205,74 @@ export function patchKeyedList(
 
 const CLIPPING_OVERFLOW_RE = /(?:hidden|clip|auto|scroll)/i;
 
+function resolveElementClipAxes(el, extraClipSelector, getStyle) {
+  if (!el || (el.nodeType !== 1 && typeof el.getBoundingClientRect !== 'function')) {
+    return { clipsX: false, clipsY: false };
+  }
+  const cls = el.classList;
+  const isShell = Boolean(
+    cls?.contains?.('wm-popover-panel') ||
+      cls?.contains?.('wm-multi-panel') ||
+      cls?.contains?.('app-shell') ||
+      cls?.contains?.('custom-scroll-host') ||
+      cls?.contains?.('custom-scroll-content') ||
+      (extraClipSelector && el.matches?.(extraClipSelector))
+  );
+  if (isShell) return { clipsX: true, clipsY: true };
+  if (getStyle) {
+    try {
+      const cs = getStyle(el);
+      if (cs) {
+        return {
+          clipsX: CLIPPING_OVERFLOW_RE.test(cs.overflowX || cs.overflow || ''),
+          clipsY: CLIPPING_OVERFLOW_RE.test(cs.overflowY || cs.overflow || ''),
+        };
+      }
+    } catch {
+      // 忽略 Mock DOM 样式查询异常
+    }
+  }
+  return { clipsX: false, clipsY: false };
+}
+
+/**
+ * 收集锚点元素所属的可视裁剪祖先节点（供外层尺寸监听器追踪视口高度变化）。
+ *
+ * @param {HTMLElement} anchorRootEl
+ * @param {string} [extraClipSelector]
+ * @returns {HTMLElement[]}
+ */
+export function collectPopupClipAncestors(anchorRootEl, extraClipSelector = '') {
+  if (!anchorRootEl) return [];
+  const getStyle =
+    typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+      ? window.getComputedStyle
+      : null;
+  const containers = [];
+  let cur = anchorRootEl.parentNode || null;
+  while (cur) {
+    const { clipsX, clipsY } = resolveElementClipAxes(cur, extraClipSelector, getStyle);
+    if (clipsX || clipsY) {
+      containers.push(cur);
+    }
+    if (!cur.parentNode) break;
+    cur = cur.parentNode;
+  }
+  return containers;
+}
+
 /**
  * 解析浮层所在的可视裁剪边界（兼容 Shadow DOM 悬浮窗 `.wm-popover-panel`、
  * 侧栏 `.app-shell`、自定义滚动容器 `.custom-scroll-content` 与窗口视口）。
  *
  * @param {HTMLElement} anchorRootEl
- * @returns {{ left: number, top: number, right: number, bottom: number, width: number, height: number } | null}
+ * @param {{ extraClipSelector?: string, allowEmpty?: boolean }} [options]
+ * @returns {{ left: number, top: number, right: number, bottom: number, width: number, height: number, isEmpty?: true } | null}
  */
-function resolvePopupBoundaryRect(anchorRootEl) {
+export function resolvePopupBoundaryRect(
+  anchorRootEl,
+  { extraClipSelector = '', allowEmpty = false } = {}
+) {
   if (!anchorRootEl) return null;
   const winW = typeof window !== 'undefined' ? Number(window.innerWidth || 0) : 0;
   const winH = typeof window !== 'undefined' ? Number(window.innerHeight || 0) : 0;
@@ -229,40 +289,18 @@ function resolvePopupBoundaryRect(anchorRootEl) {
 
   let cur = anchorRootEl.parentNode || null;
   while (cur) {
-    if (cur.nodeType === 1 || typeof cur.getBoundingClientRect === 'function') {
-      const cls = cur.classList;
-      const isShell = Boolean(
-        cls?.contains?.('wm-popover-panel') ||
-          cls?.contains?.('wm-multi-panel') ||
-          cls?.contains?.('app-shell') ||
-          cls?.contains?.('custom-scroll-host') ||
-          cls?.contains?.('custom-scroll-content')
-      );
-      let clipsX = isShell;
-      let clipsY = isShell;
-      if (!isShell && getStyle) {
-        try {
-          const cs = getStyle(cur);
-          if (cs) {
-            clipsX = CLIPPING_OVERFLOW_RE.test(cs.overflowX || cs.overflow || '');
-            clipsY = CLIPPING_OVERFLOW_RE.test(cs.overflowY || cs.overflow || '');
-          }
-        } catch {
-          // 忽略 Mock DOM 样式查询异常
+    const { clipsX, clipsY } = resolveElementClipAxes(cur, extraClipSelector, getStyle);
+    if (clipsX || clipsY) {
+      const r = cur.getBoundingClientRect?.();
+      if (r && r.width > 0 && r.height > 0) {
+        hasBoundary = true;
+        if (clipsX) {
+          boundLeft = Math.max(boundLeft, r.left);
+          boundRight = Math.min(boundRight, r.right);
         }
-      }
-      if (clipsX || clipsY) {
-        const r = cur.getBoundingClientRect?.();
-        if (r && r.width > 0 && r.height > 0) {
-          hasBoundary = true;
-          if (clipsX) {
-            boundLeft = Math.max(boundLeft, r.left);
-            boundRight = Math.min(boundRight, r.right);
-          }
-          if (clipsY) {
-            boundTop = Math.max(boundTop, r.top);
-            boundBottom = Math.min(boundBottom, r.bottom);
-          }
+        if (clipsY) {
+          boundTop = Math.max(boundTop, r.top);
+          boundBottom = Math.min(boundBottom, r.bottom);
         }
       }
     }
@@ -271,12 +309,22 @@ function resolvePopupBoundaryRect(anchorRootEl) {
     cur = cur.parentNode;
   }
 
-  if (!hasBoundary || !Number.isFinite(boundRight) || !Number.isFinite(boundBottom)) {
-    return null;
-  }
+  if (!hasBoundary) return null;
   const width = Math.max(0, boundRight - boundLeft);
   const height = Math.max(0, boundBottom - boundTop);
-  if (width <= 0 || height <= 0) return null;
+  if (width <= 0 || height <= 0) {
+    if (!allowEmpty) return null;
+    return {
+      left: boundLeft,
+      top: boundTop,
+      right: boundRight,
+      bottom: boundBottom,
+      width: 0,
+      height: 0,
+      isEmpty: true,
+    };
+  }
+  if (!Number.isFinite(boundRight) || !Number.isFinite(boundBottom)) return null;
   return { left: boundLeft, top: boundTop, right: boundRight, bottom: boundBottom, width, height };
 }
 

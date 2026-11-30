@@ -17,12 +17,16 @@
   --radius-xs: 5px;
 
   /* Host-Bridged Surfaces (Antigravity 2.0 + Antigravity IDE --vscode-* + safe fallback) */
-  --surface-bg: var(--background, var(--vscode-sideBar-background, var(--vscode-editor-background, hsl(0 0% 100%))));
+  --fallback-bg: hsl(0 0% 100%);
+  --fallback-panel: hsl(0 0% 100%);
+  --fallback-fg: hsl(215 22% 15%);
+  --fallback-muted: hsl(215 12% 44%);
+  --surface-bg: var(--background, var(--vscode-sideBar-background, var(--vscode-editor-background, var(--fallback-bg))));
   --surface-panel: var(
     --card,
     var(
       --background,
-      var(--vscode-editorWidget-background, var(--vscode-sideBar-background, var(--vscode-editor-background, hsl(0 0% 100%))))
+      var(--vscode-editorWidget-background, var(--vscode-sideBar-background, var(--vscode-editor-background, var(--fallback-panel))))
     )
   );
   --surface-subtle: color-mix(in srgb, var(--surface-panel) 97%, var(--text-primary) 3%);
@@ -58,8 +62,8 @@
   --fs-lg: calc(16px * var(--ui-font-scale, 1));
   --fs-hero: calc(20px * var(--ui-font-scale, 1));
 
-  --text-primary: var(--foreground, var(--vscode-foreground, var(--vscode-editor-foreground, hsl(215 22% 15%))));
-  --text-secondary: var(--muted-foreground, var(--vscode-descriptionForeground, hsl(215 12% 44%)));
+  --text-primary: var(--foreground, var(--vscode-foreground, var(--vscode-editor-foreground, var(--fallback-fg))));
+  --text-secondary: var(--muted-foreground, var(--vscode-descriptionForeground, var(--fallback-muted)));
   --text-muted: color-mix(in srgb, var(--text-secondary) 74%, var(--surface-panel) 26%);
   --text-inverse: var(--user-accent-contrast, var(--surface-panel));
 
@@ -238,6 +242,12 @@
 :root[data-color-scheme="dark"],
 :host([data-color-scheme="dark"]),
 [data-color-scheme="dark"] {
+  color-scheme: dark;
+  --fallback-bg: hsl(222 18% 10%);
+  --fallback-panel: hsl(222 16% 13%);
+  --fallback-fg: hsl(214 24% 92%);
+  --fallback-muted: hsl(215 14% 63%);
+
   --ctx-assistant: #0a84ff;
   --ctx-tool-results: #40c8e0;
   --ctx-user-input: #5e5ce6;
@@ -404,8 +414,16 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  html[data-standalone="true"] {
+  :root:not([data-color-scheme="light"]),
+  :host(:not([data-color-scheme="light"])) {
     color-scheme: dark;
+    --fallback-bg: hsl(222 18% 10%);
+    --fallback-panel: hsl(222 16% 13%);
+    --fallback-fg: hsl(214 24% 92%);
+    --fallback-muted: hsl(215 14% 63%);
+  }
+
+  html[data-standalone="true"]:not([data-color-scheme="light"]) {
     --background: hsl(222 18% 10%);
     --card: hsl(222 16% 13%);
     --border: hsl(220 14% 21%);
@@ -437,6 +455,10 @@
   display: none !important;
 }
 
+html {
+  background: var(--surface-bg);
+}
+
 html,
 body {
   margin: 0;
@@ -445,7 +467,6 @@ body {
   height: 100dvh;
   max-height: 100dvh;
   overflow: hidden;
-  background: var(--surface-bg);
   color: var(--text-primary);
   font-family: var(--font-sans);
   font-size: var(--fs-body);
@@ -4397,44 +4418,6 @@ html[data-standalone="true"] .app-shell {
 }
 
 /* Steps 3-way View Mode Switch (Dot-Matrix / Curve / Table) */
-.steps-title-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  flex: 0 1 auto;
-}
-
-.steps-header-scrub-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-track);
-  color: var(--text-secondary);
-  font-size: var(--fs-2xs);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 250px;
-}
-
-.steps-header-scrub-pill[hidden] {
-  display: none !important;
-}
-
-.steps-scrub-step {
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.steps-scrub-meta {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .steps-view-mode-switch {
   position: relative;
   display: inline-grid;
@@ -5012,7 +4995,7 @@ html[data-standalone="true"] .app-shell {
   z-index: 2501;
   --text-primary: var(
     --vscode-titleBar-activeForeground,
-    var(--foreground, var(--vscode-foreground, hsl(215 22% 15%)))
+    var(--foreground, var(--vscode-foreground, var(--fallback-fg)))
   );
   --text-secondary: color-mix(in srgb, var(--text-primary) 78%, transparent);
 }
@@ -7890,15 +7873,6 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
 /* --- 8. Steps Detail Table (Pure, Crisp, Calm Apple Neutral Tabular List) --- */
 [data-ui-theme="liquid-glass"] .table-viewport {
   background: transparent;
-}
-
-[data-ui-theme="liquid-glass"] .steps-header-scrub-pill {
-  background: var(--lg-seg-bg);
-  color: var(--lg-ink-2);
-}
-
-[data-ui-theme="liquid-glass"] .steps-scrub-step {
-  color: var(--lg-ink-1);
 }
 
 [data-ui-theme="liquid-glass"] .steps-view-mode-switch {

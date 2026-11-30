@@ -2,6 +2,32 @@
 
 All notable changes to **AGY Monitor** are documented in this file.
 
+## [1.2.6] - 2026-11
+
+### 更新内容
+- **移除「明细」图表标题栏悬停小条（消除窄栏换行抖动）**：
+  - 删除 `StepsDetailView` 与 `StepTrendChart` 标题右侧动态显隐的 `.steps-header-scrub-pill`（时间 · 模型 · 输出 Token 小条）及 `onHoverChange` 回调、关联样式与未用导入，避免窄侧栏悬浮点阵/曲线图时顶部控件在 1/2 行之间来回跳动。
+  - 完整保留四宫格图内实时数值读数、活动圆点、虚线十字标线及点阵列高亮交互。
+- **非独立 Webview / Shadow DOM 深色模式回退与宿主主题检测修复**：
+  - 为 `tokens.css` 与 `overlay.css` 补充亮/暗 `--fallback-*` 回退变量并扩展 `@media (prefers-color-scheme: dark)` 至 `:root:not([data-color-scheme="light"])` / `:host(:not([data-color-scheme="light"]))`，同时保持宿主 CSS 变量最高优先级。
+  - 收敛 `base.css` 回退背景仅作用在 `html`（`body` 保持透明），并在 `appearance.js` 的 `detectHostColorScheme` 中支持解析 `var(...)` 内联背景计算色值、精确通道比对 `--fallback-fg` / `--lg-ink-1` 与识别样式表浅色前景色，防止插件自身回退色、暗色系统下的固定亮色宿主 `body` 或透明宿主浅色文字引发误判与主题振荡。
+  - 为主面板与 `WindowOverlayShell` 补全 `data-color-mode` 属性监听及 `prefers-color-scheme` 变更事件监听并在卸载时规范清理。
+- **用量趋势 / 热力图 Tooltip 可视边界裁剪与动态尺寸失效**：
+  - 在 `domPatch.js` 导出 `resolvePopupBoundaryRect` 与 `collectPopupClipAncestors`，由 `chartMotion.js` 按滚动容器（`.custom-scroll-content` 等）、浮层面板（`.wm-popover-panel` / `.app-shell` / `.view-pane`）与视口的可视交集裁剪位置；交集为空或可用宽高不足时自动隐藏浮层，滚动时即刻清理悬停。
+  - 在 `TrendAreaChart.js` 中为可见 `chartWrap` 及其裁剪祖先节点注册 `ResizeObserver` 监听，并无条件挂载 `window` `resize` 监听，同时将当前语言环境、本地化调用数、格式化 Token/费用与模型分项纳入 `sizeKey` 签名，确保视口/浮窗缩放或同槽指标与语言变化后即时重算坐标并重新测量尺寸。
+
+### English
+- **Removed Steps Header Scrub Pill (Eliminates Narrow-Sidebar Wrapping Flicker)**:
+  - Removed the dynamic `.steps-header-scrub-pill` (timestamp, model, output tokens) next to the Steps header, `onHoverChange` callback, unused imports, and associated styles in `StepsDetailView` and `StepTrendChart`, preventing header controls from wrapping/flickering between 1 and 2 lines when hovering dots/curve charts in narrow sidebars.
+  - Preserved all in-chart 2×2 quad readouts, active point markers, dashed crosshairs, and dot-column highlights.
+- **Non-Standalone Dark Mode Fallback & Host Theme Detection Fixes**:
+  - Added light/dark `--fallback-*` tokens in `tokens.css` and `overlay.css` and extended `@media (prefers-color-scheme: dark)` to `:root:not([data-color-scheme="light"])` and `:host(:not([data-color-scheme="light"]))`, keeping host CSS variables authoritative.
+  - Scoped `base.css` `--surface-bg` paint to `html` only (leaving unstyled `body` transparent), updated `detectHostColorScheme` in `appearance.js` to resolve CSS-variable inline backgrounds via computed style, ignore browser-default black while recognizing stylesheet-defined light foregrounds, and compare plugin dark inks by per-channel RGBA proximity so fixed host surfaces do not oscillate with plugin fallbacks.
+  - Added `data-color-mode` attribute observation and `prefers-color-scheme` media-query listeners (with cleanup on `dispose()`) to both the panel entry and `WindowOverlayShell`.
+- **Usage Trend & Heatmap Tooltip Boundary Clipping & Resize/Size Invalidation**:
+  - Exported `resolvePopupBoundaryRect` and `collectPopupClipAncestors` in `domPatch.js` so `chartMotion.js` clamps floating tooltips strictly inside the intersecting scroll/panel/viewport bounds and hides automatically when empty or smaller than tooltip dimensions, clearing hover cleanly on container scroll.
+  - Updated `TrendAreaChart.js` to observe the visible `chartWrap` and clipping ancestors via `ResizeObserver` alongside an unconditional `window` `resize` listener for immediate tooltip repositioning without waiting for mouse movement, and expanded `sizeKey` to cover active locale, localized call count, formatted tokens/cost, and model breakdown changes.
+
 ## [1.2.5] - 2026-11
 
 ### 更新内容

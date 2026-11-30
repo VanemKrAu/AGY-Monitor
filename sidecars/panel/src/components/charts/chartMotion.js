@@ -3,7 +3,12 @@
  * for the consumption trend chart and heatmap.
  */
 
-import { patchAttr, patchClasses, patchStyleVar } from '../../core/domPatch.js';
+import {
+  patchAttr,
+  patchClasses,
+  patchStyleVar,
+  resolvePopupBoundaryRect,
+} from '../../core/domPatch.js';
 
 export const CHART_CURVE_MORPH_MS = 240;
 
@@ -489,7 +494,7 @@ export function createCubicCurveMorphController({ durationMs = CHART_CURVE_MORPH
 /**
  * Shared 2D pointer-following floating tooltip & focus-dot tracking controller.
  * Positions `.trend-tooltip` smoothly around the pointer (`above -> right -> left -> below`),
- * clamps inside the nearest scrollable viewport container, and arms `.is-tracking` (`150ms`)
+ * clamps inside the shared clipping bounds, and arms `.is-tracking` (`150ms`)
  * on both the tooltip and active SVG focus dots after the initial reveal frame.
  */
 export function createFloatingChartTooltipController({
@@ -624,36 +629,55 @@ export function createFloatingChartTooltipController({
     const anchorY = hasPointer ? Number(pointer.clientY) - wrapRect.top : fallbackY;
 
     if (cachedClipRect === undefined) {
-      const clipEl = containerEl.closest?.(clipSelector) || null;
-      cachedClipRect = clipEl?.getBoundingClientRect?.() || null;
+      const intersected = resolvePopupBoundaryRect(containerEl, {
+        extraClipSelector: clipSelector,
+        allowEmpty: true,
+      });
+      cachedClipRect =
+        intersected ?? (containerEl.closest?.(clipSelector)?.getBoundingClientRect?.() || null);
     }
     const clipRect = cachedClipRect;
-    const hasClip = Boolean(
-      clipRect && clipRect.height > 0 && wrapRect && wrapRect.height > 0
-    );
+    if (clipRect?.isEmpty) {
+      hide();
+      return false;
+    }
+    const hasClip =
+      clipRect?.width > 0 && clipRect.height > 0 && wrapRect?.width > 0 && wrapRect.height > 0;
+    const minX = hasClip ? Math.max(4, clipRect.left - wrapRect.left + 6) : 4;
+    const availableRight = hasClip
+      ? Math.min(wrapW - 4, clipRect.right - wrapRect.left - 6)
+      : wrapW - 4;
     const minY = hasClip ? clipRect.top - wrapRect.top + 6 : -tipH - 16;
-    const maxY = hasClip ? clipRect.bottom - wrapRect.top - tipH - 6 : wrapH + 16;
+    const availableBottom = hasClip ? clipRect.bottom - wrapRect.top - 6 : wrapH + tipH + 16;
+    if (hasClip && (availableRight - minX < tipW || availableBottom - minY < tipH)) {
+      hide();
+      return false;
+    }
+    const maxLeft = Math.max(minX, availableRight - tipW);
+    const maxY = hasClip ? Math.max(minY, availableBottom - tipH) : wrapH + 16;
 
-    const maxLeft = Math.max(4, wrapW - tipW - 4);
-    let leftPx = Math.max(4, Math.min(maxLeft, anchorX - tipW / 2));
+    let leftPx = anchorX - tipW / 2;
     const aboveY = anchorY - tipH - 14;
     let topPx;
 
     if (aboveY >= minY) {
-      topPx = Math.min(maxY, aboveY);
-    } else if (anchorX + 16 + tipW <= wrapW - 4) {
+      topPx = aboveY;
+    } else if (anchorX + 16 <= maxLeft) {
       leftPx = anchorX + 16;
-      topPx = Math.max(minY, Math.min(maxY, anchorY - tipH / 2));
-    } else if (anchorX - 16 - tipW >= 4) {
+      topPx = anchorY - tipH / 2;
+    } else if (anchorX - 16 - tipW >= minX) {
       leftPx = anchorX - 16 - tipW;
-      topPx = Math.max(minY, Math.min(maxY, anchorY - tipH / 2));
+      topPx = anchorY - tipH / 2;
     } else {
-      topPx = Math.max(minY, Math.min(maxY, anchorY + 18));
+      topPx = anchorY + 18;
     }
 
+    leftPx = Math.max(minX, Math.min(maxLeft, leftPx));
+    topPx = Math.max(minY, Math.min(maxY, topPx));
     patchStyleVar(tooltipEl, '--tip-x', `${Math.round(leftPx)}px`);
     patchStyleVar(tooltipEl, '--tip-shift', '0px');
     patchStyleVar(tooltipEl, '--tip-y', `${Math.round(topPx)}px`);
+    return true;
   }
 
   function show({
@@ -672,7 +696,7 @@ export function createFloatingChartTooltipController({
     const normalizedKey = String(sizeKey || '');
     const shouldRemeasure = wasHidden || normalizedKey !== lastSizeKey;
     lastSizeKey = normalizedKey;
-    positionNearAnchor({
+    const positioned = positionNearAnchor({
       fallbackX,
       fallbackY,
       pointer,
@@ -680,7 +704,7 @@ export function createFloatingChartTooltipController({
       viewHeight,
       remeasureTip: shouldRemeasure,
     });
-    armTracking(wasHidden, trackedDots);
+    if (positioned) armTracking(wasHidden, trackedDots);
   }
 
   function hide() {

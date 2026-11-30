@@ -496,6 +496,8 @@ export const ConsumptionView = defineComponent({
       contentEl: scrollInner,
       className: 'view-pane',
     });
+    const clearTrendHover = () => trendChart.clearHover?.();
+    scrollInner.addEventListener('scroll', clearTrendHover, { passive: true });
 
     const rootEl = h('div', { className: 'cons-view-stage' }, [
       viewScrollbar.el,
@@ -796,6 +798,7 @@ export const ConsumptionView = defineComponent({
     );
 
     onCleanup(() => {
+      scrollInner.removeEventListener('scroll', clearTrendHover);
       unsub();
       unsubView();
       unsubI18n();

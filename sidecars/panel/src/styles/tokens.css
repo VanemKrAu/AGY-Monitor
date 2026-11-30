@@ -16,12 +16,16 @@
   --radius-xs: 5px;
 
   /* Host-Bridged Surfaces (Antigravity 2.0 + Antigravity IDE --vscode-* + safe fallback) */
-  --surface-bg: var(--background, var(--vscode-sideBar-background, var(--vscode-editor-background, hsl(0 0% 100%))));
+  --fallback-bg: hsl(0 0% 100%);
+  --fallback-panel: hsl(0 0% 100%);
+  --fallback-fg: hsl(215 22% 15%);
+  --fallback-muted: hsl(215 12% 44%);
+  --surface-bg: var(--background, var(--vscode-sideBar-background, var(--vscode-editor-background, var(--fallback-bg))));
   --surface-panel: var(
     --card,
     var(
       --background,
-      var(--vscode-editorWidget-background, var(--vscode-sideBar-background, var(--vscode-editor-background, hsl(0 0% 100%))))
+      var(--vscode-editorWidget-background, var(--vscode-sideBar-background, var(--vscode-editor-background, var(--fallback-panel))))
     )
   );
   --surface-subtle: color-mix(in srgb, var(--surface-panel) 97%, var(--text-primary) 3%);
@@ -57,8 +61,8 @@
   --fs-lg: calc(16px * var(--ui-font-scale, 1));
   --fs-hero: calc(20px * var(--ui-font-scale, 1));
 
-  --text-primary: var(--foreground, var(--vscode-foreground, var(--vscode-editor-foreground, hsl(215 22% 15%))));
-  --text-secondary: var(--muted-foreground, var(--vscode-descriptionForeground, hsl(215 12% 44%)));
+  --text-primary: var(--foreground, var(--vscode-foreground, var(--vscode-editor-foreground, var(--fallback-fg))));
+  --text-secondary: var(--muted-foreground, var(--vscode-descriptionForeground, var(--fallback-muted)));
   --text-muted: color-mix(in srgb, var(--text-secondary) 74%, var(--surface-panel) 26%);
   --text-inverse: var(--user-accent-contrast, var(--surface-panel));
 
@@ -237,6 +241,12 @@
 :root[data-color-scheme="dark"],
 :host([data-color-scheme="dark"]),
 [data-color-scheme="dark"] {
+  color-scheme: dark;
+  --fallback-bg: hsl(222 18% 10%);
+  --fallback-panel: hsl(222 16% 13%);
+  --fallback-fg: hsl(214 24% 92%);
+  --fallback-muted: hsl(215 14% 63%);
+
   --ctx-assistant: #0a84ff;
   --ctx-tool-results: #40c8e0;
   --ctx-user-input: #5e5ce6;
@@ -403,8 +413,16 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  html[data-standalone="true"] {
+  :root:not([data-color-scheme="light"]),
+  :host(:not([data-color-scheme="light"])) {
     color-scheme: dark;
+    --fallback-bg: hsl(222 18% 10%);
+    --fallback-panel: hsl(222 16% 13%);
+    --fallback-fg: hsl(214 24% 92%);
+    --fallback-muted: hsl(215 14% 63%);
+  }
+
+  html[data-standalone="true"]:not([data-color-scheme="light"]) {
     --background: hsl(222 18% 10%);
     --card: hsl(222 16% 13%);
     --border: hsl(220 14% 21%);

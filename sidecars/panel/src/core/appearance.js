@@ -177,14 +177,7 @@ function parseAlphaToken(rawAlpha) {
   return Number.isFinite(num) ? num : 1;
 }
 
-/**
- * Parse `#hex`, `rgb()/rgba()`, or `hsl()/hsla()` into perceptual luminance `[0, 1]`.
- * Returns `null` when transparent (`alpha <= 0.15`) or unparseable.
- *
- * @param {string | null | undefined} rawColor
- * @returns {number | null}
- */
-export function parseCssColorLuminance(rawColor) {
+function parseCssColorInfo(rawColor) {
   const str = String(rawColor ?? '').trim().toLowerCase();
   if (!str || str === 'transparent' || str === 'none' || str === 'inherit' || str === 'initial') {
     return null;
@@ -212,7 +205,7 @@ export function parseCssColorLuminance(rawColor) {
     if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b) || a <= 0.15) {
       return null;
     }
-    return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    return { r, g, b, lum: (0.299 * r + 0.587 * g + 0.114 * b) / 255, alpha: a };
   }
 
   const rgbMatch = str.match(/^rgba?\(([^)]+)\)$/);
@@ -233,7 +226,7 @@ export function parseCssColorLuminance(rawColor) {
     if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b) || a <= 0.15) {
       return null;
     }
-    return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    return { r, g, b, lum: (0.299 * r + 0.587 * g + 0.114 * b) / 255, alpha: a };
   }
 
   const hslMatch = str.match(/^hsla?\(([^)]+)\)$/);
@@ -253,32 +246,32 @@ export function parseCssColorLuminance(rawColor) {
       return null;
     }
     const [r, g, b] = hslToRgb(h, s, l);
-    return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    return { r, g, b, lum: (0.299 * r + 0.587 * g + 0.114 * b) / 255, alpha: a };
   }
 
   return null;
 }
 
-function readStyleProp(el, cs, prop) {
-  if (prop.startsWith('--')) {
-    const inlineVal =
-      typeof el?.style?.getPropertyValue === 'function'
-        ? el.style.getPropertyValue(prop)
-        : el?.style?.[prop];
-    if (inlineVal && String(inlineVal).trim()) return String(inlineVal).trim();
-    const compVal = cs?.getPropertyValue?.(prop);
-    return compVal ? String(compVal).trim() : '';
-  }
-  const inlineVal = el?.style?.[prop];
-  if (inlineVal && String(inlineVal).trim()) return String(inlineVal).trim();
-  const compVal = cs?.[prop];
-  return compVal ? String(compVal).trim() : '';
+/**
+ * Parse `#hex`, `rgb()/rgba()`, or `hsl()/hsla()` into perceptual luminance `[0, 1]`.
+ * Returns `null` when transparent (`alpha <= 0.15`) or unparseable.
+ *
+ * @param {string | null | undefined} rawColor
+ * @returns {number | null}
+ */
+export function parseCssColorLuminance(rawColor) {
+  return parseCssColorInfo(rawColor)?.lum ?? null;
+}
+
+function readStyleVar(el, cs, name) {
+  const inlineVal = el.style?.getPropertyValue?.(name) ?? el.style?.[name];
+  return String(inlineVal || '').trim() || String(cs?.getPropertyValue?.(name) || '').trim();
 }
 
 /**
  * Detect whether the active host surface is `'light'` or `'dark'`.
  * Inspects explicit Antigravity / VS Code theme classes & attributes first,
- * then actual computed surface/text luminance, then `prefers-color-scheme`.
+ * then host surface/text luminance, then `prefers-color-scheme`.
  *
  * @param {HTMLElement | null | undefined} [targetEl]
  * @returns {'light' | 'dark'}
@@ -335,12 +328,11 @@ export function detectHostColorScheme(targetEl = null) {
       bgTargets.push(el);
     }
   }
-  const bgProps = [
+  const hostBgVars = [
     '--background',
     '--card',
     '--vscode-sideBar-background',
     '--vscode-editor-background',
-    'backgroundColor',
   ];
   for (const el of bgTargets) {
     let cs = null;
@@ -349,16 +341,43 @@ export function detectHostColorScheme(targetEl = null) {
     } catch {
       cs = null;
     }
-    for (const prop of bgProps) {
-      const lum = parseCssColorLuminance(readStyleProp(el, cs, prop));
+    const hostBgColors = hostBgVars.map((name) => readStyleVar(el, cs, name));
+    for (const color of hostBgColors) {
+      const lum = parseCssColorLuminance(color);
       if (lum !== null) {
         return lum > 0.52 ? 'light' : 'dark';
       }
     }
+
+    const inlineBg = String(el.style?.backgroundColor || '').trim();
+    const inlineBgLum = inlineBg ? parseCssColorLuminance(inlineBg) : null;
+    if (inlineBgLum !== null) {
+      return inlineBgLum > 0.52 ? 'light' : 'dark';
+    }
+    const bgLum = parseCssColorLuminance(cs?.backgroundColor);
+    if (bgLum === null) continue;
+    const isPluginSurfaceTarget = el === doc?.documentElement || Boolean(el.shadowRoot);
+    const fallbackBg = readStyleVar(el, cs, '--fallback-bg');
+    if (isPluginSurfaceTarget && fallbackBg) {
+      // Only skip plugin-owned surfaces (`html` or Shadow DOM host) when they reflect our own fallback paint.
+      const fallbackLum = parseCssColorLuminance(fallbackBg);
+      const isNonPluginInlineVar =
+        Boolean(inlineBg) &&
+        /\bvar\s*\(/i.test(inlineBg) &&
+        !/\bvar\s*\(\s*--(?:surface-bg|fallback-bg)\b/i.test(inlineBg);
+      if (
+        !isNonPluginInlineVar &&
+        ((fallbackLum !== null && Math.abs(bgLum - fallbackLum) <= 0.02) ||
+          (el.shadowRoot && !hostBgColors.some(Boolean)))
+      ) {
+        continue;
+      }
+    }
+    return bgLum > 0.52 ? 'light' : 'dark';
   }
 
-  // 3. Computed / inline foreground text luminance
-  const fgProps = ['--foreground', '--vscode-foreground', '--vscode-editor-foreground', 'color'];
+  // 3. Host foreground tokens, explicit inline colors, and stylesheet-set light text
+  const hostFgVars = ['--foreground', '--vscode-foreground', '--vscode-editor-foreground'];
   for (const el of bgTargets) {
     let cs = null;
     try {
@@ -366,10 +385,52 @@ export function detectHostColorScheme(targetEl = null) {
     } catch {
       cs = null;
     }
-    for (const prop of fgProps) {
-      const lum = parseCssColorLuminance(readStyleProp(el, cs, prop));
+    const hostFgColors = hostFgVars.map((name) => readStyleVar(el, cs, name));
+    for (const color of hostFgColors) {
+      const lum = parseCssColorLuminance(color);
       if (lum !== null) {
         return lum < 0.48 ? 'light' : 'dark';
+      }
+    }
+
+    const inlineFg = String(el.style?.color || '').trim();
+    const inlineFgLum = inlineFg ? parseCssColorLuminance(inlineFg) : null;
+    if (inlineFgLum !== null) {
+      return inlineFgLum < 0.48 ? 'light' : 'dark';
+    }
+
+    const compFgInfo = parseCssColorInfo(cs?.color);
+    if (compFgInfo && compFgInfo.lum > 0.52) {
+      const isPluginFgTarget =
+        el === doc?.documentElement || el === doc?.body || Boolean(el.shadowRoot);
+      const isDarkSchemeApplied =
+        el.getAttribute?.('data-color-scheme') === 'dark' ||
+        (el === doc?.body && doc?.documentElement?.getAttribute?.('data-color-scheme') === 'dark');
+      const isPluginFgVar =
+        Boolean(inlineFg) && /\bvar\s*\(\s*--(?:text-primary|fallback-fg|lg-ink-1)\b/i.test(inlineFg);
+      if (isPluginFgTarget && isDarkSchemeApplied && !isPluginFgVar) {
+        const matchesOwnInk = (tokenName) => {
+          const info = parseCssColorInfo(readStyleVar(el, cs, tokenName));
+          return Boolean(
+            info &&
+              Math.abs(compFgInfo.r - info.r) <= 1 &&
+              Math.abs(compFgInfo.g - info.g) <= 1 &&
+              Math.abs(compFgInfo.b - info.b) <= 1 &&
+              Math.abs(compFgInfo.alpha - info.alpha) <= 0.02
+          );
+        };
+        const isLiquidGlassDefaultInk =
+          el.getAttribute?.('data-ui-theme') === 'liquid-glass' &&
+          Math.abs(compFgInfo.r - 255) <= 1 &&
+          Math.abs(compFgInfo.g - 255) <= 1 &&
+          Math.abs(compFgInfo.b - 255) <= 1 &&
+          Math.abs(compFgInfo.alpha - 0.93) <= 0.02;
+        if (matchesOwnInk('--fallback-fg') || matchesOwnInk('--lg-ink-1') || isLiquidGlassDefaultInk) {
+          continue;
+        }
+      }
+      if (!isPluginFgVar) {
+        return 'dark';
       }
     }
   }

@@ -7,6 +7,7 @@
  */
 
 import {
+  collectPopupClipAncestors,
   h,
   patchAttr,
   patchClasses,
@@ -703,17 +704,38 @@ export function createTrendAreaChart({ onSelectSlot = null } = {}) {
     useFloatingClass: false,
   });
 
-  function populateTooltipContent(slot) {
+  let lastTooltipSizeKey = '';
+  function buildTooltipPayload(slot) {
+    const title = slot.customTitle || formatTrendSlotFullLabel(slot) || slot.label || '--';
     const slotTok = safeSlotTokens(slot.tokens);
+    const callsText = t('cons.callsCount', { calls: Math.max(0, Math.floor(Number(slot.calls) || 0)) });
     const slotCost = Number.isFinite(Number(slot.costUsd)) ? Math.max(0, Number(slot.costUsd)) : 0;
-    tooltipContent.update({
-      title: slot.customTitle || formatTrendSlotFullLabel(slot) || slot.label || '--',
+    const costText = formatUsd(slotCost, {
+      precise: slotCost > 0 && slotCost < 0.1,
+    });
+    const segments = Array.isArray(slot.modelSegments) ? slot.modelSegments : [];
+    const segSig = segments
+      .map((seg) => `${seg?.key || ''}:${seg?.label || ''}:${seg?.pctText || ''}:${seg?.tokens ?? ''}`)
+      .join(',');
+    return {
+      title,
       calls: slot.calls,
       totalTokens: slotTok,
-      costText: formatUsd(slotCost, {
-        precise: slotCost > 0 && slotCost < 0.1,
-      }),
-      segments: Array.isArray(slot.modelSegments) ? slot.modelSegments : [],
+      costText,
+      segments,
+      sizeKey: `${getEffectiveLocale()}|${title}|${callsText}|${formatTokensPrecise(slotTok)}|${costText}|${segSig}`,
+    };
+  }
+
+  function populateTooltipContent(slot) {
+    const payload = buildTooltipPayload(slot);
+    lastTooltipSizeKey = payload.sizeKey;
+    tooltipContent.update({
+      title: payload.title,
+      calls: payload.calls,
+      totalTokens: payload.totalTokens,
+      costText: payload.costText,
+      segments: payload.segments,
     });
   }
 
@@ -762,7 +784,7 @@ export function createTrendAreaChart({ onSelectSlot = null } = {}) {
       }
     }
 
-    const wrapRect = tooltipCtrl.getWrapRect();
+    const wrapRect = (ensureResizeObserved(), tooltipCtrl.getWrapRect());
     const wrapW =
       wrapRect && wrapRect.width > 0
         ? wrapRect.width
@@ -776,6 +798,7 @@ export function createTrendAreaChart({ onSelectSlot = null } = {}) {
       trackedDots: [hoverDot],
       viewWidth: viewW,
       viewHeight: VIEW_H,
+      sizeKey: `line:${idx}:${lastTooltipSizeKey || buildTooltipPayload(slot).sizeKey}`,
     });
   }
 
@@ -833,7 +856,7 @@ export function createTrendAreaChart({ onSelectSlot = null } = {}) {
       populateTooltipContent(slot);
     }
 
-    const wrapRect = tooltipCtrl.getWrapRect();
+    const wrapRect = (ensureResizeObserved(), tooltipCtrl.getWrapRect());
     const cellRect = targetCell.getBoundingClientRect?.() || null;
     const wrapW =
       wrapRect && wrapRect.width > 0
@@ -874,6 +897,7 @@ export function createTrendAreaChart({ onSelectSlot = null } = {}) {
       trackedDots: [],
       viewWidth: viewW,
       viewHeight: VIEW_H,
+      sizeKey: `${currentHmMode}:${idx}:${lastTooltipSizeKey || buildTooltipPayload(slot).sizeKey}`,
     });
   }
 
@@ -1172,25 +1196,45 @@ export function createTrendAreaChart({ onSelectSlot = null } = {}) {
   hmGridEl.addEventListener('click', handleHeatmapClick);
   hmGridEl.addEventListener('mouseleave', clearHover);
   hmScrollEl.addEventListener('wheel', handleHeatmapWheel);
+  hmScrollEl.addEventListener('scroll', clearHover, { passive: true });
 
   let resizeObs = null;
   let onWinResize = null;
+  const observedResizeEls = new Set();
+  function ensureResizeObserved() {
+    if (!resizeObs) return;
+    for (const targetEl of [chartWrap, ...collectPopupClipAncestors(chartWrap, '.view-pane')]) {
+      if (!targetEl || observedResizeEls.has(targetEl)) continue;
+      observedResizeEls.add(targetEl);
+      try {
+        resizeObs.observe(targetEl);
+      } catch {
+        // 忽略无效监听节点
+      }
+    }
+  }
+  const handleChartResize = () => {
+    invalidateHoverRects();
+    ensureResizeObserved();
+    if (!currentIsHeatmap && syncViewWidth() && currentSlots.length > 0) {
+      lastRenderSig = '';
+      update(currentSlots);
+      return;
+    }
+    if (hoveredIdx >= 0 && !tooltipEl.hasAttribute('hidden')) {
+      if (currentIsHeatmap) {
+        showHeatmapHoverAtIndex(hoveredIdx, hoveredCellEl, lastPointer);
+      } else {
+        showLineHoverAtIndex(hoveredIdx, lastPointer);
+      }
+    }
+  };
   if (typeof ResizeObserver === 'function') {
-    resizeObs = new ResizeObserver(() => {
-      invalidateHoverRects();
-      if (!currentIsHeatmap && syncViewWidth() && currentSlots.length > 0) {
-        lastRenderSig = '';
-        update(currentSlots);
-      }
-    });
-    resizeObs.observe(plotStage);
-  } else if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    onWinResize = () => {
-      if (!currentIsHeatmap && syncViewWidth() && currentSlots.length > 0) {
-        lastRenderSig = '';
-        update(currentSlots);
-      }
-    };
+    resizeObs = new ResizeObserver(handleChartResize);
+    ensureResizeObserved();
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    onWinResize = handleChartResize;
     window.addEventListener('resize', onWinResize);
   }
 
@@ -1206,8 +1250,10 @@ export function createTrendAreaChart({ onSelectSlot = null } = {}) {
     hmGridEl.removeEventListener('click', handleHeatmapClick);
     hmGridEl.removeEventListener('mouseleave', clearHover);
     hmScrollEl.removeEventListener('wheel', handleHeatmapWheel);
+    hmScrollEl.removeEventListener('scroll', clearHover);
     resizeObs?.disconnect();
     resizeObs = null;
+    observedResizeEls.clear();
     if (onWinResize && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
       window.removeEventListener('resize', onWinResize);
       onWinResize = null;
@@ -1218,6 +1264,7 @@ export function createTrendAreaChart({ onSelectSlot = null } = {}) {
    * 根据最新时间分桶序列重绘平滑曲线（<=90天/小时级）或 7×W 矩阵热力图（>90天，支持日/周/月/全部四档）。
    */
   function update(series = [], opts = {}) {
+    ensureResizeObserved();
     if (opts && opts.heatmapMode !== undefined) {
       const nextHmMode = normalizeHeatmapMode(opts.heatmapMode);
       if (nextHmMode !== currentHmMode) {
@@ -1757,6 +1804,7 @@ export function createTrendAreaChart({ onSelectSlot = null } = {}) {
     update,
     setHeatmapMode,
     getHeatmapMode: () => currentHmMode,
+    clearHover,
     destroy,
   };
 }

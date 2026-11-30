@@ -732,44 +732,6 @@
 }
 
 /* Steps 3-way View Mode Switch (Dot-Matrix / Curve / Table) */
-.steps-title-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  flex: 0 1 auto;
-}
-
-.steps-header-scrub-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-track);
-  color: var(--text-secondary);
-  font-size: var(--fs-2xs);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 250px;
-}
-
-.steps-header-scrub-pill[hidden] {
-  display: none !important;
-}
-
-.steps-scrub-step {
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.steps-scrub-meta {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .steps-view-mode-switch {
   position: relative;
   display: inline-grid;

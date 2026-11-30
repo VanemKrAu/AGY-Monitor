@@ -43,11 +43,7 @@ import { CustomSelect } from '../components/ui/CustomSelect.js';
 import { createSearchInput } from '../components/ui/SearchInput.js';
 import { StepTrendChart } from '../components/charts/StepTrendChart.js';
 import { StepTableWidget } from '../components/widgets/StepTableWidget.js';
-import {
-  formatStepClockTime,
-  resolveStepTimestampMs,
-  sortStepsByColumn,
-} from '../registries/stepColumnRegistry.js';
+import { sortStepsByColumn } from '../registries/stepColumnRegistry.js';
 
 function getStepModelGroupKey(step) {
   if (!step || typeof step !== 'object') return t('fmt.unknownModel');
@@ -568,33 +564,7 @@ export const StepsDetailView = defineComponent({
       [viewModeThumbEl, ...viewModeBtns.map((item) => item.btn)]
     );
 
-    const headerScrubStepEl = h('strong', { className: 'steps-scrub-step text-mono' });
-    const headerScrubMetaEl = h('span', { className: 'steps-scrub-meta' });
-    const headerScrubPillEl = h(
-      'span',
-      { className: 'steps-header-scrub-pill', hidden: true },
-      [headerScrubStepEl, headerScrubMetaEl]
-    );
-    const stepsTitleGroupEl = h('div', { className: 'steps-title-group' }, [
-      stepsTitleEl,
-      headerScrubPillEl,
-    ]);
-
-    const stepTrendChart = StepTrendChart({
-      onHoverChange: (info) => {
-        if (!info || currentViewMode === 'table') {
-          patchAttr(headerScrubPillEl, 'hidden', true);
-          return;
-        }
-        const clock = formatStepClockTime(resolveStepTimestampMs(info.step), {
-          stepIndex: info.stepIndex,
-        });
-        patchText(headerScrubStepEl, clock.title ? clock.text : '—');
-        const metaParts = [info.modelText, info.outputTokensText].filter(Boolean);
-        patchText(headerScrubMetaEl, metaParts.length > 0 ? ` · ${metaParts.join(' · ')}` : '');
-        patchAttr(headerScrubPillEl, 'hidden', false);
-      },
-    });
+    const stepTrendChart = StepTrendChart();
 
     function applyStepsViewMode(nextMode, { skipChartUpdate = false } = {}) {
       const resolved =
@@ -624,7 +594,6 @@ export const StepsDetailView = defineComponent({
           stepTrendChart.refs.update({
             steps: currentTableSteps,
             mode: resolved,
-            displaySettings: currentDisplaySettings,
             immediate: true,
           });
         }
@@ -645,7 +614,7 @@ export const StepsDetailView = defineComponent({
       [
         h('div', { className: 'panel-header steps-panel-header' }, [
           h('div', { className: 'steps-header-controls' }, [
-            stepsTitleGroupEl,
+            stepsTitleEl,
             h('div', { className: 'steps-header-right' }, [
               headerFiltersEl,
               viewModeSwitchEl,
@@ -999,7 +968,6 @@ export const StepsDetailView = defineComponent({
         stepTrendChart.refs.update({
           steps: tableSteps,
           mode: currentViewMode,
-          displaySettings,
           immediate: !allowNewRowFade,
         });
       }

@@ -40,13 +40,13 @@ async function bootstrapApp(mountTarget = document.getElementById('app-root')) {
       if (document.documentElement) {
         hostThemeObserver.observe(document.documentElement, {
           attributes: true,
-          attributeFilter: ['class', 'style', 'data-theme', 'data-vscode-theme-kind'],
+          attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode', 'data-vscode-theme-kind'],
         });
       }
       if (document.body) {
         hostThemeObserver.observe(document.body, {
           attributes: true,
-          attributeFilter: ['class', 'style', 'data-theme', 'data-vscode-theme-kind'],
+          attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode', 'data-vscode-theme-kind'],
         });
       }
       if (document.head) {

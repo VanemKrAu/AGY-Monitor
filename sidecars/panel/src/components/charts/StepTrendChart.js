@@ -9,11 +9,7 @@
 import { defineComponent } from '../../core/component.js';
 import { isLiquidGlassActiveForElement } from '../../core/appearance.js';
 import { h, patchAttr, patchText } from '../../core/domPatch.js';
-import {
-  formatTokens,
-  formatUsd,
-  resolveModelDisplayInfo,
-} from '../../core/formatters.js';
+import { formatUsd } from '../../core/formatters.js';
 import { t } from '../../i18n/index.js';
 
 const DOT_ROWS = 6;
@@ -106,7 +102,6 @@ function normalizeRecentSeries(rawSteps) {
     const cost = toFiniteNonNegative(st.costUsd);
     if (tps == null && ttft == null && cache == null && cost == null) continue;
     valid.push({
-      step: st,
       stepIndex: Number(st.stepIndex) || 0,
       createdAtMs: Number(st.createdAtMs) || 0,
       order: i,
@@ -114,7 +109,6 @@ function normalizeRecentSeries(rawSteps) {
       ttft,
       cache,
       cost,
-      outputTokens: Math.max(0, Number(st.outputTokens || 0)),
     });
   }
   if (valid.length === 0) return [];
@@ -446,13 +440,10 @@ function drawRoundedRect(ctx, x, y, w, h, r) {
 
 export const StepTrendChart = defineComponent({
   name: 'StepTrendChart',
-  setup({ props, onCleanup }) {
-    const onHoverChange = typeof props?.onHoverChange === 'function' ? props.onHoverChange : null;
-
+  setup({ onCleanup }) {
     let mode = 'dots'; // 'dots' | 'curve'
     let series = [];
     let scales = computeStepTrendScales([]);
-    let displaySettings = {};
     let hoverIdx = -1;
     let rafId = null;
     let resizeObserver = null;
@@ -580,23 +571,6 @@ export const StepTrendChart = defineComponent({
         patchText(entry.numEl, parts.num);
         patchText(entry.unitEl, parts.unit);
         patchAttr(entry.unitEl, 'hidden', !parts.unit);
-      }
-
-      if (onHoverChange) {
-        if (isHover && activeItem) {
-          const modelInfo = resolveModelDisplayInfo(activeItem.step, displaySettings, {
-            fallback: t('fmt.unknownModel'),
-          });
-          onHoverChange({
-            step: activeItem.step,
-            stepIndex: activeItem.stepIndex,
-            modelText: modelInfo.text || modelInfo.baseText || '',
-            outputTokensText:
-              activeItem.outputTokens > 0 ? `${formatTokens(activeItem.outputTokens)} tok` : '',
-          });
-        } else {
-          onHoverChange(null);
-        }
       }
     }
 
@@ -830,8 +804,6 @@ export const StepTrendChart = defineComponent({
       if (hoverIdx !== -1) {
         hoverIdx = -1;
         draw();
-      } else if (onHoverChange) {
-        onHoverChange(null);
       }
     }
 
@@ -879,12 +851,10 @@ export const StepTrendChart = defineComponent({
     function update({
       steps = [],
       mode: nextMode = mode,
-      displaySettings: nextDisplaySettings = {},
       immediate = false,
     } = {}) {
       const modeChanged = nextMode !== mode;
       mode = nextMode === 'curve' ? 'curve' : 'dots';
-      displaySettings = nextDisplaySettings || {};
       series = normalizeRecentSeries(steps);
       scales = computeStepTrendScales(series);
       if (hoverIdx >= series.length) {
