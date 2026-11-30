@@ -177,14 +177,7 @@ function parseAlphaToken(rawAlpha) {
   return Number.isFinite(num) ? num : 1;
 }
 
-/**
- * Parse `#hex`, `rgb()/rgba()`, or `hsl()/hsla()` into perceptual luminance `[0, 1]`.
- * Returns `null` when transparent (`alpha <= 0.15`) or unparseable.
- *
- * @param {string | null | undefined} rawColor
- * @returns {number | null}
- */
-export function parseCssColorLuminance(rawColor) {
+function parseCssColorInfo(rawColor) {
   const str = String(rawColor ?? '').trim().toLowerCase();
   if (!str || str === 'transparent' || str === 'none' || str === 'inherit' || str === 'initial') {
     return null;
@@ -212,7 +205,7 @@ export function parseCssColorLuminance(rawColor) {
     if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b) || a <= 0.15) {
       return null;
     }
-    return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    return { r, g, b, lum: (0.299 * r + 0.587 * g + 0.114 * b) / 255, alpha: a };
   }
 
   const rgbMatch = str.match(/^rgba?\(([^)]+)\)$/);
@@ -233,7 +226,7 @@ export function parseCssColorLuminance(rawColor) {
     if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b) || a <= 0.15) {
       return null;
     }
-    return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    return { r, g, b, lum: (0.299 * r + 0.587 * g + 0.114 * b) / 255, alpha: a };
   }
 
   const hslMatch = str.match(/^hsla?\(([^)]+)\)$/);
@@ -253,29 +246,37 @@ export function parseCssColorLuminance(rawColor) {
       return null;
     }
     const [r, g, b] = hslToRgb(h, s, l);
-    return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    return { r, g, b, lum: (0.299 * r + 0.587 * g + 0.114 * b) / 255, alpha: a };
   }
 
   return null;
 }
 
-function readStyleProp(el, cs, prop) {
-  if (prop.startsWith('--')) {
-    const inlineVal =
-      typeof el?.style?.getPropertyValue === 'function'
-        ? el.style.getPropertyValue(prop)
-        : el?.style?.[prop];
-    if (inlineVal && String(inlineVal).trim()) return String(inlineVal).trim();
-    const compVal = cs?.getPropertyValue?.(prop);
-    return compVal ? String(compVal).trim() : '';
-  }
-  const inlineVal = el?.style?.[prop];
-  if (inlineVal && String(inlineVal).trim()) return String(inlineVal).trim();
-  const compVal = cs?.[prop];
-  return compVal ? String(compVal).trim() : '';
+/**
+ * Parse `#hex`, `rgb()/rgba()`, or `hsl()/hsla()` into perceptual luminance `[0, 1]`.
+ * Returns `null` when transparent (`alpha <= 0.15`) or unparseable.
+ *
+ * @param {string | null | undefined} rawColor
+ * @returns {number | null}
+ */
+export function parseCssColorLuminance(rawColor) {
+  return parseCssColorInfo(rawColor)?.lum ?? null;
 }
 
-function inspectHostColorScheme(targetEl = null) {
+function readStyleVar(el, cs, name) {
+  const inlineVal = el.style?.getPropertyValue?.(name) ?? el.style?.[name];
+  return String(inlineVal || '').trim() || String(cs?.getPropertyValue?.(name) || '').trim();
+}
+
+/**
+ * Detect whether the active host surface is `'light'` or `'dark'`.
+ * Inspects explicit Antigravity / VS Code theme classes & attributes first,
+ * then host surface/text luminance, then `prefers-color-scheme`.
+ *
+ * @param {HTMLElement | null | undefined} [targetEl]
+ * @returns {'light' | 'dark'}
+ */
+export function detectHostColorScheme(targetEl = null) {
   const doc = typeof document !== 'undefined' ? document : null;
   const win = typeof window !== 'undefined' ? window : null;
   let workbenchEl = null;
@@ -299,41 +300,40 @@ function inspectHostColorScheme(targetEl = null) {
       .trim()
       .toLowerCase();
     if (vscodeKind) {
-      if (vscodeKind.includes('light')) return { scheme: 'light', source: 'host' };
-      if (vscodeKind.includes('dark') || vscodeKind.includes('high-contrast')) {
-        return { scheme: 'dark', source: 'host' };
-      }
+      if (vscodeKind.includes('light')) return 'light';
+      if (vscodeKind.includes('dark') || vscodeKind.includes('high-contrast')) return 'dark';
     }
     const dataTheme = String(
       el.getAttribute?.('data-theme') || el.getAttribute?.('data-color-mode') || ''
     )
       .trim()
       .toLowerCase();
-    if (dataTheme === 'light' || dataTheme.endsWith('-light')) {
-      return { scheme: 'light', source: 'host' };
-    }
-    if (dataTheme === 'dark' || dataTheme.endsWith('-dark')) {
-      return { scheme: 'dark', source: 'host' };
-    }
+    if (dataTheme === 'light' || dataTheme.endsWith('-light')) return 'light';
+    if (dataTheme === 'dark' || dataTheme.endsWith('-dark')) return 'dark';
 
     const rawCls = typeof el.className === 'string' ? el.className : '';
     if (rawCls) {
       const tokens = rawCls.trim().toLowerCase().split(/\s+/);
       for (const tok of tokens) {
-        if (LIGHT_THEME_CLASSES.has(tok)) return { scheme: 'light', source: 'host' };
-        if (DARK_THEME_CLASSES.has(tok)) return { scheme: 'dark', source: 'host' };
+        if (LIGHT_THEME_CLASSES.has(tok)) return 'light';
+        if (DARK_THEME_CLASSES.has(tok)) return 'dark';
       }
     }
   }
 
-  // 2. Host CSS variables & computed / inline surface background luminance
+  // 2. Computed / inline surface background luminance
   const bgTargets = [];
   for (const el of [targetEl, doc?.body, doc?.documentElement, workbenchEl]) {
     if (el && !bgTargets.includes(el)) {
       bgTargets.push(el);
     }
   }
-  const hostBgVars = ['--background', '--card', '--vscode-sideBar-background', '--vscode-editor-background'];
+  const hostBgVars = [
+    '--background',
+    '--card',
+    '--vscode-sideBar-background',
+    '--vscode-editor-background',
+  ];
   for (const el of bgTargets) {
     let cs = null;
     try {
@@ -341,28 +341,42 @@ function inspectHostColorScheme(targetEl = null) {
     } catch {
       cs = null;
     }
-    for (const prop of hostBgVars) {
-      const lum = parseCssColorLuminance(readStyleProp(el, cs, prop));
+    const hostBgColors = hostBgVars.map((name) => readStyleVar(el, cs, name));
+    for (const color of hostBgColors) {
+      const lum = parseCssColorLuminance(color);
       if (lum !== null) {
-        return { scheme: lum > 0.52 ? 'light' : 'dark', source: 'host' };
+        return lum > 0.52 ? 'light' : 'dark';
       }
     }
-    const inlineBg = el?.style?.backgroundColor;
+
+    const inlineBg = String(el.style?.backgroundColor || '').trim();
     const inlineBgLum = inlineBg ? parseCssColorLuminance(inlineBg) : null;
     if (inlineBgLum !== null) {
-      return { scheme: inlineBgLum > 0.52 ? 'light' : 'dark', source: 'host' };
+      return inlineBgLum > 0.52 ? 'light' : 'dark';
     }
-    const compBgLum = parseCssColorLuminance(cs?.backgroundColor);
-    if (compBgLum !== null) {
-      const fbBgLum = parseCssColorLuminance(readStyleProp(el, cs, '--fallback-bg'));
-      // Ignore our own base.css surface fallback so OS theme changes never lock onto fallback colors.
-      if (fbBgLum === null || Math.abs(compBgLum - fbBgLum) > 0.02) {
-        return { scheme: compBgLum > 0.52 ? 'light' : 'dark', source: 'host' };
+    const bgLum = parseCssColorLuminance(cs?.backgroundColor);
+    if (bgLum === null) continue;
+    const isPluginSurfaceTarget = el === doc?.documentElement || Boolean(el.shadowRoot);
+    const fallbackBg = readStyleVar(el, cs, '--fallback-bg');
+    if (isPluginSurfaceTarget && fallbackBg) {
+      // Only skip plugin-owned surfaces (`html` or Shadow DOM host) when they reflect our own fallback paint.
+      const fallbackLum = parseCssColorLuminance(fallbackBg);
+      const isNonPluginInlineVar =
+        Boolean(inlineBg) &&
+        /\bvar\s*\(/i.test(inlineBg) &&
+        !/\bvar\s*\(\s*--(?:surface-bg|fallback-bg)\b/i.test(inlineBg);
+      if (
+        !isNonPluginInlineVar &&
+        ((fallbackLum !== null && Math.abs(bgLum - fallbackLum) <= 0.02) ||
+          (el.shadowRoot && !hostBgColors.some(Boolean)))
+      ) {
+        continue;
       }
     }
+    return bgLum > 0.52 ? 'light' : 'dark';
   }
 
-  // 3. Host foreground CSS variables & computed / inline foreground text luminance
+  // 3. Host foreground tokens, explicit inline colors, and stylesheet-set light text
   const hostFgVars = ['--foreground', '--vscode-foreground', '--vscode-editor-foreground'];
   for (const el of bgTargets) {
     let cs = null;
@@ -371,22 +385,52 @@ function inspectHostColorScheme(targetEl = null) {
     } catch {
       cs = null;
     }
-    for (const prop of hostFgVars) {
-      const lum = parseCssColorLuminance(readStyleProp(el, cs, prop));
+    const hostFgColors = hostFgVars.map((name) => readStyleVar(el, cs, name));
+    for (const color of hostFgColors) {
+      const lum = parseCssColorLuminance(color);
       if (lum !== null) {
-        return { scheme: lum < 0.48 ? 'light' : 'dark', source: 'host' };
+        return lum < 0.48 ? 'light' : 'dark';
       }
     }
-    const inlineFg = el?.style?.color;
+
+    const inlineFg = String(el.style?.color || '').trim();
     const inlineFgLum = inlineFg ? parseCssColorLuminance(inlineFg) : null;
     if (inlineFgLum !== null) {
-      return { scheme: inlineFgLum < 0.48 ? 'light' : 'dark', source: 'host' };
+      return inlineFgLum < 0.48 ? 'light' : 'dark';
     }
-    const compFgLum = parseCssColorLuminance(cs?.color);
-    if (compFgLum !== null) {
-      const fbFgLum = parseCssColorLuminance(readStyleProp(el, cs, '--fallback-fg'));
-      if (fbFgLum === null || Math.abs(compFgLum - fbFgLum) > 0.02) {
-        return { scheme: compFgLum < 0.48 ? 'light' : 'dark', source: 'host' };
+
+    const compFgInfo = parseCssColorInfo(cs?.color);
+    if (compFgInfo && compFgInfo.lum > 0.52) {
+      const isPluginFgTarget =
+        el === doc?.documentElement || el === doc?.body || Boolean(el.shadowRoot);
+      const isDarkSchemeApplied =
+        el.getAttribute?.('data-color-scheme') === 'dark' ||
+        (el === doc?.body && doc?.documentElement?.getAttribute?.('data-color-scheme') === 'dark');
+      const isPluginFgVar =
+        Boolean(inlineFg) && /\bvar\s*\(\s*--(?:text-primary|fallback-fg|lg-ink-1)\b/i.test(inlineFg);
+      if (isPluginFgTarget && isDarkSchemeApplied && !isPluginFgVar) {
+        const matchesOwnInk = (tokenName) => {
+          const info = parseCssColorInfo(readStyleVar(el, cs, tokenName));
+          return Boolean(
+            info &&
+              Math.abs(compFgInfo.r - info.r) <= 1 &&
+              Math.abs(compFgInfo.g - info.g) <= 1 &&
+              Math.abs(compFgInfo.b - info.b) <= 1 &&
+              Math.abs(compFgInfo.alpha - info.alpha) <= 0.02
+          );
+        };
+        const isLiquidGlassDefaultInk =
+          el.getAttribute?.('data-ui-theme') === 'liquid-glass' &&
+          Math.abs(compFgInfo.r - 255) <= 1 &&
+          Math.abs(compFgInfo.g - 255) <= 1 &&
+          Math.abs(compFgInfo.b - 255) <= 1 &&
+          Math.abs(compFgInfo.alpha - 0.93) <= 0.02;
+        if (matchesOwnInk('--fallback-fg') || matchesOwnInk('--lg-ink-1') || isLiquidGlassDefaultInk) {
+          continue;
+        }
+      }
+      if (!isPluginFgVar) {
+        return 'dark';
       }
     }
   }
@@ -394,25 +438,13 @@ function inspectHostColorScheme(targetEl = null) {
   // 4. OS media query fallback
   try {
     if (win?.matchMedia?.('(prefers-color-scheme: dark)')?.matches) {
-      return { scheme: 'dark', source: 'os' };
+      return 'dark';
     }
   } catch {
     // ignore matchMedia errors
   }
 
-  return { scheme: 'light', source: 'os' };
-}
-
-/**
- * Detect whether the active host surface is `'light'` or `'dark'`.
- * Inspects explicit Antigravity / VS Code theme classes & attributes first,
- * then actual computed surface/text luminance, then `prefers-color-scheme`.
- *
- * @param {HTMLElement | null | undefined} [targetEl]
- * @returns {'light' | 'dark'}
- */
-export function detectHostColorScheme(targetEl = null) {
-  return inspectHostColorScheme(targetEl).scheme;
+  return 'light';
 }
 
 function setAttrIfChanged(el, name, value) {
@@ -473,13 +505,8 @@ export function applyAppearanceToRoot(targetEl, settings, { includeFontScale = t
   }
   setAttrIfChanged(targetEl, 'data-accent', preset.key);
 
-  const { scheme: colorScheme, source: schemeSource } = inspectHostColorScheme(targetEl);
+  const colorScheme = detectHostColorScheme(targetEl);
   setAttrIfChanged(targetEl, 'data-color-scheme', colorScheme);
-  if (schemeSource === 'host') {
-    setAttrIfChanged(targetEl, 'data-host-color-scheme', colorScheme);
-  } else {
-    removeAttrIfPresent(targetEl, 'data-host-color-scheme');
-  }
 
   const isModernUi = resolveSettingsModernUi(settings);
   if (isModernUi) {

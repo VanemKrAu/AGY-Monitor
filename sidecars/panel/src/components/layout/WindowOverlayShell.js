@@ -850,6 +850,8 @@ export function mountWindowOverlay() {
   let patchedActionToolbarPrevMargin = '';
   let observedWorkbench = null;
   let themeObserver = null;
+  let colorSchemeMql = null;
+  let onColorSchemeChange = null;
   const mirroredThemeVars = new Map();
   const mirroredTypographyVars = new Map();
 
@@ -1026,7 +1028,10 @@ export function mountWindowOverlay() {
     if (wb && wb !== observedWorkbench && themeObserver) {
       observedWorkbench = wb;
       try {
-        themeObserver.observe(wb, { attributes: true, attributeFilter: ['class', 'style'] });
+        themeObserver.observe(wb, {
+          attributes: true,
+          attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode', 'data-vscode-theme-kind'],
+        });
       } catch {
         // 忽略工作台属性观察异常
       }
@@ -2142,11 +2147,28 @@ export function mountWindowOverlay() {
       });
       if (document.body) resizeObserver.observe(document.body);
     }
+    const syncObservedHostTheme = () => {
+      syncWorkbenchThemeVars();
+      syncPortalAppearance(telemetryStore.getState().telemetry?.settings);
+    };
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      try {
+        colorSchemeMql = window.matchMedia('(prefers-color-scheme: dark)');
+        if (colorSchemeMql) {
+          onColorSchemeChange = syncObservedHostTheme;
+          if (typeof colorSchemeMql.addEventListener === 'function') {
+            colorSchemeMql.addEventListener('change', onColorSchemeChange);
+          } else if (typeof colorSchemeMql.addListener === 'function') {
+            colorSchemeMql.addListener(onColorSchemeChange);
+          }
+        }
+      } catch {
+        colorSchemeMql = null;
+        onColorSchemeChange = null;
+      }
+    }
     if (typeof MutationObserver !== 'undefined') {
-      themeObserver = new MutationObserver(() => {
-        syncWorkbenchThemeVars();
-        syncPortalAppearance(telemetryStore.getState().telemetry?.settings);
-      });
+      themeObserver = new MutationObserver(syncObservedHostTheme);
       if (document.head) {
         themeObserver.observe(document.head, {
           childList: true,
@@ -2157,13 +2179,13 @@ export function mountWindowOverlay() {
       if (document.documentElement) {
         themeObserver.observe(document.documentElement, {
           attributes: true,
-          attributeFilter: ['class', 'style', 'data-theme', 'data-vscode-theme-kind'],
+          attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode', 'data-vscode-theme-kind'],
         });
       }
       if (document.body) {
         themeObserver.observe(document.body, {
           attributes: true,
-          attributeFilter: ['class', 'style', 'data-theme', 'data-vscode-theme-kind'],
+          attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode', 'data-vscode-theme-kind'],
         });
       }
       if (document.body) {
@@ -2387,6 +2409,17 @@ export function mountWindowOverlay() {
       try {
         themeObserver?.disconnect();
       } catch {}
+      if (colorSchemeMql && onColorSchemeChange) {
+        try {
+          if (typeof colorSchemeMql.removeEventListener === 'function') {
+            colorSchemeMql.removeEventListener('change', onColorSchemeChange);
+          } else if (typeof colorSchemeMql.removeListener === 'function') {
+            colorSchemeMql.removeListener(onColorSchemeChange);
+          }
+        } catch {}
+      }
+      colorSchemeMql = null;
+      onColorSchemeChange = null;
       document.removeEventListener?.('mousedown', onDocMouseDown, true);
       document.removeEventListener?.('keydown', onDocKeyDown);
       document.removeEventListener?.('focusin', onDocFocusIn);

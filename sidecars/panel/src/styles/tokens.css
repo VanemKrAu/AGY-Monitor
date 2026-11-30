@@ -242,6 +242,11 @@
 :host([data-color-scheme="dark"]),
 [data-color-scheme="dark"] {
   color-scheme: dark;
+  --fallback-bg: hsl(222 18% 10%);
+  --fallback-panel: hsl(222 16% 13%);
+  --fallback-fg: hsl(214 24% 92%);
+  --fallback-muted: hsl(215 14% 63%);
+
   --ctx-assistant: #0a84ff;
   --ctx-tool-results: #40c8e0;
   --ctx-user-input: #5e5ce6;
@@ -408,8 +413,8 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-host-color-scheme="light"]),
-  :host(:not([data-host-color-scheme="light"])) {
+  :root:not([data-color-scheme="light"]),
+  :host(:not([data-color-scheme="light"])) {
     color-scheme: dark;
     --fallback-bg: hsl(222 18% 10%);
     --fallback-panel: hsl(222 16% 13%);
@@ -417,8 +422,7 @@
     --fallback-muted: hsl(215 14% 63%);
   }
 
-  html[data-standalone="true"] {
-    color-scheme: dark;
+  html[data-standalone="true"]:not([data-color-scheme="light"]) {
     --background: hsl(222 18% 10%);
     --card: hsl(222 16% 13%);
     --border: hsl(220 14% 21%);

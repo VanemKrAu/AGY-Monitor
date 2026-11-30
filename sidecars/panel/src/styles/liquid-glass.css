@@ -755,15 +755,6 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
   background: transparent;
 }
 
-[data-ui-theme="liquid-glass"] .steps-header-scrub-pill {
-  background: var(--lg-seg-bg);
-  color: var(--lg-ink-2);
-}
-
-[data-ui-theme="liquid-glass"] .steps-scrub-step {
-  color: var(--lg-ink-1);
-}
-
 [data-ui-theme="liquid-glass"] .steps-view-mode-switch {
   background: var(--lg-seg-bg);
   border: 0.5px solid var(--lg-divider);

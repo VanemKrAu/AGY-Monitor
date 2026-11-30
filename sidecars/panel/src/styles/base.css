@@ -19,6 +19,10 @@
   display: none !important;
 }
 
+html {
+  background: var(--surface-bg);
+}
+
 html,
 body {
   margin: 0;
@@ -27,7 +31,6 @@ body {
   height: 100dvh;
   max-height: 100dvh;
   overflow: hidden;
-  background: var(--surface-bg);
   color: var(--text-primary);
   font-family: var(--font-sans);
   font-size: var(--fs-body);

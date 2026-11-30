@@ -67,7 +67,7 @@
   z-index: 2501;
   --text-primary: var(
     --vscode-titleBar-activeForeground,
-    var(--foreground, var(--vscode-foreground, hsl(215 22% 15%)))
+    var(--foreground, var(--vscode-foreground, var(--fallback-fg)))
   );
   --text-secondary: color-mix(in srgb, var(--text-primary) 78%, transparent);
 }

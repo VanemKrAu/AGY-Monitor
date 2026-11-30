@@ -261,7 +261,9 @@ test('ConsumptionView renders the overview, model table, and compact usage trend
   const prevTelState = { ...telemetryStore.getState() };
   const prevUiState = { ...uiStore.getState() };
 
-  const { document } = createMockDom();
+  const { document } = createMockDom({
+    defaultRect: { left: 0, top: 0, right: 420, bottom: 520, width: 420, height: 520 },
+  });
   globalThis.document = document;
   globalThis.window = {
     location: { pathname: '/' },
@@ -460,6 +462,12 @@ test('ConsumptionView renders the overview, model table, and compact usage trend
   assert.equal(trendTip.querySelectorAll('.progress-seg').length, 0);
   assert.equal(trendTip.querySelector('.cons-pop-channels'), null);
 
+  view.el.querySelector('.custom-scroll-content').dispatchEvent(new Event('scroll'));
+  assert.equal(trendTip.hasAttribute('hidden'), true);
+  assert.equal(view.el.querySelector('.trend-hover-line').hasAttribute('hidden'), true);
+  assert.equal(view.el.querySelector('.trend-hover-dot').hasAttribute('hidden'), true);
+  assert.equal(trendTicks[1].classList.contains('is-hovered'), false);
+
   const histogramTelemetry = structuredClone(baseTelemetry);
   delete histogramTelemetry.consumption.account.avgTokPerSec;
   histogramTelemetry.modelBreakdown = [
@@ -637,7 +645,9 @@ test('ConsumptionView >90d heatmap replaces static hint with Day/Week/Month/Tota
   const prevTelState = { ...telemetryStore.getState() };
   const prevUiState = { ...uiStore.getState() };
 
-  const { document } = createMockDom();
+  const { document } = createMockDom({
+    defaultRect: { left: 0, top: 0, right: 420, bottom: 520, width: 420, height: 520 },
+  });
   globalThis.document = document;
   globalThis.window = {
     location: { pathname: '/' },
@@ -818,6 +828,23 @@ test('ConsumptionView >90d heatmap replaces static hint with Day/Week/Month/Tota
   assert.equal(colCells(1)[5].classList.contains('is-bar-hovered'), true);
   assert.equal(colCells(1)[6].classList.contains('is-bar-hovered'), true);
   assert.equal(colCells(1)[0].classList.contains('is-bar-hovered'), false);
+
+  let measuredHeight;
+  Object.defineProperty(trendTip, 'offsetHeight', {
+    get() {
+      measuredHeight = 48 + trendTip.querySelectorAll('.cons-pop-model-row').length * 16;
+      return measuredHeight;
+    },
+  });
+  hmGridEl.dispatchEvent({ type: 'mousemove', target: colCells(0)[0], clientX: 20, clientY: 20 });
+  assert.equal(trendTip.hasAttribute('hidden'), false);
+  assert.equal(measuredHeight, 48);
+  hmGridEl.dispatchEvent({ type: 'mousemove', target: colCells(1)[0], clientX: 40, clientY: 20 });
+  assert.equal(measuredHeight, 64);
+  view.el.querySelector('.trend-hm-scroll').dispatchEvent(new Event('scroll'));
+  assert.equal(trendTip.hasAttribute('hidden'), true);
+  assert.equal(colCells(1)[5].classList.contains('is-bar-hovered'), false);
+  assert.equal(colCells(1)[6].classList.contains('is-bar-hovered'), false);
 
   // 4. Switch to 'month' mode: columns group by dominant calendar month with month-edge markers and monthly tooltip
   modeBtns[2].dispatchEvent({ type: 'click', stopPropagation() {} });

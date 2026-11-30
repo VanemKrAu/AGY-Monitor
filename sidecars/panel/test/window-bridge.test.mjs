@@ -1665,6 +1665,23 @@ test('Compiled app.js mounts dual Shadow DOM hosts, tracks /c/<uuid> routes, pro
     );
 
     // Hovering a heatmap day square populates shared tooltip and docks away from hovered row
+    const chartWrapEl = heatmapStageEl.parentElement;
+    const savedHeatmapContainerRects = [];
+    for (let node = chartWrapEl; node && node.nodeType === 1; node = node.parentNode) {
+      savedHeatmapContainerRects.push([
+        node,
+        Object.getOwnPropertyDescriptor(node, 'getBoundingClientRect'),
+      ]);
+      node.getBoundingClientRect = () => ({
+        left: 80,
+        top: 120,
+        right: 560,
+        bottom: 640,
+        width: 480,
+        height: 520,
+      });
+      if (node === popoverEl) break;
+    }
     const activeCell = realDayCells[0];
     hmGridEl.dispatchEvent({ type: 'mouseover', target: activeCell });
     const trendTooltipEl = popoverEl.querySelector('.trend-tooltip');
@@ -1714,6 +1731,10 @@ test('Compiled app.js mounts dual Shadow DOM hosts, tracks /c/<uuid> routes, pro
 
     hmGridEl.dispatchEvent({ type: 'mouseleave' });
     assert.equal(trendTooltipEl.hasAttribute('hidden'), true, 'Tooltip hides on mouseleave');
+    for (const [node, desc] of savedHeatmapContainerRects) {
+      if (desc) Object.defineProperty(node, 'getBoundingClientRect', desc);
+      else delete node.getBoundingClientRect;
+    }
 
     // Verify embedded StepsDetailView in 实时监控 renders the 6 streamlined default columns ('时间', '模型', '速度', '首字', '缓存命中率', '费用')
     pillTabs[0].dispatchEvent({ type: 'click', stopPropagation() {} });

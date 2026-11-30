@@ -2653,14 +2653,7 @@ function parseAlphaToken(rawAlpha) {
   return Number.isFinite(num) ? num : 1;
 }
 
-/**
- * Parse `#hex`, `rgb()/rgba()`, or `hsl()/hsla()` into perceptual luminance `[0, 1]`.
- * Returns `null` when transparent (`alpha <= 0.15`) or unparseable.
- *
- * @param {string | null | undefined} rawColor
- * @returns {number | null}
- */
-function parseCssColorLuminance(rawColor) {
+function parseCssColorInfo(rawColor) {
   const str = String(rawColor ?? '').trim().toLowerCase();
   if (!str || str === 'transparent' || str === 'none' || str === 'inherit' || str === 'initial') {
     return null;
@@ -2688,7 +2681,7 @@ function parseCssColorLuminance(rawColor) {
     if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b) || a <= 0.15) {
       return null;
     }
-    return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    return { r, g, b, lum: (0.299 * r + 0.587 * g + 0.114 * b) / 255, alpha: a };
   }
 
   const rgbMatch = str.match(/^rgba?\(([^)]+)\)$/);
@@ -2709,7 +2702,7 @@ function parseCssColorLuminance(rawColor) {
     if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b) || a <= 0.15) {
       return null;
     }
-    return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    return { r, g, b, lum: (0.299 * r + 0.587 * g + 0.114 * b) / 255, alpha: a };
   }
 
   const hslMatch = str.match(/^hsla?\(([^)]+)\)$/);
@@ -2729,29 +2722,37 @@ function parseCssColorLuminance(rawColor) {
       return null;
     }
     const [r, g, b] = hslToRgb(h, s, l);
-    return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    return { r, g, b, lum: (0.299 * r + 0.587 * g + 0.114 * b) / 255, alpha: a };
   }
 
   return null;
 }
 
-function readStyleProp(el, cs, prop) {
-  if (prop.startsWith('--')) {
-    const inlineVal =
-      typeof el?.style?.getPropertyValue === 'function'
-        ? el.style.getPropertyValue(prop)
-        : el?.style?.[prop];
-    if (inlineVal && String(inlineVal).trim()) return String(inlineVal).trim();
-    const compVal = cs?.getPropertyValue?.(prop);
-    return compVal ? String(compVal).trim() : '';
-  }
-  const inlineVal = el?.style?.[prop];
-  if (inlineVal && String(inlineVal).trim()) return String(inlineVal).trim();
-  const compVal = cs?.[prop];
-  return compVal ? String(compVal).trim() : '';
+/**
+ * Parse `#hex`, `rgb()/rgba()`, or `hsl()/hsla()` into perceptual luminance `[0, 1]`.
+ * Returns `null` when transparent (`alpha <= 0.15`) or unparseable.
+ *
+ * @param {string | null | undefined} rawColor
+ * @returns {number | null}
+ */
+function parseCssColorLuminance(rawColor) {
+  return parseCssColorInfo(rawColor)?.lum ?? null;
 }
 
-function inspectHostColorScheme(targetEl = null) {
+function readStyleVar(el, cs, name) {
+  const inlineVal = el.style?.getPropertyValue?.(name) ?? el.style?.[name];
+  return String(inlineVal || '').trim() || String(cs?.getPropertyValue?.(name) || '').trim();
+}
+
+/**
+ * Detect whether the active host surface is `'light'` or `'dark'`.
+ * Inspects explicit Antigravity / VS Code theme classes & attributes first,
+ * then host surface/text luminance, then `prefers-color-scheme`.
+ *
+ * @param {HTMLElement | null | undefined} [targetEl]
+ * @returns {'light' | 'dark'}
+ */
+function detectHostColorScheme(targetEl = null) {
   const doc = typeof document !== 'undefined' ? document : null;
   const win = typeof window !== 'undefined' ? window : null;
   let workbenchEl = null;
@@ -2775,41 +2776,40 @@ function inspectHostColorScheme(targetEl = null) {
       .trim()
       .toLowerCase();
     if (vscodeKind) {
-      if (vscodeKind.includes('light')) return { scheme: 'light', source: 'host' };
-      if (vscodeKind.includes('dark') || vscodeKind.includes('high-contrast')) {
-        return { scheme: 'dark', source: 'host' };
-      }
+      if (vscodeKind.includes('light')) return 'light';
+      if (vscodeKind.includes('dark') || vscodeKind.includes('high-contrast')) return 'dark';
     }
     const dataTheme = String(
       el.getAttribute?.('data-theme') || el.getAttribute?.('data-color-mode') || ''
     )
       .trim()
       .toLowerCase();
-    if (dataTheme === 'light' || dataTheme.endsWith('-light')) {
-      return { scheme: 'light', source: 'host' };
-    }
-    if (dataTheme === 'dark' || dataTheme.endsWith('-dark')) {
-      return { scheme: 'dark', source: 'host' };
-    }
+    if (dataTheme === 'light' || dataTheme.endsWith('-light')) return 'light';
+    if (dataTheme === 'dark' || dataTheme.endsWith('-dark')) return 'dark';
 
     const rawCls = typeof el.className === 'string' ? el.className : '';
     if (rawCls) {
       const tokens = rawCls.trim().toLowerCase().split(/\s+/);
       for (const tok of tokens) {
-        if (LIGHT_THEME_CLASSES.has(tok)) return { scheme: 'light', source: 'host' };
-        if (DARK_THEME_CLASSES.has(tok)) return { scheme: 'dark', source: 'host' };
+        if (LIGHT_THEME_CLASSES.has(tok)) return 'light';
+        if (DARK_THEME_CLASSES.has(tok)) return 'dark';
       }
     }
   }
 
-  // 2. Host CSS variables & computed / inline surface background luminance
+  // 2. Computed / inline surface background luminance
   const bgTargets = [];
   for (const el of [targetEl, doc?.body, doc?.documentElement, workbenchEl]) {
     if (el && !bgTargets.includes(el)) {
       bgTargets.push(el);
     }
   }
-  const hostBgVars = ['--background', '--card', '--vscode-sideBar-background', '--vscode-editor-background'];
+  const hostBgVars = [
+    '--background',
+    '--card',
+    '--vscode-sideBar-background',
+    '--vscode-editor-background',
+  ];
   for (const el of bgTargets) {
     let cs = null;
     try {
@@ -2817,28 +2817,42 @@ function inspectHostColorScheme(targetEl = null) {
     } catch {
       cs = null;
     }
-    for (const prop of hostBgVars) {
-      const lum = parseCssColorLuminance(readStyleProp(el, cs, prop));
+    const hostBgColors = hostBgVars.map((name) => readStyleVar(el, cs, name));
+    for (const color of hostBgColors) {
+      const lum = parseCssColorLuminance(color);
       if (lum !== null) {
-        return { scheme: lum > 0.52 ? 'light' : 'dark', source: 'host' };
+        return lum > 0.52 ? 'light' : 'dark';
       }
     }
-    const inlineBg = el?.style?.backgroundColor;
+
+    const inlineBg = String(el.style?.backgroundColor || '').trim();
     const inlineBgLum = inlineBg ? parseCssColorLuminance(inlineBg) : null;
     if (inlineBgLum !== null) {
-      return { scheme: inlineBgLum > 0.52 ? 'light' : 'dark', source: 'host' };
+      return inlineBgLum > 0.52 ? 'light' : 'dark';
     }
-    const compBgLum = parseCssColorLuminance(cs?.backgroundColor);
-    if (compBgLum !== null) {
-      const fbBgLum = parseCssColorLuminance(readStyleProp(el, cs, '--fallback-bg'));
-      // Ignore our own base.css surface fallback so OS theme changes never lock onto fallback colors.
-      if (fbBgLum === null || Math.abs(compBgLum - fbBgLum) > 0.02) {
-        return { scheme: compBgLum > 0.52 ? 'light' : 'dark', source: 'host' };
+    const bgLum = parseCssColorLuminance(cs?.backgroundColor);
+    if (bgLum === null) continue;
+    const isPluginSurfaceTarget = el === doc?.documentElement || Boolean(el.shadowRoot);
+    const fallbackBg = readStyleVar(el, cs, '--fallback-bg');
+    if (isPluginSurfaceTarget && fallbackBg) {
+      // Only skip plugin-owned surfaces (`html` or Shadow DOM host) when they reflect our own fallback paint.
+      const fallbackLum = parseCssColorLuminance(fallbackBg);
+      const isNonPluginInlineVar =
+        Boolean(inlineBg) &&
+        /\bvar\s*\(/i.test(inlineBg) &&
+        !/\bvar\s*\(\s*--(?:surface-bg|fallback-bg)\b/i.test(inlineBg);
+      if (
+        !isNonPluginInlineVar &&
+        ((fallbackLum !== null && Math.abs(bgLum - fallbackLum) <= 0.02) ||
+          (el.shadowRoot && !hostBgColors.some(Boolean)))
+      ) {
+        continue;
       }
     }
+    return bgLum > 0.52 ? 'light' : 'dark';
   }
 
-  // 3. Host foreground CSS variables & computed / inline foreground text luminance
+  // 3. Host foreground tokens, explicit inline colors, and stylesheet-set light text
   const hostFgVars = ['--foreground', '--vscode-foreground', '--vscode-editor-foreground'];
   for (const el of bgTargets) {
     let cs = null;
@@ -2847,22 +2861,52 @@ function inspectHostColorScheme(targetEl = null) {
     } catch {
       cs = null;
     }
-    for (const prop of hostFgVars) {
-      const lum = parseCssColorLuminance(readStyleProp(el, cs, prop));
+    const hostFgColors = hostFgVars.map((name) => readStyleVar(el, cs, name));
+    for (const color of hostFgColors) {
+      const lum = parseCssColorLuminance(color);
       if (lum !== null) {
-        return { scheme: lum < 0.48 ? 'light' : 'dark', source: 'host' };
+        return lum < 0.48 ? 'light' : 'dark';
       }
     }
-    const inlineFg = el?.style?.color;
+
+    const inlineFg = String(el.style?.color || '').trim();
     const inlineFgLum = inlineFg ? parseCssColorLuminance(inlineFg) : null;
     if (inlineFgLum !== null) {
-      return { scheme: inlineFgLum < 0.48 ? 'light' : 'dark', source: 'host' };
+      return inlineFgLum < 0.48 ? 'light' : 'dark';
     }
-    const compFgLum = parseCssColorLuminance(cs?.color);
-    if (compFgLum !== null) {
-      const fbFgLum = parseCssColorLuminance(readStyleProp(el, cs, '--fallback-fg'));
-      if (fbFgLum === null || Math.abs(compFgLum - fbFgLum) > 0.02) {
-        return { scheme: compFgLum < 0.48 ? 'light' : 'dark', source: 'host' };
+
+    const compFgInfo = parseCssColorInfo(cs?.color);
+    if (compFgInfo && compFgInfo.lum > 0.52) {
+      const isPluginFgTarget =
+        el === doc?.documentElement || el === doc?.body || Boolean(el.shadowRoot);
+      const isDarkSchemeApplied =
+        el.getAttribute?.('data-color-scheme') === 'dark' ||
+        (el === doc?.body && doc?.documentElement?.getAttribute?.('data-color-scheme') === 'dark');
+      const isPluginFgVar =
+        Boolean(inlineFg) && /\bvar\s*\(\s*--(?:text-primary|fallback-fg|lg-ink-1)\b/i.test(inlineFg);
+      if (isPluginFgTarget && isDarkSchemeApplied && !isPluginFgVar) {
+        const matchesOwnInk = (tokenName) => {
+          const info = parseCssColorInfo(readStyleVar(el, cs, tokenName));
+          return Boolean(
+            info &&
+              Math.abs(compFgInfo.r - info.r) <= 1 &&
+              Math.abs(compFgInfo.g - info.g) <= 1 &&
+              Math.abs(compFgInfo.b - info.b) <= 1 &&
+              Math.abs(compFgInfo.alpha - info.alpha) <= 0.02
+          );
+        };
+        const isLiquidGlassDefaultInk =
+          el.getAttribute?.('data-ui-theme') === 'liquid-glass' &&
+          Math.abs(compFgInfo.r - 255) <= 1 &&
+          Math.abs(compFgInfo.g - 255) <= 1 &&
+          Math.abs(compFgInfo.b - 255) <= 1 &&
+          Math.abs(compFgInfo.alpha - 0.93) <= 0.02;
+        if (matchesOwnInk('--fallback-fg') || matchesOwnInk('--lg-ink-1') || isLiquidGlassDefaultInk) {
+          continue;
+        }
+      }
+      if (!isPluginFgVar) {
+        return 'dark';
       }
     }
   }
@@ -2870,25 +2914,13 @@ function inspectHostColorScheme(targetEl = null) {
   // 4. OS media query fallback
   try {
     if (win?.matchMedia?.('(prefers-color-scheme: dark)')?.matches) {
-      return { scheme: 'dark', source: 'os' };
+      return 'dark';
     }
   } catch {
     // ignore matchMedia errors
   }
 
-  return { scheme: 'light', source: 'os' };
-}
-
-/**
- * Detect whether the active host surface is `'light'` or `'dark'`.
- * Inspects explicit Antigravity / VS Code theme classes & attributes first,
- * then actual computed surface/text luminance, then `prefers-color-scheme`.
- *
- * @param {HTMLElement | null | undefined} [targetEl]
- * @returns {'light' | 'dark'}
- */
-function detectHostColorScheme(targetEl = null) {
-  return inspectHostColorScheme(targetEl).scheme;
+  return 'light';
 }
 
 function setAttrIfChanged(el, name, value) {
@@ -2949,13 +2981,8 @@ function applyAppearanceToRoot(targetEl, settings, { includeFontScale = true } =
   }
   setAttrIfChanged(targetEl, 'data-accent', preset.key);
 
-  const { scheme: colorScheme, source: schemeSource } = inspectHostColorScheme(targetEl);
+  const colorScheme = detectHostColorScheme(targetEl);
   setAttrIfChanged(targetEl, 'data-color-scheme', colorScheme);
-  if (schemeSource === 'host') {
-    setAttrIfChanged(targetEl, 'data-host-color-scheme', colorScheme);
-  } else {
-    removeAttrIfPresent(targetEl, 'data-host-color-scheme');
-  }
 
   const isModernUi = resolveSettingsModernUi(settings);
   if (isModernUi) {
@@ -3042,7 +3069,7 @@ return { THEME_ACCENT_PRESETS, FONT_SCALE_FACTORS, PANEL_SCALE_FACTORS, normaliz
 })();
 
 // --- src/core/domPatch.js ---
-const { h, patchText, patchAttr, patchClasses, patchStyleVar, isEventInside, patchKeyedList, resolvePopupBoundaryRect, positionAnchoredPopup } = (() => {
+const { h, patchText, patchAttr, patchClasses, patchStyleVar, isEventInside, patchKeyedList, collectPopupClipAncestors, resolvePopupBoundaryRect, positionAnchoredPopup } = (() => {
 /**
  * @fileoverview Incremental DOM patching utilities and keyed list reconciler.
  * Prevents full innerHTML replacements and preserves active DOM element state.
@@ -3250,14 +3277,74 @@ function patchKeyedList(
 
 const CLIPPING_OVERFLOW_RE = /(?:hidden|clip|auto|scroll)/i;
 
+function resolveElementClipAxes(el, extraClipSelector, getStyle) {
+  if (!el || (el.nodeType !== 1 && typeof el.getBoundingClientRect !== 'function')) {
+    return { clipsX: false, clipsY: false };
+  }
+  const cls = el.classList;
+  const isShell = Boolean(
+    cls?.contains?.('wm-popover-panel') ||
+      cls?.contains?.('wm-multi-panel') ||
+      cls?.contains?.('app-shell') ||
+      cls?.contains?.('custom-scroll-host') ||
+      cls?.contains?.('custom-scroll-content') ||
+      (extraClipSelector && el.matches?.(extraClipSelector))
+  );
+  if (isShell) return { clipsX: true, clipsY: true };
+  if (getStyle) {
+    try {
+      const cs = getStyle(el);
+      if (cs) {
+        return {
+          clipsX: CLIPPING_OVERFLOW_RE.test(cs.overflowX || cs.overflow || ''),
+          clipsY: CLIPPING_OVERFLOW_RE.test(cs.overflowY || cs.overflow || ''),
+        };
+      }
+    } catch {
+      // 忽略 Mock DOM 样式查询异常
+    }
+  }
+  return { clipsX: false, clipsY: false };
+}
+
+/**
+ * 收集锚点元素所属的可视裁剪祖先节点（供外层尺寸监听器追踪视口高度变化）。
+ *
+ * @param {HTMLElement} anchorRootEl
+ * @param {string} [extraClipSelector]
+ * @returns {HTMLElement[]}
+ */
+function collectPopupClipAncestors(anchorRootEl, extraClipSelector = '') {
+  if (!anchorRootEl) return [];
+  const getStyle =
+    typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+      ? window.getComputedStyle
+      : null;
+  const containers = [];
+  let cur = anchorRootEl.parentNode || null;
+  while (cur) {
+    const { clipsX, clipsY } = resolveElementClipAxes(cur, extraClipSelector, getStyle);
+    if (clipsX || clipsY) {
+      containers.push(cur);
+    }
+    if (!cur.parentNode) break;
+    cur = cur.parentNode;
+  }
+  return containers;
+}
+
 /**
  * 解析浮层所在的可视裁剪边界（兼容 Shadow DOM 悬浮窗 `.wm-popover-panel`、
  * 侧栏 `.app-shell`、自定义滚动容器 `.custom-scroll-content` 与窗口视口）。
  *
  * @param {HTMLElement} anchorRootEl
- * @returns {{ left: number, top: number, right: number, bottom: number, width: number, height: number } | null}
+ * @param {{ extraClipSelector?: string, allowEmpty?: boolean }} [options]
+ * @returns {{ left: number, top: number, right: number, bottom: number, width: number, height: number, isEmpty?: true } | null}
  */
-function resolvePopupBoundaryRect(anchorRootEl, { extraClipSelector = '' } = {}) {
+function resolvePopupBoundaryRect(
+  anchorRootEl,
+  { extraClipSelector = '', allowEmpty = false } = {}
+) {
   if (!anchorRootEl) return null;
   const winW = typeof window !== 'undefined' ? Number(window.innerWidth || 0) : 0;
   const winH = typeof window !== 'undefined' ? Number(window.innerHeight || 0) : 0;
@@ -3274,41 +3361,18 @@ function resolvePopupBoundaryRect(anchorRootEl, { extraClipSelector = '' } = {})
 
   let cur = anchorRootEl.parentNode || null;
   while (cur) {
-    if (cur.nodeType === 1 || typeof cur.getBoundingClientRect === 'function') {
-      const cls = cur.classList;
-      const isShell = Boolean(
-        cls?.contains?.('wm-popover-panel') ||
-          cls?.contains?.('wm-multi-panel') ||
-          cls?.contains?.('app-shell') ||
-          cls?.contains?.('custom-scroll-host') ||
-          cls?.contains?.('custom-scroll-content') ||
-          (extraClipSelector && cur.matches?.(extraClipSelector))
-      );
-      let clipsX = isShell;
-      let clipsY = isShell;
-      if (!isShell && getStyle) {
-        try {
-          const cs = getStyle(cur);
-          if (cs) {
-            clipsX = CLIPPING_OVERFLOW_RE.test(cs.overflowX || cs.overflow || '');
-            clipsY = CLIPPING_OVERFLOW_RE.test(cs.overflowY || cs.overflow || '');
-          }
-        } catch {
-          // 忽略 Mock DOM 样式查询异常
+    const { clipsX, clipsY } = resolveElementClipAxes(cur, extraClipSelector, getStyle);
+    if (clipsX || clipsY) {
+      const r = cur.getBoundingClientRect?.();
+      if (r && r.width > 0 && r.height > 0) {
+        hasBoundary = true;
+        if (clipsX) {
+          boundLeft = Math.max(boundLeft, r.left);
+          boundRight = Math.min(boundRight, r.right);
         }
-      }
-      if (clipsX || clipsY) {
-        const r = cur.getBoundingClientRect?.();
-        if (r && r.width > 0 && r.height > 0) {
-          hasBoundary = true;
-          if (clipsX) {
-            boundLeft = Math.max(boundLeft, r.left);
-            boundRight = Math.min(boundRight, r.right);
-          }
-          if (clipsY) {
-            boundTop = Math.max(boundTop, r.top);
-            boundBottom = Math.min(boundBottom, r.bottom);
-          }
+        if (clipsY) {
+          boundTop = Math.max(boundTop, r.top);
+          boundBottom = Math.min(boundBottom, r.bottom);
         }
       }
     }
@@ -3317,12 +3381,22 @@ function resolvePopupBoundaryRect(anchorRootEl, { extraClipSelector = '' } = {})
     cur = cur.parentNode;
   }
 
-  if (!hasBoundary || !Number.isFinite(boundRight) || !Number.isFinite(boundBottom)) {
-    return null;
-  }
+  if (!hasBoundary) return null;
   const width = Math.max(0, boundRight - boundLeft);
   const height = Math.max(0, boundBottom - boundTop);
-  if (width <= 0 || height <= 0) return null;
+  if (width <= 0 || height <= 0) {
+    if (!allowEmpty) return null;
+    return {
+      left: boundLeft,
+      top: boundTop,
+      right: boundRight,
+      bottom: boundBottom,
+      width: 0,
+      height: 0,
+      isEmpty: true,
+    };
+  }
+  if (!Number.isFinite(boundRight) || !Number.isFinite(boundBottom)) return null;
   return { left: boundLeft, top: boundTop, right: boundRight, bottom: boundBottom, width, height };
 }
 
@@ -3457,7 +3531,7 @@ function positionAnchoredPopup(
     }
   }
 }
-return { h, patchText, patchAttr, patchClasses, patchStyleVar, isEventInside, patchKeyedList, resolvePopupBoundaryRect, positionAnchoredPopup };
+return { h, patchText, patchAttr, patchClasses, patchStyleVar, isEventInside, patchKeyedList, collectPopupClipAncestors, resolvePopupBoundaryRect, positionAnchoredPopup };
 })();
 
 // --- src/core/component.js ---
@@ -13051,7 +13125,7 @@ function createCubicCurveMorphController({ durationMs = CHART_CURVE_MORPH_MS } =
 /**
  * Shared 2D pointer-following floating tooltip & focus-dot tracking controller.
  * Positions `.trend-tooltip` smoothly around the pointer (`above -> right -> left -> below`),
- * clamps inside the nearest scrollable viewport container, and arms `.is-tracking` (`150ms`)
+ * clamps inside the shared clipping bounds, and arms `.is-tracking` (`150ms`)
  * on both the tooltip and active SVG focus dots after the initial reveal frame.
  */
 function createFloatingChartTooltipController({
@@ -13186,43 +13260,55 @@ function createFloatingChartTooltipController({
     const anchorY = hasPointer ? Number(pointer.clientY) - wrapRect.top : fallbackY;
 
     if (cachedClipRect === undefined) {
-      const intersected = resolvePopupBoundaryRect(containerEl, { extraClipSelector: clipSelector });
-      if (intersected) {
-        cachedClipRect = intersected;
-      } else {
-        const clipEl = containerEl.closest?.(clipSelector) || null;
-        cachedClipRect = clipEl?.getBoundingClientRect?.() || null;
-      }
+      const intersected = resolvePopupBoundaryRect(containerEl, {
+        extraClipSelector: clipSelector,
+        allowEmpty: true,
+      });
+      cachedClipRect =
+        intersected ?? (containerEl.closest?.(clipSelector)?.getBoundingClientRect?.() || null);
     }
     const clipRect = cachedClipRect;
-    const hasClip = Boolean(
-      clipRect && clipRect.height > 0 && wrapRect && wrapRect.height > 0
-    );
+    if (clipRect?.isEmpty) {
+      hide();
+      return false;
+    }
+    const hasClip =
+      clipRect?.width > 0 && clipRect.height > 0 && wrapRect?.width > 0 && wrapRect.height > 0;
+    const minX = hasClip ? Math.max(4, clipRect.left - wrapRect.left + 6) : 4;
+    const availableRight = hasClip
+      ? Math.min(wrapW - 4, clipRect.right - wrapRect.left - 6)
+      : wrapW - 4;
     const minY = hasClip ? clipRect.top - wrapRect.top + 6 : -tipH - 16;
-    const maxY = hasClip ? clipRect.bottom - wrapRect.top - tipH - 6 : wrapH + 16;
-    const minX = hasClip && clipRect.width > 0 ? Math.max(4, clipRect.left - wrapRect.left + 6) : 4;
-    const maxLeft = hasClip && clipRect.width > 0
-      ? Math.max(minX, Math.min(wrapW - tipW - 4, clipRect.right - wrapRect.left - tipW - 6))
-      : Math.max(4, wrapW - tipW - 4);
-    let leftPx = Math.max(minX, Math.min(maxLeft, anchorX - tipW / 2));
+    const availableBottom = hasClip ? clipRect.bottom - wrapRect.top - 6 : wrapH + tipH + 16;
+    if (hasClip && (availableRight - minX < tipW || availableBottom - minY < tipH)) {
+      hide();
+      return false;
+    }
+    const maxLeft = Math.max(minX, availableRight - tipW);
+    const maxY = hasClip ? Math.max(minY, availableBottom - tipH) : wrapH + 16;
+
+    let leftPx = anchorX - tipW / 2;
     const aboveY = anchorY - tipH - 14;
     let topPx;
 
     if (aboveY >= minY) {
-      topPx = Math.min(maxY, aboveY);
-    } else if (anchorX + 16 + tipW <= maxLeft + tipW) {
+      topPx = aboveY;
+    } else if (anchorX + 16 <= maxLeft) {
       leftPx = anchorX + 16;
-      topPx = Math.max(minY, Math.min(maxY, anchorY - tipH / 2));
+      topPx = anchorY - tipH / 2;
     } else if (anchorX - 16 - tipW >= minX) {
       leftPx = anchorX - 16 - tipW;
-      topPx = Math.max(minY, Math.min(maxY, anchorY - tipH / 2));
+      topPx = anchorY - tipH / 2;
     } else {
-      topPx = Math.max(minY, Math.min(maxY, anchorY + 18));
+      topPx = anchorY + 18;
     }
 
+    leftPx = Math.max(minX, Math.min(maxLeft, leftPx));
+    topPx = Math.max(minY, Math.min(maxY, topPx));
     patchStyleVar(tooltipEl, '--tip-x', `${Math.round(leftPx)}px`);
     patchStyleVar(tooltipEl, '--tip-shift', '0px');
     patchStyleVar(tooltipEl, '--tip-y', `${Math.round(topPx)}px`);
+    return true;
   }
 
   function show({
@@ -13241,7 +13327,7 @@ function createFloatingChartTooltipController({
     const normalizedKey = String(sizeKey || '');
     const shouldRemeasure = wasHidden || normalizedKey !== lastSizeKey;
     lastSizeKey = normalizedKey;
-    positionNearAnchor({
+    const positioned = positionNearAnchor({
       fallbackX,
       fallbackY,
       pointer,
@@ -13249,7 +13335,7 @@ function createFloatingChartTooltipController({
       viewHeight,
       remeasureTip: shouldRemeasure,
     });
-    armTracking(wasHidden, trackedDots);
+    if (positioned) armTracking(wasHidden, trackedDots);
   }
 
   function hide() {
@@ -13970,17 +14056,38 @@ function createTrendAreaChart({ onSelectSlot = null } = {}) {
     useFloatingClass: false,
   });
 
-  function populateTooltipContent(slot) {
+  let lastTooltipSizeKey = '';
+  function buildTooltipPayload(slot) {
+    const title = slot.customTitle || formatTrendSlotFullLabel(slot) || slot.label || '--';
     const slotTok = safeSlotTokens(slot.tokens);
+    const callsText = t('cons.callsCount', { calls: Math.max(0, Math.floor(Number(slot.calls) || 0)) });
     const slotCost = Number.isFinite(Number(slot.costUsd)) ? Math.max(0, Number(slot.costUsd)) : 0;
-    tooltipContent.update({
-      title: slot.customTitle || formatTrendSlotFullLabel(slot) || slot.label || '--',
+    const costText = formatUsd(slotCost, {
+      precise: slotCost > 0 && slotCost < 0.1,
+    });
+    const segments = Array.isArray(slot.modelSegments) ? slot.modelSegments : [];
+    const segSig = segments
+      .map((seg) => `${seg?.key || ''}:${seg?.label || ''}:${seg?.pctText || ''}:${seg?.tokens ?? ''}`)
+      .join(',');
+    return {
+      title,
       calls: slot.calls,
       totalTokens: slotTok,
-      costText: formatUsd(slotCost, {
-        precise: slotCost > 0 && slotCost < 0.1,
-      }),
-      segments: Array.isArray(slot.modelSegments) ? slot.modelSegments : [],
+      costText,
+      segments,
+      sizeKey: `${getEffectiveLocale()}|${title}|${callsText}|${formatTokensPrecise(slotTok)}|${costText}|${segSig}`,
+    };
+  }
+
+  function populateTooltipContent(slot) {
+    const payload = buildTooltipPayload(slot);
+    lastTooltipSizeKey = payload.sizeKey;
+    tooltipContent.update({
+      title: payload.title,
+      calls: payload.calls,
+      totalTokens: payload.totalTokens,
+      costText: payload.costText,
+      segments: payload.segments,
     });
   }
 
@@ -14029,7 +14136,7 @@ function createTrendAreaChart({ onSelectSlot = null } = {}) {
       }
     }
 
-    const wrapRect = tooltipCtrl.getWrapRect();
+    const wrapRect = (ensureResizeObserved(), tooltipCtrl.getWrapRect());
     const wrapW =
       wrapRect && wrapRect.width > 0
         ? wrapRect.width
@@ -14043,6 +14150,7 @@ function createTrendAreaChart({ onSelectSlot = null } = {}) {
       trackedDots: [hoverDot],
       viewWidth: viewW,
       viewHeight: VIEW_H,
+      sizeKey: `line:${idx}:${lastTooltipSizeKey || buildTooltipPayload(slot).sizeKey}`,
     });
   }
 
@@ -14100,7 +14208,7 @@ function createTrendAreaChart({ onSelectSlot = null } = {}) {
       populateTooltipContent(slot);
     }
 
-    const wrapRect = tooltipCtrl.getWrapRect();
+    const wrapRect = (ensureResizeObserved(), tooltipCtrl.getWrapRect());
     const cellRect = targetCell.getBoundingClientRect?.() || null;
     const wrapW =
       wrapRect && wrapRect.width > 0
@@ -14141,6 +14249,7 @@ function createTrendAreaChart({ onSelectSlot = null } = {}) {
       trackedDots: [],
       viewWidth: viewW,
       viewHeight: VIEW_H,
+      sizeKey: `${currentHmMode}:${idx}:${lastTooltipSizeKey || buildTooltipPayload(slot).sizeKey}`,
     });
   }
 
@@ -14439,25 +14548,45 @@ function createTrendAreaChart({ onSelectSlot = null } = {}) {
   hmGridEl.addEventListener('click', handleHeatmapClick);
   hmGridEl.addEventListener('mouseleave', clearHover);
   hmScrollEl.addEventListener('wheel', handleHeatmapWheel);
+  hmScrollEl.addEventListener('scroll', clearHover, { passive: true });
 
   let resizeObs = null;
   let onWinResize = null;
+  const observedResizeEls = new Set();
+  function ensureResizeObserved() {
+    if (!resizeObs) return;
+    for (const targetEl of [chartWrap, ...collectPopupClipAncestors(chartWrap, '.view-pane')]) {
+      if (!targetEl || observedResizeEls.has(targetEl)) continue;
+      observedResizeEls.add(targetEl);
+      try {
+        resizeObs.observe(targetEl);
+      } catch {
+        // 忽略无效监听节点
+      }
+    }
+  }
+  const handleChartResize = () => {
+    invalidateHoverRects();
+    ensureResizeObserved();
+    if (!currentIsHeatmap && syncViewWidth() && currentSlots.length > 0) {
+      lastRenderSig = '';
+      update(currentSlots);
+      return;
+    }
+    if (hoveredIdx >= 0 && !tooltipEl.hasAttribute('hidden')) {
+      if (currentIsHeatmap) {
+        showHeatmapHoverAtIndex(hoveredIdx, hoveredCellEl, lastPointer);
+      } else {
+        showLineHoverAtIndex(hoveredIdx, lastPointer);
+      }
+    }
+  };
   if (typeof ResizeObserver === 'function') {
-    resizeObs = new ResizeObserver(() => {
-      invalidateHoverRects();
-      if (!currentIsHeatmap && syncViewWidth() && currentSlots.length > 0) {
-        lastRenderSig = '';
-        update(currentSlots);
-      }
-    });
-    resizeObs.observe(plotStage);
-  } else if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    onWinResize = () => {
-      if (!currentIsHeatmap && syncViewWidth() && currentSlots.length > 0) {
-        lastRenderSig = '';
-        update(currentSlots);
-      }
-    };
+    resizeObs = new ResizeObserver(handleChartResize);
+    ensureResizeObserved();
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    onWinResize = handleChartResize;
     window.addEventListener('resize', onWinResize);
   }
 
@@ -14473,8 +14602,10 @@ function createTrendAreaChart({ onSelectSlot = null } = {}) {
     hmGridEl.removeEventListener('click', handleHeatmapClick);
     hmGridEl.removeEventListener('mouseleave', clearHover);
     hmScrollEl.removeEventListener('wheel', handleHeatmapWheel);
+    hmScrollEl.removeEventListener('scroll', clearHover);
     resizeObs?.disconnect();
     resizeObs = null;
+    observedResizeEls.clear();
     if (onWinResize && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
       window.removeEventListener('resize', onWinResize);
       onWinResize = null;
@@ -14485,6 +14616,7 @@ function createTrendAreaChart({ onSelectSlot = null } = {}) {
    * 根据最新时间分桶序列重绘平滑曲线（<=90天/小时级）或 7×W 矩阵热力图（>90天，支持日/周/月/全部四档）。
    */
   function update(series = [], opts = {}) {
+    ensureResizeObserved();
     if (opts && opts.heatmapMode !== undefined) {
       const nextHmMode = normalizeHeatmapMode(opts.heatmapMode);
       if (nextHmMode !== currentHmMode) {
@@ -15024,6 +15156,7 @@ function createTrendAreaChart({ onSelectSlot = null } = {}) {
     update,
     setHeatmapMode,
     getHeatmapMode: () => currentHmMode,
+    clearHover,
     destroy,
   };
 }
@@ -15638,7 +15771,6 @@ const StepTrendChart = defineComponent({
         patchText(entry.unitEl, parts.unit);
         patchAttr(entry.unitEl, 'hidden', !parts.unit);
       }
-
       if (isHover && activeItem) {
         const modelInfo = resolveModelDisplayInfo(activeItem.step, displaySettings, {
           fallback: t('fmt.unknownModel'),
@@ -15914,8 +16046,6 @@ const StepTrendChart = defineComponent({
       if (hoverIdx !== -1) {
         hoverIdx = -1;
         draw();
-      } else if (onHoverChange) {
-        onHoverChange(null);
       }
     }
 
@@ -23293,18 +23423,6 @@ const StepsDetailView = defineComponent({
       [viewModeThumbEl, ...viewModeBtns.map((item) => item.btn)]
     );
 
-    const headerScrubStepEl = h('strong', { className: 'steps-scrub-step text-mono' });
-    const headerScrubMetaEl = h('span', { className: 'steps-scrub-meta' });
-    const headerScrubPillEl = h(
-      'span',
-      { className: 'steps-header-scrub-pill', hidden: true },
-      [headerScrubStepEl, headerScrubMetaEl]
-    );
-    const stepsTitleGroupEl = h('div', { className: 'steps-title-group' }, [
-      stepsTitleEl,
-      headerScrubPillEl,
-    ]);
-
     const stepTrendChart = StepTrendChart();
 
     function applyStepsViewMode(nextMode, { skipChartUpdate = false } = {}) {
@@ -23356,7 +23474,7 @@ const StepsDetailView = defineComponent({
       [
         h('div', { className: 'panel-header steps-panel-header' }, [
           h('div', { className: 'steps-header-controls' }, [
-            stepsTitleGroupEl,
+            stepsTitleEl,
             h('div', { className: 'steps-header-right' }, [
               headerFiltersEl,
               viewModeSwitchEl,
@@ -24444,6 +24562,8 @@ const ConsumptionView = defineComponent({
       contentEl: scrollInner,
       className: 'view-pane',
     });
+    const clearTrendHover = () => trendChart.clearHover?.();
+    scrollInner.addEventListener('scroll', clearTrendHover, { passive: true });
 
     const rootEl = h('div', { className: 'cons-view-stage' }, [
       viewScrollbar.el,
@@ -24744,6 +24864,7 @@ const ConsumptionView = defineComponent({
     );
 
     onCleanup(() => {
+      scrollInner.removeEventListener('scroll', clearTrendHover);
       unsub();
       unsubView();
       unsubI18n();
@@ -27692,6 +27813,8 @@ function mountWindowOverlay() {
   let patchedActionToolbarPrevMargin = '';
   let observedWorkbench = null;
   let themeObserver = null;
+  let colorSchemeMql = null;
+  let onColorSchemeChange = null;
   const mirroredThemeVars = new Map();
   const mirroredTypographyVars = new Map();
 
@@ -27868,7 +27991,10 @@ function mountWindowOverlay() {
     if (wb && wb !== observedWorkbench && themeObserver) {
       observedWorkbench = wb;
       try {
-        themeObserver.observe(wb, { attributes: true, attributeFilter: ['class', 'style'] });
+        themeObserver.observe(wb, {
+          attributes: true,
+          attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode', 'data-vscode-theme-kind'],
+        });
       } catch {
         // 忽略工作台属性观察异常
       }
@@ -28984,11 +29110,28 @@ function mountWindowOverlay() {
       });
       if (document.body) resizeObserver.observe(document.body);
     }
+    const syncObservedHostTheme = () => {
+      syncWorkbenchThemeVars();
+      syncPortalAppearance(telemetryStore.getState().telemetry?.settings);
+    };
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      try {
+        colorSchemeMql = window.matchMedia('(prefers-color-scheme: dark)');
+        if (colorSchemeMql) {
+          onColorSchemeChange = syncObservedHostTheme;
+          if (typeof colorSchemeMql.addEventListener === 'function') {
+            colorSchemeMql.addEventListener('change', onColorSchemeChange);
+          } else if (typeof colorSchemeMql.addListener === 'function') {
+            colorSchemeMql.addListener(onColorSchemeChange);
+          }
+        }
+      } catch {
+        colorSchemeMql = null;
+        onColorSchemeChange = null;
+      }
+    }
     if (typeof MutationObserver !== 'undefined') {
-      themeObserver = new MutationObserver(() => {
-        syncWorkbenchThemeVars();
-        syncPortalAppearance(telemetryStore.getState().telemetry?.settings);
-      });
+      themeObserver = new MutationObserver(syncObservedHostTheme);
       if (document.head) {
         themeObserver.observe(document.head, {
           childList: true,
@@ -28999,13 +29142,13 @@ function mountWindowOverlay() {
       if (document.documentElement) {
         themeObserver.observe(document.documentElement, {
           attributes: true,
-          attributeFilter: ['class', 'style', 'data-theme', 'data-vscode-theme-kind'],
+          attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode', 'data-vscode-theme-kind'],
         });
       }
       if (document.body) {
         themeObserver.observe(document.body, {
           attributes: true,
-          attributeFilter: ['class', 'style', 'data-theme', 'data-vscode-theme-kind'],
+          attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode', 'data-vscode-theme-kind'],
         });
       }
       if (document.body) {
@@ -29229,6 +29372,17 @@ function mountWindowOverlay() {
       try {
         themeObserver?.disconnect();
       } catch {}
+      if (colorSchemeMql && onColorSchemeChange) {
+        try {
+          if (typeof colorSchemeMql.removeEventListener === 'function') {
+            colorSchemeMql.removeEventListener('change', onColorSchemeChange);
+          } else if (typeof colorSchemeMql.removeListener === 'function') {
+            colorSchemeMql.removeListener(onColorSchemeChange);
+          }
+        } catch {}
+      }
+      colorSchemeMql = null;
+      onColorSchemeChange = null;
       document.removeEventListener?.('mousedown', onDocMouseDown, true);
       document.removeEventListener?.('keydown', onDocKeyDown);
       document.removeEventListener?.('focusin', onDocFocusIn);
@@ -29304,13 +29458,13 @@ async function bootstrapApp(mountTarget = document.getElementById('app-root')) {
       if (document.documentElement) {
         hostThemeObserver.observe(document.documentElement, {
           attributes: true,
-          attributeFilter: ['class', 'style', 'data-theme', 'data-vscode-theme-kind'],
+          attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode', 'data-vscode-theme-kind'],
         });
       }
       if (document.body) {
         hostThemeObserver.observe(document.body, {
           attributes: true,
-          attributeFilter: ['class', 'style', 'data-theme', 'data-vscode-theme-kind'],
+          attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode', 'data-vscode-theme-kind'],
         });
       }
       if (document.head) {

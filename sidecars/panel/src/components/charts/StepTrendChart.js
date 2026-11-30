@@ -614,7 +614,6 @@ export const StepTrendChart = defineComponent({
         patchText(entry.unitEl, parts.unit);
         patchAttr(entry.unitEl, 'hidden', !parts.unit);
       }
-
       if (isHover && activeItem) {
         const modelInfo = resolveModelDisplayInfo(activeItem.step, displaySettings, {
           fallback: t('fmt.unknownModel'),
@@ -890,8 +889,6 @@ export const StepTrendChart = defineComponent({
       if (hoverIdx !== -1) {
         hoverIdx = -1;
         draw();
-      } else if (onHoverChange) {
-        onHoverChange(null);
       }
     }
 

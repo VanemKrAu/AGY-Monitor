@@ -15,6 +15,8 @@ import {
   parseCssColorLuminance,
 } from '../src/core/appearance.js';
 import { createTrendAreaChart } from '../src/components/charts/TrendAreaChart.js';
+import { createFloatingChartTooltipController } from '../src/components/charts/chartMotion.js';
+import { resolvePopupBoundaryRect } from '../src/core/domPatch.js';
 import { CustomSelect } from '../src/components/ui/CustomSelect.js';
 import { SegmentedControl } from '../src/components/ui/SegmentedControl.js';
 import {
@@ -38,6 +40,7 @@ import { uiStore } from '../src/store/uiStore.js';
 import { i18nStore, setI18nLanguage } from '../src/i18n/index.js';
 import { ConsumptionView } from '../src/views/ConsumptionView.js';
 import { StepsDetailView } from '../src/views/StepsDetailView.js';
+import { formatStepClockTime } from '../src/registries/stepColumnRegistry.js';
 
 test('modernUi schema normalization defaults to true, upgrades 1.5.2 settings without modernUi key to true, and respects explicit false', () => {
   assert.equal(DEFAULT_SETTINGS_SCHEMA.language, 'auto');
@@ -136,6 +139,161 @@ test('detectHostColorScheme accurately distinguishes light vs dark host polarity
     return null;
   };
   assert.equal(detectHostColorScheme(document.documentElement), 'dark');
+});
+
+test('Default and Liquid Glass follow OS changes on webview roots and Shadow DOM hosts', (t) => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { document } = createMockDom();
+  globalThis.document = document;
+  t.after(() => {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  });
+
+  const root = document.documentElement;
+  const shadowHost = document.createElement('div');
+  shadowHost.attachShadow({ mode: 'open' });
+  document.body.appendChild(shadowHost);
+  let target = root;
+  let osDark = false;
+  let hostBodyBg = 'transparent';
+  globalThis.window = {
+    matchMedia: (query) => ({ matches: query === '(prefers-color-scheme: dark)' && osDark }),
+    getComputedStyle(el) {
+      if (el === document.body && hostBodyBg !== 'transparent') {
+        return {
+          backgroundColor: hostBodyBg,
+          color: 'rgb(0, 0, 0)',
+          getPropertyValue: () => '',
+        };
+      }
+      if (el !== target) {
+        return { backgroundColor: 'transparent', color: 'rgb(0, 0, 0)', getPropertyValue: () => '' };
+      }
+      const dark = (target.getAttribute('data-color-scheme') || (osDark ? 'dark' : 'light')) === 'dark';
+      const fallbackBg = dark ? 'hsl(222 18% 10%)' : 'hsl(0 0% 100%)';
+      return {
+        backgroundColor: target === shadowHost
+          ? (dark ? 'rgb(40, 42, 46)' : 'rgb(240, 240, 240)')
+          : (dark ? 'rgb(21, 24, 30)' : 'rgb(255, 255, 255)'),
+        color: target.getAttribute('data-ui-theme') === 'liquid-glass' && dark
+          ? 'rgba(255, 255, 255, 0.93)'
+          : 'rgb(0, 0, 0)',
+        getPropertyValue: (name) => name === '--fallback-bg' ? fallbackBg : '',
+      };
+    },
+  };
+
+  for (target of [root, shadowHost]) {
+    for (const uiTheme of ['default', 'liquid_glass']) {
+      for (const scheme of ['dark', 'light', 'dark']) {
+        osDark = scheme === 'dark';
+        applyAppearanceToRoot(target, { modernUi: true, uiTheme });
+        assert.equal(target.getAttribute('data-color-scheme'), scheme, uiTheme);
+      }
+      assert.equal(target.getAttribute('data-ui-theme'), uiTheme.replace('_', '-'));
+    }
+  }
+
+  osDark = false;
+  document.body.setAttribute('data-color-mode', 'dark');
+  assert.equal(detectHostColorScheme(shadowHost), 'dark');
+  document.body.removeAttribute('data-color-mode');
+  shadowHost.style.backgroundColor = '#18181b';
+  assert.equal(detectHostColorScheme(shadowHost), 'dark', 'An explicit inline background still wins');
+  shadowHost.style.backgroundColor = '';
+  shadowHost.style.color = '#eff0f1';
+  assert.equal(detectHostColorScheme(shadowHost), 'dark', 'An explicit inline foreground still wins');
+  shadowHost.style.color = '';
+
+  target = root;
+  osDark = true;
+  hostBodyBg = 'rgb(255, 255, 255)';
+  for (let i = 0; i < 4; i++) {
+    applyAppearanceToRoot(root, { modernUi: true, uiTheme: 'default' });
+    assert.equal(
+      root.getAttribute('data-color-scheme'),
+      'light',
+      `Fixed light host body on dark OS must stay light on sync #${i + 1}`
+    );
+  }
+
+  osDark = false;
+  hostBodyBg = 'rgb(24, 24, 27)';
+  document.body.style.backgroundColor = 'var(--body-fill)';
+  assert.equal(
+    detectHostColorScheme(root),
+    'dark',
+    'Inline var(--body-fill) must resolve computed dark background rather than null'
+  );
+  document.body.style.backgroundColor = '';
+  hostBodyBg = 'transparent';
+
+  const overlayHost = document.createElement('div');
+  document.body.appendChild(overlayHost);
+  const prevGetCS = globalThis.window.getComputedStyle;
+  globalThis.window.getComputedStyle = (el) => {
+    if (el === overlayHost) {
+      return { backgroundColor: 'transparent', color: 'rgb(239, 240, 241)', getPropertyValue: () => '' };
+    }
+    return prevGetCS(el);
+  };
+  osDark = false;
+  assert.equal(
+    detectHostColorScheme(overlayHost),
+    'dark',
+    'Stylesheet-defined light foreground on transparent overlay host resolves to dark on light OS'
+  );
+  globalThis.window.getComputedStyle = (el) => {
+    if (el === shadowHost) {
+      return { backgroundColor: 'transparent', color: 'rgb(255, 255, 255)', getPropertyValue: () => '' };
+    }
+    return prevGetCS(el);
+  };
+  for (let i = 0; i < 3; i++) {
+    applyAppearanceToRoot(shadowHost, { modernUi: true, uiTheme: 'liquid_glass' });
+    assert.equal(
+      shadowHost.getAttribute('data-color-scheme'),
+      'dark',
+      `Opaque stylesheet white foreground under Liquid Glass must stay dark on sync #${i + 1}`
+    );
+  }
+  globalThis.window.getComputedStyle = (el) => {
+    if (el === shadowHost) {
+      return {
+        backgroundColor: 'transparent',
+        color: '#e6edf3',
+        getPropertyValue: (name) => (name === '--fallback-fg' ? 'hsl(214 24% 92%)' : ''),
+      };
+    }
+    return prevGetCS(el);
+  };
+  shadowHost.removeAttribute('data-color-scheme');
+  for (let i = 0; i < 4; i++) {
+    applyAppearanceToRoot(shadowHost, { modernUi: true, uiTheme: 'default' });
+    assert.equal(
+      shadowHost.getAttribute('data-color-scheme'),
+      'dark',
+      `Stylesheet #e6edf3 foreground on Shadow DOM host must not collide with --fallback-fg on sync #${i + 1}`
+    );
+  }
+  globalThis.window.getComputedStyle = prevGetCS;
+});
+
+test('Bundled fallback tokens support explicitly dark hosts and respect explicit light on a dark OS', () => {
+  const stylesCss = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+  const explicitDark = stylesCss.match(/:root\[data-color-scheme="dark"\],\s*:host\(\[data-color-scheme="dark"\]\),\s*\[data-color-scheme="dark"\]\s*\{([^}]+)\}/)?.[1] || '';
+  const mediaDark = stylesCss.match(/@media \(prefers-color-scheme: dark\)\s*\{\s*:root:not\(\[data-color-scheme="light"\]\),\s*:host\(:not\(\[data-color-scheme="light"\]\)\)\s*\{([^}]+)\}/)?.[1] || '';
+  for (const block of [explicitDark, mediaDark]) {
+    assert.match(block, /color-scheme: dark;/);
+    for (const [token, isLight] of [['bg', false], ['panel', false], ['fg', true], ['muted', true]]) {
+      const color = block.match(new RegExp('--fallback-' + token + ':\\s*([^;]+);'))?.[1];
+      const lum = parseCssColorLuminance(color);
+      assert.ok(lum !== null && (lum > 0.5) === isLight, token);
+    }
+  }
+  assert.match(stylesCss, /--surface-bg:\s*var\(--background,\s*var\(--vscode-sideBar-background,\s*var\(--vscode-editor-background,\s*var\(--fallback-bg\)/);
 });
 
 test('applyAppearanceToRoot toggles data-modern-ui + data-color-scheme and bundle includes crisp light-mode rules', async (t) => {
@@ -496,10 +654,11 @@ test('SegmentedControl variable-width glider snaps cleanly on reveal and glides 
   plotStage.dispatchEvent({ type: 'mouseleave' });
   assert.equal(trendPeakPill.hasAttribute('hidden'), true, 'Peak pill stays hidden after mouseleave on zero-data chart');
 
-  trendChart.update([
+  const trendSlots = [
     { index: 0, label: '00:00', fullLabel: '11月19日 00:00 - 01:00', tokens: 1000, calls: 2, costUsd: 0.1 },
     { index: 1, label: '10:00', fullLabel: '11月19日 10:00 - 11:00', tokens: 25_000_000, calls: 80, costUsd: 6.37 },
-  ]);
+  ];
+  trendChart.update(trendSlots);
   assert.equal(trendPeakPill.hasAttribute('hidden'), false, 'Non-zero chart shows peak pill');
   queuedRaf = null;
   plotStage.dispatchEvent({ type: 'mousemove', clientX: 80, clientY: 360 });
@@ -516,6 +675,66 @@ test('SegmentedControl variable-width glider snaps cleanly on reveal and glides 
   // Moving cursor vertically shifts --tip-y smoothly with cursor
   plotStage.dispatchEvent({ type: 'mousemove', clientX: 400, clientY: 390 });
   assert.equal(tipEl.style.getPropertyValue('--tip-y'), '54px');
+
+  tipEl.offsetHeight = 106;
+  trendChart.update([
+    trendSlots[0],
+    { ...trendSlots[1], modelSegments: [{ key: 'model', label: 'Model', pctText: '100%' }] },
+  ]);
+  assert.equal(tipEl.querySelectorAll('.cons-pop-model-row').length, 1);
+  assert.equal(tipEl.style.getPropertyValue('--tip-y'), '30px');
+
+  plotStage.dispatchEvent({ type: 'mousemove', clientX: 430, clientY: 390 });
+  assert.equal(tipEl.style.getPropertyValue('--tip-x'), '240px');
+  tipEl.offsetWidth = 244;
+  trendChart.update([
+    trendSlots[0],
+    {
+      ...trendSlots[1],
+      tokens: 99_000_000,
+      calls: 999,
+      costUsd: 99.99,
+      modelSegments: [{ key: 'model', label: 'Model', pctText: '100%' }],
+    },
+  ]);
+  assert.equal(
+    tipEl.style.getPropertyValue('--tip-x'),
+    '212px',
+    'Live metric changes on the same slot must invalidate tooltip sizeKey and re-clamp X'
+  );
+
+  tipEl.offsetWidth = 260;
+  setI18nLanguage('en-US');
+  trendChart.update([
+    trendSlots[0],
+    {
+      ...trendSlots[1],
+      customTitle: 'Fixed Window',
+      tokens: 99_000_000,
+      calls: 999,
+      costUsd: 99.99,
+      modelSegments: [{ key: 'model', label: 'Model', pctText: '100%' }],
+    },
+  ]);
+  assert.equal(tipEl.style.getPropertyValue('--tip-x'), '196px');
+  tipEl.offsetWidth = 280;
+  setI18nLanguage('zh-CN');
+  trendChart.update([
+    trendSlots[0],
+    {
+      ...trendSlots[1],
+      customTitle: 'Fixed Window',
+      tokens: 99_000_000,
+      calls: 999,
+      costUsd: 99.99,
+      modelSegments: [{ key: 'model', label: 'Model', pctText: '100%' }],
+    },
+  ]);
+  assert.equal(
+    tipEl.style.getPropertyValue('--tip-x'),
+    '176px',
+    'Switching locale on an open fixed-title tooltip must invalidate sizeKey for localized calls text'
+  );
   trendChart.destroy();
 
   // 11. ContextWindowWidget + LiveActivityWidget use pure SVG chevrons and animate expand/collapse under [data-modern-ui="true"]
@@ -1408,7 +1627,6 @@ test('StepTableWidget syncs the clip offset after row height calibration adjusts
 
 test('StepTrendChart computes robust 4-metric scales and StepsDetailView switches dots/curve/table cleanly', async (t) => {
   const { computeStepTrendScales } = await import('../src/components/charts/StepTrendChart.js');
-  const { formatStepClockTime } = await import('../src/registries/stepColumnRegistry.js');
   const { setStepsViewMode } = await import('../src/store/uiStore.js');
 
   const scales = computeStepTrendScales([
@@ -1432,6 +1650,7 @@ test('StepTrendChart computes robust 4-metric scales and StepsDetailView switche
 
   const prevDoc = globalThis.document;
   const prevWin = globalThis.window;
+  const prevLocale = i18nStore.getState().locale;
   const prevUi = { ...uiStore.getState() };
   const prevTel = { ...telemetryStore.getState() };
   const { document } = createMockDom();
@@ -1446,12 +1665,14 @@ test('StepTrendChart computes robust 4-metric scales and StepsDetailView switche
   let view = null;
   t.after(() => {
     view?.destroy?.();
+    setI18nLanguage(prevLocale);
     uiStore.setState(prevUi, { sync: true });
     telemetryStore.setState(prevTel, { sync: true });
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
   });
 
+  setI18nLanguage('zh-CN');
   setStepsViewMode(undefined);
   assert.equal(uiStore.getState().stepsViewMode, 'table', 'Default stepsViewMode resolves to table');
   uiStore.setState({ activeView: 'overview', monitorVisible: true }, { sync: true });
@@ -1475,6 +1696,9 @@ test('StepTrendChart computes robust 4-metric scales and StepsDetailView switche
   );
 
   view = StepsDetailView({ embedded: true });
+  document.body.setRect?.({ left: 0, top: 0, right: 640, bottom: 480, width: 640, height: 480 });
+  view.el.setRect?.({ left: 0, top: 0, right: 640, bottom: 480, width: 640, height: 480 });
+  view.refs.stepTrendChart.el.setRect?.({ left: 16, top: 64, right: 624, bottom: 360, width: 608, height: 296 });
   document.body.appendChild(view.el);
 
   const modeBtns = view.refs.viewModeSwitchEl.querySelectorAll('.steps-view-mode-btn');
@@ -1503,12 +1727,11 @@ test('StepTrendChart computes robust 4-metric scales and StepsDetailView switche
   assert.equal(view.refs.stepTrendChart.refs.cellMap.tps.numEl.textContent, '131');
   assert.equal(view.refs.stepTrendChart.refs.cellMap.cost.numEl.textContent, '$0.078');
 
-  const scrubPill = view.el.querySelector('.steps-header-scrub-pill');
+  assert.equal(view.el.querySelector('.steps-header-scrub-pill'), null);
   const floatingTip = view.el.querySelector('.step-trend-tooltip');
-  assert.equal(scrubPill.hasAttribute('hidden'), true);
   assert.equal(floatingTip.hasAttribute('hidden'), true);
   view.refs.stepTrendChart.refs.setHoverIndexForTest(1);
-  assert.equal(scrubPill.hasAttribute('hidden'), true, 'Header scrub pill stays hidden so narrow headers never wrap');
+  assert.equal(view.el.querySelector('.steps-header-scrub-pill'), null);
   assert.equal(floatingTip.hasAttribute('hidden'), false, 'Floating tooltip renders near hovered step');
   const expectedScrubClock = formatStepClockTime(2000, { stepIndex: 650 });
   assert.ok(floatingTip.textContent.startsWith(expectedScrubClock.text));
@@ -1530,6 +1753,169 @@ test('StepTrendChart computes robust 4-metric scales and StepsDetailView switche
   assert.equal(view.refs.stepTrendChart.el.hasAttribute('hidden'), true);
   assert.equal(view.refs.stepsScroll.el.hasAttribute('hidden'), false);
   assert.equal(floatingTip.hasAttribute('hidden'), true, 'Floating tooltip hides in table mode');
+  assert.equal(view.el.querySelector('.steps-header-scrub-pill'), null);
+});
+
+test('Floating chart tooltip clamps to intersecting scroll and view bounds and hides on an empty intersection', (t) => {
+  const prevWin = globalThis.window;
+  globalThis.window = { innerWidth: 540, innerHeight: 400 };
+  t.after(() => { globalThis.window = prevWin; });
+
+  const { makeElement } = createMockDom();
+  const pane = makeElement('div', { left: 80, top: 50, right: 330, bottom: 260, width: 250, height: 210 });
+  const scroll = makeElement('div', { left: 120, top: 90, right: 390, bottom: 240, width: 270, height: 150 });
+  const chart = makeElement('div', { left: 60, top: 60, right: 460, bottom: 260, width: 400, height: 200 });
+  const tip = makeElement('div');
+  Object.assign(tip, { offsetWidth: 100, offsetHeight: 60 });
+  tip.setAttribute('hidden', '');
+  pane.className = 'view-pane';
+  scroll.className = 'custom-scroll-content';
+  pane.appendChild(scroll);
+  scroll.appendChild(chart);
+  chart.appendChild(tip);
+
+  const controller = createFloatingChartTooltipController({ containerEl: chart, tooltipEl: tip });
+  t.after(() => { controller.destroy(); });
+
+  const showAt = (clientX, clientY) => controller.show({ pointer: { clientX, clientY } });
+  showAt(70, 94);
+  assert.equal(tip.hasAttribute('hidden'), false);
+  assert.equal(tip.style.getPropertyValue('--tip-x'), '66px');
+  assert.equal(tip.style.getPropertyValue('--tip-y'), '36px');
+  showAt(440, 94);
+  assert.equal(tip.style.getPropertyValue('--tip-x'), '164px');
+  assert.equal(tip.style.getPropertyValue('--tip-y'), '36px');
+  showAt(250, 285);
+  assert.equal(tip.style.getPropertyValue('--tip-y'), '114px');
+
+  scroll.setRect({ left: 120, top: 270, right: 390, bottom: 340, width: 270, height: 70 });
+  const clipOptions = { extraClipSelector: '.view-pane' };
+  assert.equal(resolvePopupBoundaryRect(chart, clipOptions), null);
+  assert.deepEqual(resolvePopupBoundaryRect(chart, { ...clipOptions, allowEmpty: true }), {
+    left: 120, top: 270, right: 330, bottom: 260, width: 0, height: 0, isEmpty: true,
+  });
+  controller.invalidateRects();
+  showAt(250, 285);
+  assert.equal(tip.hasAttribute('hidden'), true);
+  assert.equal(tip.classList.contains('is-tracking'), false);
+
+  scroll.setRect({ left: 120, top: 90, right: 270, bottom: 140, width: 150, height: 50 });
+  Object.assign(tip, { offsetWidth: 172, offsetHeight: 78 });
+  controller.invalidateRects();
+  showAt(200, 120);
+  assert.equal(tip.hasAttribute('hidden'), true, 'Oversized tooltip must hide when clip box cannot fit it');
+});
+
+test('TrendAreaChart window resize invalidates cached viewport clip bounds even when ResizeObserver exists', (t) => {
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevRO = globalThis.ResizeObserver;
+  const resizeListeners = new Set();
+  const winMock = {
+    innerWidth: 600,
+    innerHeight: 420,
+    addEventListener(evt, fn) {
+      if (evt === 'resize') resizeListeners.add(fn);
+    },
+    removeEventListener(evt, fn) {
+      if (evt === 'resize') resizeListeners.delete(fn);
+    },
+  };
+  const { document } = createMockDom();
+  globalThis.window = winMock;
+  globalThis.document = document;
+  const observedNodes = [];
+  let roCallback = null;
+  globalThis.ResizeObserver = class {
+    constructor(cb) {
+      roCallback = cb;
+    }
+    observe(el) {
+      observedNodes.push(el);
+    }
+    disconnect() {}
+  };
+  let chart = null;
+  t.after(() => {
+    chart?.destroy?.();
+    globalThis.ResizeObserver = prevRO;
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
+  });
+
+  chart = createTrendAreaChart();
+  const popoverPanel = document.createElement('div');
+  popoverPanel.className = 'wm-popover-panel';
+  popoverPanel.setRect({ left: 0, top: 0, right: 600, bottom: 420, width: 600, height: 420 });
+  document.body.appendChild(popoverPanel);
+  popoverPanel.appendChild(chart.el);
+  Object.assign(chart.el, {
+    clientWidth: 460,
+    offsetHeight: 210,
+    getBoundingClientRect: () => ({ left: 0, top: 200, width: 460, height: 210, right: 460, bottom: 410 }),
+  });
+  const tipEl = chart.el.querySelector('.trend-tooltip');
+  Object.assign(tipEl, { offsetWidth: 180, offsetHeight: 80 });
+  const plotStage = chart.el.querySelector('.trend-plot-stage');
+  const svgEl = chart.el.querySelector('.trend-svg');
+  svgEl.getBoundingClientRect = () => ({ left: 0, top: 200, width: 460, height: 184, right: 460, bottom: 384 });
+  chart.update([
+    { index: 0, label: '00:00', fullLabel: '11月19日 00:00 - 01:00', tokens: 1000, calls: 2, costUsd: 0.1 },
+    { index: 1, label: '10:00', fullLabel: '11月19日 10:00 - 11:00', tokens: 2000, calls: 4, costUsd: 0.2 },
+  ]);
+
+  assert.equal(observedNodes.includes(chart.el), true, 'ResizeObserver observes always-visible chartWrap');
+  assert.equal(observedNodes.includes(popoverPanel), true, 'ResizeObserver observes clipping popover ancestor');
+  assert.equal(resizeListeners.size, 1);
+  plotStage.dispatchEvent({ type: 'mousemove', clientX: 200, clientY: 380 });
+  const tipBottomBefore = 200 + Number.parseInt(tipEl.style.getPropertyValue('--tip-y'), 10) + 80;
+  assert.ok(tipBottomBefore > 350 && tipBottomBefore <= 414, `unexpected initial bottom: ${tipBottomBefore}`);
+
+  popoverPanel.setRect({ left: 0, top: 0, right: 600, bottom: 350, width: 600, height: 350 });
+  roCallback?.();
+  const tipBottomPanelShrink = 200 + Number.parseInt(tipEl.style.getPropertyValue('--tip-y'), 10) + 80;
+  assert.ok(tipBottomPanelShrink <= 344, `Tooltip bottom ${tipBottomPanelShrink} must clamp immediately when floating panel shrinks without chart resize`);
+
+  popoverPanel.setRect({ left: 0, top: 0, right: 600, bottom: 420, width: 600, height: 420 });
+  winMock.innerHeight = 350;
+  for (const fn of resizeListeners) fn();
+  const tipBottomImmediate = 200 + Number.parseInt(tipEl.style.getPropertyValue('--tip-y'), 10) + 80;
+  assert.ok(tipBottomImmediate <= 344, `Tooltip bottom ${tipBottomImmediate} must clamp immediately on resize without mousemove`);
+
+  winMock.innerHeight = 218;
+  for (const fn of resizeListeners) fn();
+  const tipBottomAt218 = 200 + Number.parseInt(tipEl.style.getPropertyValue('--tip-y'), 10) + 80;
+  assert.ok(tipBottomAt218 <= 212, `Tooltip bottom ${tipBottomAt218} must clamp immediately inside 218px viewport without mousemove`);
+
+  winMock.innerHeight = 70;
+  for (const fn of resizeListeners) fn();
+  assert.equal(tipEl.hasAttribute('hidden'), true, 'Open tooltip must hide immediately when viewport shrinks below fit');
+
+  // Heatmap mode: panel ResizeObserver on chartWrap also refreshes open heatmap tooltip bounds
+  winMock.innerHeight = 420;
+  const hmSlots = Array.from({ length: 100 }, (_, index) => ({
+    index,
+    label: `11/${String((index % 30) + 1).padStart(2, '0')}`,
+    fullLabel: `Day ${index + 1}`,
+    dateKey: `2026-08-${String(index + 1).padStart(3, '0')}`,
+    tokens: 1000 + index,
+    calls: 2,
+    costUsd: 0.1,
+  }));
+  chart.update(hmSlots);
+  const hmGrid = chart.el.querySelector('.trend-hm-grid');
+  const firstHmCell = hmGrid.children.find((c) => !c.classList.contains('is-pad'));
+  firstHmCell.getBoundingClientRect = () => ({ left: 100, top: 370, width: 10, height: 10, right: 110, bottom: 380 });
+  hmGrid.dispatchEvent({ type: 'mouseover', target: firstHmCell, clientX: 200, clientY: 380 });
+  assert.equal(tipEl.hasAttribute('hidden'), false);
+  winMock.innerHeight = 340;
+  roCallback?.();
+  const hmBottomAfter = 200 + Number.parseInt(tipEl.style.getPropertyValue('--tip-y'), 10) + 80;
+  assert.ok(hmBottomAfter <= 334, `Heatmap tooltip bottom ${hmBottomAfter} must re-clamp on ResizeObserver without mousemove`);
+
+  chart.destroy();
+  assert.equal(resizeListeners.size, 0);
+  chart = null;
 });
 
 test('Default theme hides .ctx-hover-readout unless .is-visible is active and shares core visual parity rules', () => {
@@ -1986,14 +2372,13 @@ test('StepTrendChart pointer hit-testing aligns with padded curve/dot positions 
   const prevDoc = globalThis.document;
   const { document } = createMockDom();
   globalThis.document = document;
-  let hovered = null;
   let chart = null;
   t.after(() => {
     chart?.destroy?.();
     globalThis.document = prevDoc;
   });
 
-  chart = StepTrendChart({ onHoverChange: (info) => { hovered = info; } });
+  chart = StepTrendChart();
   const steps = Array.from({ length: 24 }, (_, idx) => ({
     stepIndex: idx + 1,
     createdAtMs: 1_700_000_000_000 + idx * 1000,
@@ -2007,11 +2392,14 @@ test('StepTrendChart pointer hit-testing aligns with padded curve/dot positions 
   const cell = chart.refs.cellMap.tps;
   cell.canvasBoxEl.getBoundingClientRect = () => ({ left: 0, width: 160, height: 64 });
   const renderedX1 = 4 + (1 / 23) * (160 - 8);
-  cell.cellEl.dispatchEvent({ type: 'pointermove', clientX: renderedX1 });
-  assert.equal(hovered?.stepIndex, 1 + 1, 'Rendered position of index 1 must select stepIndex 2 instead of adjacent step');
+  cell.cellEl.dispatchEvent(Object.assign(new Event('pointermove'), { clientX: renderedX1 }));
+  assert.equal(cell.numEl.textContent, '101');
 
   chart.refs.update({ steps, mode: 'dots', immediate: true });
   const renderedCol2Center = 1 + (2 + 0.5) * ((160 - 2) / 24);
-  cell.cellEl.dispatchEvent({ type: 'pointermove', clientX: renderedCol2Center });
-  assert.equal(hovered?.stepIndex, 2 + 1, 'Dots column 2 center must select stepIndex 3');
+  cell.cellEl.dispatchEvent(Object.assign(new Event('pointermove'), { clientX: renderedCol2Center }));
+  assert.equal(cell.numEl.textContent, '102');
+
+  cell.cellEl.dispatchEvent(new Event('pointerleave'));
+  assert.equal(cell.numEl.textContent, '123');
 });
