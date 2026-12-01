@@ -36,6 +36,7 @@ import {
   normalizeModernUi,
   normalizePluginUpdateMode,
   normalizeWindowMountMode,
+  pluginUpdateState,
   saveJson,
 } from './config.mjs';
 import { ensureLsEndpointDiscovered } from './ls-discovery.mjs';
@@ -258,6 +259,7 @@ export async function executeTelemetryAction(data, opts = {}) {
     payload = await buildTelemetryPayload(convId, force, filterOpts);
   } catch (err) {
     if (
+      !pluginUpdateState.isUpdating &&
       lsRuntimeEndpoint.addr !== 'test.invalid' &&
       bootBundleVersion &&
       String(computeRuntimeCodeVersion()) !== String(bootBundleVersion)
@@ -273,6 +275,7 @@ export async function executeTelemetryAction(data, opts = {}) {
     trackEndpointRequestEnd(epCtx.endpoint);
   }
   if (
+    !pluginUpdateState.isUpdating &&
     bootBundleVersion &&
     payload?.uiBundleVersion &&
     String(payload.uiBundleVersion) !== String(bootBundleVersion)
@@ -295,11 +298,6 @@ export async function executeTelemetryAction(data, opts = {}) {
     headers: { 'Cache-Control': 'no-store' },
     body: JSON.stringify(responsePayload),
   };
-}
-
-function sanitizePositiveSettingNumber(val, fallback) {
-  const num = Number(val);
-  return Number.isFinite(num) && num > 0 ? num : fallback;
 }
 
 export function executeSettingsAction(data) {
@@ -349,25 +347,7 @@ export function executeSettingsAction(data) {
       body: JSON.stringify({ ok: false, error: 'Failed to persist settings' }),
     };
   }
-  const windowMountChanged = updated.windowMountMode !== prevMountMode;
-  inFlightRequests.clear();
-  if (windowMountChanged) {
-    clearTelemetryBuilderMemo();
-    void notifyWindowOverlaySetting(updated.enableWindowOverlay);
-  }
-  if ((updated.enableCliStatusLine !== false) !== (current.enableCliStatusLine !== false)) {
-    ensureCliStatusLineConfigured({ enabled: updated.enableCliStatusLine !== false });
-  }
-  if (
-    typeof standalonePortListener === 'function' &&
-    Number(updated.standalonePort || 0) !== Number(current.standalonePort || 0)
-  ) {
-    try {
-      standalonePortListener(Number(updated.standalonePort || 0));
-    } catch {
-      // 忽略独立端口热重载回调异常
-    }
-  }
+  applyPostSaveSettingsEffects(current, updated, prevMountMode);
   return {
     ok: true,
     status: 200,
@@ -390,13 +370,28 @@ export function executeResetSettingsAction() {
       body: JSON.stringify({ ok: false, error: 'Failed to reset settings' }),
     };
   }
-  inFlightRequests.clear();
-  clearTelemetryBuilderMemo();
   const prevMountMode = normalizeWindowMountMode(
     current.windowMountMode,
     current.enableWindowOverlay
   );
-  if (updated.windowMountMode !== prevMountMode) {
+  applyPostSaveSettingsEffects(current, updated, prevMountMode, { reset: true });
+  return {
+    ok: true,
+    status: 200,
+    contentType: 'application/json',
+    headers: { 'Cache-Control': 'no-store' },
+    updated,
+    body: JSON.stringify(updated),
+  };
+}
+
+function applyPostSaveSettingsEffects(current, updated, prevMountMode, { reset = false } = {}) {
+  const windowMountChanged = updated.windowMountMode !== prevMountMode;
+  inFlightRequests.clear();
+  if (reset || windowMountChanged) {
+    clearTelemetryBuilderMemo();
+  }
+  if (windowMountChanged) {
     void notifyWindowOverlaySetting(updated.enableWindowOverlay);
   }
   if ((updated.enableCliStatusLine !== false) !== (current.enableCliStatusLine !== false)) {
@@ -412,14 +407,6 @@ export function executeResetSettingsAction() {
       // 忽略独立端口热重载回调异常
     }
   }
-  return {
-    ok: true,
-    status: 200,
-    contentType: 'application/json',
-    headers: { 'Cache-Control': 'no-store' },
-    updated,
-    body: JSON.stringify(updated),
-  };
 }
 
 export function executeRebuildCacheAction(data = undefined, opts = {}) {
@@ -470,8 +457,8 @@ export async function executeCloudSyncAction() {
   };
 }
 
-export async function executePluginUpdateAction() {
-  const result = await performPluginUpdate();
+export async function executePluginUpdateAction(opts) {
+  const result = await performPluginUpdate({ onRestart: opts?.onRestart });
   return {
     status: 200,
     contentType: 'application/json',
@@ -597,7 +584,7 @@ export async function dispatchBridgeApiRequest(pathname, method, data, opts = un
     case 'cloud_sync':
       return executeCloudSyncAction();
     case 'plugin_update':
-      return executePluginUpdateAction();
+      return executePluginUpdateAction(opts);
     case 'bridge_relaunch':
       return executeBridgeRelaunchAction();
     case 'export_file':
@@ -646,12 +633,14 @@ export function bootWindowBridgeRuntime({ allowDynamicLs = false, onRestart = nu
   return startDefaultWindowBridge({
     handleApiRequest: (pathname, method, data, ctx) =>
       dispatchBridgeApiRequest(pathname, method, data, {
-        onRestart: triggerRestart,
+        onRestart,
         ...(ctx?.endpointId !== undefined ? { endpointId: ctx.endpointId } : {}),
       }),
     readAssetFn: readLocalAsync,
     bootBundleVersion,
-    onVersionDrift: triggerRestart,
+    onVersionDrift: () => {
+      if (!pluginUpdateState.isUpdating) triggerRestart();
+    },
   });
 }
 

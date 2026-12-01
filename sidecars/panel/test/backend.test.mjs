@@ -2408,6 +2408,26 @@ test('provisions Antigravity CLI statusLine safely and renders live capsule from
   }
 });
 
+test('CLI context percentage uses only the target session when falling back to a fresh snapshot', async () => {
+  const { buildMergedCliCapsuleContext } = await import('../cli-statusline.mjs');
+  const nowMs = 1_000_000;
+  const snapshot = { updatedAtMs: nowMs, activeConversation: { cascadeId: 'SESSION-A', usedPct: 81 } };
+  const contextPct = (overrides) => buildMergedCliCapsuleContext({ nowMs, snapshot, ...overrides }).usedPct;
+  assert.equal(contextPct({
+    stdinData: { session_id: 'session-a' },
+    snapshot: { ...snapshot, activeConversation: { cascadeId: 'session-b', usedPct: 81 } },
+  }), null);
+  assert.equal(contextPct({ stdinData: { session_id: 'session-a' } }), 81);
+  assert.equal(contextPct({}), 81);
+  assert.equal(contextPct({ nowMs: nowMs + 3_600_000 }), null);
+
+  const localMetrics = { cascadeId: 'session-a', usedPct: 32 };
+  const stdinData = { context_window: { used_percentage: 0 } };
+  assert.equal(contextPct({ localMetrics }), 32);
+  assert.equal(contextPct({ localMetrics, stdinData }), 0);
+  assert.equal(contextPct({ localMetrics: { ...localMetrics, hasReportedLimit: true }, stdinData }), 32);
+});
+
 test('CLI statusLine v1.5.4 upgrades: /statusline inline flags, preserved managed flags, model-aware quota pool, empty-session cleanup, anomaly badge, and narrow-terminal shedding', async () => {
   const h = backendHarness();
   const {

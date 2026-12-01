@@ -934,9 +934,6 @@ const SVG_ICON_DEFS = Object.freeze({
   'arrow-down': [
     { tag: 'path', attrs: { d: 'M8 2.8v10.4M4.2 9.4L8 13.2l3.8-3.8' } },
   ],
-  'arrow-up': [
-    { tag: 'path', attrs: { d: 'M8 13.2V2.8M4.2 6.6L8 2.8l3.8 3.8' } },
-  ],
   dock: [
     { tag: 'rect', attrs: { x: '1.8', y: '2.5', width: '12.4', height: '11', rx: '1.5' } },
     { tag: 'path', attrs: { d: 'M1.8 6h12.4' } },
@@ -1327,12 +1324,6 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
   'fmt.speedShort': '耗时过短 (<0.5s)',
   'fmt.speedLegacy': '旧版缓存记录',
   'fmt.sampleSteps': '{valid}/{total} 步',
-  'fmt.resetUnknown': '--',
-  'fmt.resetSoon': '即将重置',
-  'fmt.resetUnder1m': '<1m',
-  'fmt.resetDaysHours': '{d}d {h}h',
-  'fmt.resetHoursMins': '{h}h {m}m',
-  'fmt.resetMins': '{m}m',
   'fmt.selectTime': '选择时间',
   'fmt.unknownModel': '模型未知',
   'fmt.compactionSuffix': '·压缩',
@@ -1393,16 +1384,6 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
   'module.metrics': '实时指标',
   'module.context': '上下文窗口',
   'module.live_tasks': '实时运行任务',
-
-  // Capsule Slot Metric Options
-  'capMetric.context': '上下文占用 (%)',
-  'capMetric.tps': '输出速度 (TPS)',
-  'capMetric.ttft': '首字延迟 (TTFT)',
-  'capMetric.avg_tps': '会话均速 (Avg TPS)',
-  'capMetric.cost': '本次费用 ($)',
-  'capMetric.session_cost': '会话累计费用 ($)',
-  'capMetric.cache_hit': '缓存命中率 (%)',
-  'capMetric.session_tokens': '会话总 Token',
 
   // Overview Matrix Metric Options & Cells
   'ovMetric.tps': '实时速度',
@@ -1470,7 +1451,6 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
   'live.currentSession': '当前会话',
   'live.switchSessionTitle': '点击切换查看会话：{title}',
   'live.thinking': '推理中',
-  'live.generating': '生成中',
   'live.running': '运行中',
   'live.waiting': '待命中',
   'live.killed': '已终止',
@@ -1604,10 +1584,6 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
   'steps.timingAnomalyHint': '含 {count} 次异常',
   'steps.timingAnomalyDelayHint': '含 {count} 次异常 · 退避 {sec}s',
   'steps.anomalyTerminalTag': '中止',
-  'steps.anomalyModelTitle': '{model} · 异常 {count} 次',
-  'steps.anomalyModelSub': '涉及 {steps} 步',
-  'steps.anomalyModelKindRow': '{kind}：{count} 次',
-  'steps.anomalyModelClickHint': '点击前往「按步查看」筛选异常步',
   'steps.anomalyFilterLabel': '仅看异常 ({count})',
   'steps.anomalyFilterAll': '返回全部步骤',
   'steps.sortClickTip': '点击按「{col}」排序',
@@ -1895,12 +1871,6 @@ const I18N_MESSAGES_EN_US = Object.freeze({
   'fmt.speedShort': 'Too brief (<0.5s)',
   'fmt.speedLegacy': 'Legacy cached',
   'fmt.sampleSteps': '{valid}/{total} steps',
-  'fmt.resetUnknown': '--',
-  'fmt.resetSoon': 'Soon',
-  'fmt.resetUnder1m': '<1m',
-  'fmt.resetDaysHours': '{d}d {h}h',
-  'fmt.resetHoursMins': '{h}h {m}m',
-  'fmt.resetMins': '{m}m',
   'fmt.selectTime': 'Select time',
   'fmt.unknownModel': 'Unknown model',
   'fmt.compactionSuffix': '·compact',
@@ -1961,16 +1931,6 @@ const I18N_MESSAGES_EN_US = Object.freeze({
   'module.metrics': 'Live Metrics',
   'module.context': 'Context Window',
   'module.live_tasks': 'Live Running Tasks',
-
-  // Capsule Slot Metric Options
-  'capMetric.context': 'Context Usage (%)',
-  'capMetric.tps': 'Output Speed (TPS)',
-  'capMetric.ttft': 'First Token Latency (TTFT)',
-  'capMetric.avg_tps': 'Avg Speed (Avg TPS)',
-  'capMetric.cost': 'Step Cost ($)',
-  'capMetric.session_cost': 'Session Cost ($)',
-  'capMetric.cache_hit': 'Cache Hit Rate (%)',
-  'capMetric.session_tokens': 'Session Tokens',
 
   // Overview Matrix Metric Options & Cells
   'ovMetric.tps': 'Live Speed',
@@ -2038,7 +1998,6 @@ const I18N_MESSAGES_EN_US = Object.freeze({
   'live.currentSession': 'Current Session',
   'live.switchSessionTitle': 'Switch monitor to session: {title}',
   'live.thinking': 'Thinking',
-  'live.generating': 'Generating',
   'live.running': 'Running',
   'live.waiting': 'Waiting',
   'live.killed': 'Killed',
@@ -2172,10 +2131,6 @@ const I18N_MESSAGES_EN_US = Object.freeze({
   'steps.timingAnomalyHint': '{count} retries/errors',
   'steps.timingAnomalyDelayHint': '{count} retries/errors · backoff {sec}s',
   'steps.anomalyTerminalTag': 'Stopped',
-  'steps.anomalyModelTitle': '{model} · {count} Retries / Errors',
-  'steps.anomalyModelSub': '{steps} steps affected',
-  'steps.anomalyModelKindRow': '{kind}: {count}',
-  'steps.anomalyModelClickHint': 'Click to filter anomalous steps',
   'steps.anomalyFilterLabel': 'Anomalies Only ({count})',
   'steps.anomalyFilterAll': 'Show All Steps',
   'steps.sortClickTip': 'Click to sort by {col}',
@@ -3614,7 +3569,7 @@ return { defineComponent };
 })();
 
 // --- src/core/formatters.js ---
-const { formatMetric, formatSpeedMetric, formatCachePct, formatPctNumber, getSpeedToneClass, getCacheToneClass, getStepCostToneClass, getTtftToneClass, formatTokens, formatTokensPrecise, formatDateSpanBadge, formatTrendSlotFullLabel, formatUsd, speedReasonText, formatAnomalyKindLabel, formatAnomalyTagText, resolveModelAnomalySummary, buildStepAnomalyDiagnostic, buildStepCompactionDiagnostic, formatTimingDetailSec, hasStepTimingData, buildStepTimingDiagnostic, buildModelAnomalyDiagnostic, sampleSummary, formatCountdown, formatCompactDateTime, formatElapsedSec, normalizeOrchestratorIdDisplayMode, resolveModelDisplayInfo, mergeModelsByDisplayName, getAgentBadgeClass, formatAgentBadgeText, formatAgentLabel, formatConversationMeta, formatLiveActivityLabel, formatLiveActivityDetail, getCanonicalModelColorSeed, resolveDeterministicModelColor, buildDeterministicModelColorMap } = (() => {
+const { formatMetric, formatSpeedMetric, formatCachePct, formatPctNumber, getSpeedToneClass, getCacheToneClass, getStepCostToneClass, getTtftToneClass, formatTokens, formatTokensPrecise, formatDateSpanBadge, formatTrendSlotFullLabel, formatUsd, speedReasonText, formatAnomalyKindLabel, formatAnomalyTagText, resolveModelAnomalySummary, buildStepAnomalyDiagnostic, buildStepCompactionDiagnostic, formatTimingDetailSec, hasStepTimingData, buildStepTimingDiagnostic, sampleSummary, formatCompactDateTime, formatElapsedSec, normalizeOrchestratorIdDisplayMode, resolveModelDisplayInfo, mergeModelsByDisplayName, getAgentBadgeClass, formatAgentBadgeText, formatAgentLabel, formatConversationMeta, formatLiveActivityLabel, formatLiveActivityDetail, getCanonicalModelColorSeed, resolveDeterministicModelColor, buildDeterministicModelColorMap } = (() => {
 /**
  * @fileoverview Pure formatting utilities for speed metrics, token counts,
  * USD estimates, countdown timers, and custom datetime displays.
@@ -4057,53 +4012,10 @@ function buildStepTimingDiagnostic(st) {
   };
 }
 
-function buildModelAnomalyDiagnostic(m) {
-  const sum = resolveModelAnomalySummary(m);
-  if (!sum) return null;
-  const title = t('steps.anomalyModelTitle', {
-    model: m?.displayText || m?.shortName || m?.label || '—',
-    count: sum.count,
-  });
-  const subParts = [t('steps.anomalyModelSub', { steps: sum.steps })];
-  if (sum.totalDelaySec > 0) {
-    subParts.push(t('steps.anomalyDelayPart', { sec: sum.totalDelaySec }));
-  }
-  const rows = sum.entries.map(([k, v]) => ({
-    text: t('steps.anomalyModelKindRow', { kind: formatAnomalyKindLabel(k), count: v }),
-    detail: '',
-    danger: k === 'rate_limit' || k === 'auth_or_model',
-  }));
-  return {
-    title,
-    sub: subParts.join(' · '),
-    rows,
-    hint: t('steps.anomalyModelClickHint'),
-    severity: sum.severity,
-  };
-}
-
 function sampleSummary(summary) {
   const valid = summary?.sampleCount || 0;
   const excluded = summary?.excludedCount || 0;
   return t('fmt.sampleSteps', { valid, total: valid + excluded });
-}
-
-function formatCountdown(isoTime, nowMs = Date.now()) {
-  if (!isoTime) return t('fmt.resetUnknown');
-  const targetMs = Date.parse(isoTime);
-  if (!Number.isFinite(targetMs) || targetMs <= 0) return t('fmt.resetUnknown');
-  const diffMs = targetMs - nowMs;
-  if (diffMs <= 0) return t('fmt.resetSoon');
-  if (diffMs < 60_000) return t('fmt.resetUnder1m');
-
-  const totalMinutes = Math.floor(diffMs / 60000);
-  const days = Math.floor(totalMinutes / (60 * 24));
-  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
-  const minutes = totalMinutes % 60;
-
-  if (days > 0) return t('fmt.resetDaysHours', { d: days, h: hours });
-  if (hours > 0) return t('fmt.resetHoursMins', { h: hours, m: minutes });
-  return t('fmt.resetMins', { m: minutes });
 }
 
 function formatCompactDateTime(ms) {
@@ -5070,20 +4982,19 @@ function buildDeterministicModelColorMap(models = []) {
 
   return colorMap;
 }
-return { formatMetric, formatSpeedMetric, formatCachePct, formatPctNumber, getSpeedToneClass, getCacheToneClass, getStepCostToneClass, getTtftToneClass, formatTokens, formatTokensPrecise, formatDateSpanBadge, formatTrendSlotFullLabel, formatUsd, speedReasonText, formatAnomalyKindLabel, formatAnomalyTagText, resolveModelAnomalySummary, buildStepAnomalyDiagnostic, buildStepCompactionDiagnostic, formatTimingDetailSec, hasStepTimingData, buildStepTimingDiagnostic, buildModelAnomalyDiagnostic, sampleSummary, formatCountdown, formatCompactDateTime, formatElapsedSec, normalizeOrchestratorIdDisplayMode, resolveModelDisplayInfo, mergeModelsByDisplayName, getAgentBadgeClass, formatAgentBadgeText, formatAgentLabel, formatConversationMeta, formatLiveActivityLabel, formatLiveActivityDetail, getCanonicalModelColorSeed, resolveDeterministicModelColor, buildDeterministicModelColorMap };
+return { formatMetric, formatSpeedMetric, formatCachePct, formatPctNumber, getSpeedToneClass, getCacheToneClass, getStepCostToneClass, getTtftToneClass, formatTokens, formatTokensPrecise, formatDateSpanBadge, formatTrendSlotFullLabel, formatUsd, speedReasonText, formatAnomalyKindLabel, formatAnomalyTagText, resolveModelAnomalySummary, buildStepAnomalyDiagnostic, buildStepCompactionDiagnostic, formatTimingDetailSec, hasStepTimingData, buildStepTimingDiagnostic, sampleSummary, formatCompactDateTime, formatElapsedSec, normalizeOrchestratorIdDisplayMode, resolveModelDisplayInfo, mergeModelsByDisplayName, getAgentBadgeClass, formatAgentBadgeText, formatAgentLabel, formatConversationMeta, formatLiveActivityLabel, formatLiveActivityDetail, getCanonicalModelColorSeed, resolveDeterministicModelColor, buildDeterministicModelColorMap };
 })();
 
 // --- src/core/stepInspector.js ---
-const { STEP_LOW_CACHE_MIN_PROMPT_TOKENS, STEP_LOW_CACHE_MAX_PCT, STEP_SLOW_TTFT_MIN_SEC, getStepSelectionKey, isLowCacheStep, isSlowTtftStep, computeStepQuickChipCounts, filterStepsBySearchAndChip, findPrevAgentContextTokens, computeStepTimingWaterfall, buildStepDiagnosticMarkdown, copyPlainTextToClipboard, createCopiedFeedbackController } = (() => {
+const { STEP_LOW_CACHE_MIN_PROMPT_TOKENS, STEP_LOW_CACHE_MAX_PCT, getStepSelectionKey, isLowCacheStep, isSlowTtftStep, computeStepQuickChipCounts, filterStepsBySearchAndChip, computeStepTimingWaterfall, copyPlainTextToClipboard, createCopiedFeedbackController } = (() => {
 /**
- * @fileoverview 步骤搜索筛选、快捷诊断统计、耗时瀑布计算及单步诊断 Markdown 导出纯函数模块 (`stepInspector.js`)。
+ * @fileoverview 步骤搜索筛选、快捷诊断统计、耗时瀑布计算与剪贴板工具 (`stepInspector.js`)。
  * 保持零 DOM 耦合和单遍 O(N) 高性能，供 `StepsDetailView` 及单元测试直接复用。
  */
 
 
 const STEP_LOW_CACHE_MIN_PROMPT_TOKENS = 2000;
 const STEP_LOW_CACHE_MAX_PCT = 50;
-const STEP_SLOW_TTFT_MIN_SEC = 30;
 
 /**
  * 同 `StepTableWidget` 保持一致的单步稳定选择键。
@@ -5241,42 +5152,6 @@ function filterStepsBySearchAndChip(
 }
 
 /**
- * 在同代理步骤集合中定位目标步骤之前最近一步的上下文 Token 数，用于展示单步上下文增量。
- *
- * @param {Array<object>} allSteps
- * @param {object|null|undefined} targetStep
- * @returns {number|null}
- */
-function findPrevAgentContextTokens(allSteps, targetStep) {
-  if (!Array.isArray(allSteps) || !targetStep || targetStep.stepIndex == null) return null;
-  const targetIdx = Number(targetStep.stepIndex);
-  const targetAgent = targetStep.agentId || 'main';
-  if (!Number.isFinite(targetIdx)) return null;
-
-  let bestIdx = -Infinity;
-  let bestCtx = null;
-  for (let i = 0; i < allSteps.length; i += 1) {
-    const st = allSteps[i];
-    if (!st) continue;
-    if ((st.agentId || 'main') !== targetAgent) continue;
-    const idx = Number(st.stepIndex);
-    if (Number.isFinite(idx) && idx < targetIdx && idx > bestIdx) {
-      const ctxVal = Number(
-        st.contextTokens ||
-          Number(st.inputTokens || 0) +
-            Number(st.cacheReadTokens || 0) +
-            Number(st.outputTokens || 0)
-      );
-      if (ctxVal > 0) {
-        bestIdx = idx;
-        bestCtx = ctxVal;
-      }
-    }
-  }
-  return bestCtx;
-}
-
-/**
  * 计算单步耗时瀑布分段比例（TTFT 首字等待 / 流式输出 / 工具及尾部阶段）。
  *
  * @param {object|null|undefined} st
@@ -5324,58 +5199,6 @@ function computeStepTimingWaterfall(st) {
     streamPct,
     otherPct,
   };
-}
-
-/**
- * 生成结构化的单步诊断 Markdown 文本，便于直接复制到工单、讨论或性能复盘中。
- *
- * @param {object} st
- * @param {{ prevContextTokens?: number|null, displaySettings?: object }} [opts]
- * @returns {string}
- */
-function buildStepDiagnosticMarkdown(
-  st,
-  { prevContextTokens = null, displaySettings = {} } = {}
-) {
-  if (!st || typeof st !== 'object') return '';
-  const modelInfo = resolveModelDisplayInfo(st, displaySettings);
-  const timeStr = st.createdAtMs ? formatCompactDateTime(st.createdAtMs) : '—';
-  const promptTok = Number(st.inputTokens || 0) + Number(st.cacheReadTokens || 0);
-  const cachePct =
-    st.cacheHitPct != null && Number.isFinite(Number(st.cacheHitPct))
-      ? formatPctNumber(st.cacheHitPct, { withSymbol: true })
-      : promptTok > 0
-        ? formatPctNumber((Number(st.cacheReadTokens || 0) / promptTok) * 100, {
-            withSymbol: true,
-          })
-        : '0%';
-  const ctxTok = Number(st.contextTokens || promptTok + Number(st.outputTokens || 0));
-  const ctxDelta =
-    prevContextTokens != null && ctxTok > 0
-      ? ` (${ctxTok >= prevContextTokens ? '+' : '-'}${formatTokensPrecise(Math.abs(ctxTok - prevContextTokens))})`
-      : '';
-  const wf = computeStepTimingWaterfall(st);
-  const lines = [
-    `### Step #${st.stepIndex ?? '—'} · ${modelInfo.text}${st.isCompactionStep ? ' [Compaction]' : ''}`,
-    `- **Time**: ${timeStr}`,
-    ...(modelInfo.title && modelInfo.title !== modelInfo.text
-      ? [`- **Model ID**: \`${modelInfo.title}\``]
-      : []),
-    `- **Speed / Timing**: ${formatSpeedMetric(st.tokPerSec, ' tok/s')} | TTFT ${formatMetric(st.ttftSec, 's')} | Total ${wf ? formatTimingDetailSec(wf.totalSec) : '—'}${st.selectedSpeedReason ? ` (${speedReasonText(st.selectedSpeedReason) || st.selectedSpeedReason})` : ''}`,
-    `- **Tokens**: Input ${formatTokensPrecise(st.inputTokens || 0)} | Cache ${formatTokensPrecise(st.cacheReadTokens || 0)} (${cachePct}) | Output ${formatTokensPrecise(st.outputTokens || 0)} (Think ${formatTokensPrecise(st.thinkingTokens || 0)} / Reply ${formatTokensPrecise(st.responseTokens || 0)})`,
-    `- **Context / Cost**: ${formatTokensPrecise(ctxTok)}${ctxDelta} | ${formatUsd(st.costUsd, { precise: true })}`,
-  ];
-  if (st.anomaly && Number(st.anomaly.count) > 0) {
-    const kinds = Object.entries(st.anomaly.kinds || {})
-      .map(([k, v]) => `${formatAnomalyKindLabel(k)}×${v}`)
-      .join(', ');
-    lines.push(`- **Anomalies (${st.anomaly.count})**: ${kinds || st.anomaly.primaryKind || 'error'}`);
-  }
-  const promptText = String(st.turnPrompt || st.rootTurnPrompt || '').trim();
-  if (promptText) {
-    lines.push('', '> ' + promptText.replace(/\r?\n/g, '\n> '));
-  }
-  return lines.join('\n');
 }
 
 /**
@@ -5476,7 +5299,7 @@ function createCopiedFeedbackController({
     clear,
   };
 }
-return { STEP_LOW_CACHE_MIN_PROMPT_TOKENS, STEP_LOW_CACHE_MAX_PCT, STEP_SLOW_TTFT_MIN_SEC, getStepSelectionKey, isLowCacheStep, isSlowTtftStep, computeStepQuickChipCounts, filterStepsBySearchAndChip, findPrevAgentContextTokens, computeStepTimingWaterfall, buildStepDiagnosticMarkdown, copyPlainTextToClipboard, createCopiedFeedbackController };
+return { STEP_LOW_CACHE_MIN_PROMPT_TOKENS, STEP_LOW_CACHE_MAX_PCT, getStepSelectionKey, isLowCacheStep, isSlowTtftStep, computeStepQuickChipCounts, filterStepsBySearchAndChip, computeStepTimingWaterfall, copyPlainTextToClipboard, createCopiedFeedbackController };
 })();
 
 // --- src/core/xlsxBuilder.js ---
@@ -6148,14 +5971,12 @@ return { MAX_EXCEL_CELL_CHARS, uint8ArrayToBase64, buildXlsxWorkbookBytes };
 })();
 
 // --- src/core/reportExporter.js ---
-const { escapeCsvCell, sanitizeExportFilename, buildConsumptionExportBaseName, buildStepsExportBaseName, buildStepsCsv, buildStepsXlsx, buildStepsMarkdownReport, buildConsumptionCsv, buildConsumptionXlsx, buildConsumptionMarkdownReport } = (() => {
+const { sanitizeExportFilename, buildConsumptionExportBaseName, buildStepsExportBaseName, buildStepsXlsx, buildStepsMarkdownReport, buildConsumptionXlsx, buildConsumptionMarkdownReport } = (() => {
 /**
- * @fileoverview 原生多工作表 Excel (`.xlsx`)、RFC-4180 防公式注入 CSV 及双语 Markdown 诊断报告生成纯函数模块 (`reportExporter.js`)。
+ * @fileoverview 原生多工作表 Excel (`.xlsx`) 及双语 Markdown 诊断报告生成纯函数模块 (`reportExporter.js`)。
  * 零外部依赖，供「按步查看」和「用量统计」视图复用。
  */
 
-
-const PLAIN_SIGNED_NUMBER_RE = /^[+-]?\d+(\.\d+)?$/;
 
 const RANGE_LABELS_ZH = Object.freeze({
   '5h': '近5小时',
@@ -6431,37 +6252,6 @@ function summarizeStepsForExport(list, displaySettings) {
 }
 
 /**
- * RFC-4180 安全转义单个 CSV 单元格，并防御电子表格公式注入（`=`, `+`, `-`, `@`, `\t`, `\r`）。
- *
- * @param {unknown} value
- * @returns {string}
- */
-function escapeCsvCell(value) {
-  if (value === null || value === undefined) return '';
-  let str = String(value);
-  if (str.length > 0) {
-    const first = str[0];
-    if (
-      first === '=' ||
-      first === '@' ||
-      first === '\t' ||
-      first === '\r' ||
-      ((first === '+' || first === '-') && !PLAIN_SIGNED_NUMBER_RE.test(str.trim()))
-    ) {
-      str = `'${str}`;
-    }
-  }
-  if (/[",\r\n]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
-
-function csvRow(cells) {
-  return cells.map(escapeCsvCell).join(',');
-}
-
-/**
  * 生成安全跨平台导出文件名（剔除非法路径字符并附加 `YYYYMMDD-HHmm` 时间戳）。
  *
  * @param {string} baseName
@@ -6529,101 +6319,6 @@ function escapeMdCell(value) {
     .replace(/\r?\n/g, ' ')
     .replace(/\|/g, '\\|')
     .trim();
-}
-
-/**
- * 将当前步骤列表导出为带 UTF-8 BOM 的 RFC-4180 安全 CSV 字符串（向后兼容保留）。
- *
- * @param {Array<object>} steps
- * @param {{ displaySettings?: object, includeBom?: boolean }} [opts]
- * @returns {string}
- */
-function buildStepsCsv(steps, { displaySettings = {}, includeBom = true } = {}) {
-  const list = Array.isArray(steps) ? steps : [];
-  const header = csvRow([
-    'step',
-    'timestamp',
-    'agent',
-    'model',
-    'raw_model_id',
-    'tok_per_sec',
-    'ttft_sec',
-    'duration_sec',
-    'input_tokens',
-    'cache_read_tokens',
-    'output_tokens',
-    'thinking_tokens',
-    'response_tokens',
-    'context_tokens',
-    'cache_hit_pct',
-    'cost_usd',
-    'compaction',
-    'anomaly_count',
-    'anomalies',
-    'prompt',
-  ]);
-
-  const rows = [header];
-  for (let i = 0; i < list.length; i += 1) {
-    const st = list[i];
-    if (!st) continue;
-    const mInfo = resolveModelDisplayInfo(st, displaySettings);
-    const inTok = Number(st.inputTokens || 0);
-    const cacheTok = Number(st.cacheReadTokens || 0);
-    const outTok = Number(st.outputTokens || 0);
-    const thinkTok = Number(st.thinkingTokens || 0);
-    const replyTok =
-      st.responseTokens != null ? Number(st.responseTokens) : Math.max(0, outTok - thinkTok);
-    const promptTok = inTok + cacheTok;
-    const cachePct =
-      st.cacheHitPct != null && Number.isFinite(Number(st.cacheHitPct))
-        ? formatPctNumber(st.cacheHitPct)
-        : promptTok > 0
-          ? formatPctNumber((cacheTok / promptTok) * 100)
-          : '0';
-    const ctxTok = Number(st.contextTokens || promptTok + outTok);
-    const anomCount = Number(st.anomaly?.count || 0);
-    const anomDesc =
-      anomCount > 0
-        ? Object.entries(st.anomaly?.kinds || {})
-            .map(([k, v]) => `${k}:${v}`)
-            .join(';') || String(st.anomaly?.primaryKind || 'error')
-        : '';
-    rows.push(
-      csvRow([
-        st.stepIndex ?? '',
-        st.createdAtMs ? new Date(st.createdAtMs).toISOString() : '',
-        st.agentLabel || st.agentBadge || (st.isSubagent ? st.agentId || 'subagent' : 'main'),
-        mInfo.text,
-        st.rawModelId || st.modelKey || '',
-        st.tokPerSec != null && Number.isFinite(Number(st.tokPerSec))
-          ? Number(st.tokPerSec).toFixed(2)
-          : '',
-        st.ttftSec != null && Number.isFinite(Number(st.ttftSec))
-          ? Number(st.ttftSec).toFixed(3)
-          : '',
-        (st.totalDurationSec ?? st.durationSec) != null &&
-        Number.isFinite(Number(st.totalDurationSec ?? st.durationSec))
-          ? Number(st.totalDurationSec ?? st.durationSec).toFixed(3)
-          : '',
-        inTok,
-        cacheTok,
-        outTok,
-        thinkTok,
-        replyTok,
-        ctxTok,
-        cachePct,
-        st.costUsd != null && Number.isFinite(Number(st.costUsd))
-          ? Number(st.costUsd).toFixed(6)
-          : '',
-        st.isCompactionStep ? 'true' : 'false',
-        anomCount,
-        anomDesc,
-        String(st.turnPrompt || st.rootTurnPrompt || '').replace(/\r?\n/g, ' ').trim(),
-      ])
-    );
-  }
-  return `${includeBom ? '\uFEFF' : ''}${rows.join('\r\n')}\r\n`;
 }
 
 /**
@@ -6945,130 +6640,6 @@ function buildStepsMarkdownReport(
   }
 
   return `${lines.join('\n')}\n`;
-}
-
-/**
- * 将历史用量统计视图当前区间数据导出为结构化 CSV（向后兼容保留）。
- *
- * @param {object} consumption
- * @param {Array<object>} modelBreakdown
- * @param {{ displaySettings?: object, includeBom?: boolean }} [opts]
- * @returns {string}
- */
-function buildConsumptionCsv(
-  consumption,
-  modelBreakdown = [],
-  { displaySettings = {}, includeBom = true, locale } = {}
-) {
-  const en = resolveExportEnglish(locale);
-  const effectiveLocale = en ? 'en-US' : 'zh-CN';
-  const cons = consumption || {};
-  const acc = cons.account || {};
-  const range = cons.selectedRange || {};
-  const models = mergeModelsByDisplayName(modelBreakdown || [], displaySettings, {
-    preferLabelInShort: true,
-  });
-  const workspaces = Array.isArray(cons.topWorkspaces) ? cons.topWorkspaces : [];
-  const sessions = Array.isArray(cons.topConversations) ? cons.topConversations : [];
-  const trend = Array.isArray(cons.trendSeries) ? cons.trendSeries : [];
-
-  const rows = [
-    csvRow([
-      'section',
-      'name',
-      'calls',
-      'input_tokens',
-      'cache_read_tokens',
-      'output_tokens',
-      'total_tokens',
-      'cache_hit_pct',
-      'cost_usd',
-      'extra',
-    ]),
-    csvRow([
-      'summary',
-      resolveLocalizedRangeLabel(range, en),
-      Number(acc.calls || 0),
-      Number(acc.inputTokens || 0),
-      Number(acc.cacheReadTokens || 0),
-      Number(acc.outputTokens || 0),
-      Number(acc.totalTokens || 0),
-      formatPctNumber(acc.cacheHitPct || 0),
-      Number(acc.costUsd || 0).toFixed(4),
-      `saved_usd=${Number(acc.savedCostUsd || 0).toFixed(4)}`,
-    ]),
-  ];
-
-  for (const m of models) {
-    rows.push(
-      csvRow([
-        'model',
-        m.displayText || m.label || m.shortName || '—',
-        Number(m.calls || 0),
-        Number(m.inputTokens || 0),
-        Number(m.cacheReadTokens || 0),
-        Number(m.outputTokens || 0),
-        Number(m.totalTokens || 0),
-        formatPctNumber(m.cacheHitPct || 0),
-        Number(m.costUsd || 0).toFixed(4),
-        m.avgTokPerSec != null ? `avg_tps=${Number(m.avgTokPerSec).toFixed(1)}` : '',
-      ])
-    );
-  }
-
-  for (const w of workspaces) {
-    rows.push(
-      csvRow([
-        'project',
-        w.label || w.workspacePath || 'unbound',
-        Number(w.calls || 0),
-        Number(w.inputTokens || 0),
-        Number(w.cacheReadTokens || 0),
-        Number(w.responseTokens || 0) + Number(w.thinkingTokens || 0),
-        Number(w.totalTokens || 0),
-        formatPctNumber(w.cacheHitPct || 0),
-        Number(w.costUsd || 0).toFixed(4),
-        `sessions=${Number(w.sessionCount || 0)}`,
-      ])
-    );
-  }
-
-  for (const c of sessions) {
-    rows.push(
-      csvRow([
-        'session',
-        c.title || c.cascadeId || '—',
-        Number(c.calls || 0),
-        Number(c.inputTokens || 0),
-        Number(c.cacheReadTokens || 0),
-        Number(c.responseTokens || 0) + Number(c.thinkingTokens || 0),
-        Number(c.totalTokens || 0),
-        formatPctNumber(c.cacheHitPct || 0),
-        Number(c.costUsd || 0).toFixed(4),
-        c.sourceName || c.appSource || '',
-      ])
-    );
-  }
-
-  for (const slot of trend) {
-    if (!slot || !(Number(slot.tokens || 0) > 0 || Number(slot.calls || 0) > 0)) continue;
-    rows.push(
-      csvRow([
-        'trend',
-        formatTrendSlotFullLabel(slot, { locale: effectiveLocale }) || slot.label || '',
-        Number(slot.calls || 0),
-        Number(slot.inputTokens || 0),
-        Number(slot.cacheReadTokens || 0),
-        Number(slot.outputTokens || 0),
-        Number(slot.tokens || 0),
-        '',
-        Number(slot.costUsd || 0).toFixed(4),
-        slot.granularity || '',
-      ])
-    );
-  }
-
-  return `${includeBom ? '\uFEFF' : ''}${rows.join('\r\n')}\r\n`;
 }
 
 /**
@@ -7689,7 +7260,7 @@ function buildConsumptionMarkdownReport(
 
   return `${lines.join('\n')}\n`;
 }
-return { escapeCsvCell, sanitizeExportFilename, buildConsumptionExportBaseName, buildStepsExportBaseName, buildStepsCsv, buildStepsXlsx, buildStepsMarkdownReport, buildConsumptionCsv, buildConsumptionXlsx, buildConsumptionMarkdownReport };
+return { sanitizeExportFilename, buildConsumptionExportBaseName, buildStepsExportBaseName, buildStepsXlsx, buildStepsMarkdownReport, buildConsumptionXlsx, buildConsumptionMarkdownReport };
 })();
 
 // --- src/core/httpClient.js ---
@@ -7756,7 +7327,9 @@ function deliverCdpBridgeResponses(responses) {
     if (item.ok) {
       entry.resolve(item.data);
     } else {
-      entry.reject(new Error(item.error || `HTTP ${item.status || 500}`));
+      const err = new Error(item.error || `HTTP ${item.status || 500}`);
+      err.httpStatus = item.status;
+      entry.reject(err);
     }
   }
   return delivered;
@@ -7775,15 +7348,20 @@ function callViaCdpBridge(bridge, path, { method, body, signal, cdpTimeoutMs }) 
 
     const reqId = `rpc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const cleanupQueueItem = () => {
-      if (!Array.isArray(bridge.rpcQueue)) return;
+      if (!Array.isArray(bridge.rpcQueue)) return false;
       const idx = bridge.rpcQueue.findIndex((item) => item?.id === reqId);
-      if (idx >= 0) bridge.rpcQueue.splice(idx, 1);
+      if (idx < 0) return false;
+      bridge.rpcQueue.splice(idx, 1);
+      return true;
     };
 
     const timeoutId = setTimeout(() => {
       bridge.rpcPending.delete(reqId);
-      cleanupQueueItem();
-      reject(new Error('CDP bridge timeout'));
+      signal?.removeEventListener('abort', onAbort);
+      const err = new Error('CDP bridge timeout');
+      // The CDP relay removes each request from the queue before executing it.
+      err.notDelivered = cleanupQueueItem();
+      reject(err);
     }, cdpTimeoutMs);
 
     const onAbort = () => {
@@ -7816,15 +7394,34 @@ function callViaCdpBridge(bridge, path, { method, body, signal, cdpTimeoutMs }) 
       if (dropped?.id) {
         const stale = bridge.rpcPending.get(dropped.id);
         bridge.rpcPending.delete(dropped.id);
-        stale?.reject(new Error('CDP queue superseded'));
+        const err = new Error('CDP queue superseded');
+        err.notDelivered = true;
+        stale?.reject(err);
       }
     }
     bridge.rpcQueue.push({ id: reqId, path, method, body });
   });
 }
 
+const NON_IDEMPOTENT_POST_PATHS = new Set([
+  '/api/export-file',
+  '/api/reveal-file',
+  '/api/bridge/relaunch',
+  '/api/plugin-update',
+]);
+
+function isNonIdempotentPost(path, upperMethod, body) {
+  if (upperMethod !== 'POST') return false;
+  const pathname = String(path || '').split('?')[0];
+  if (NON_IDEMPOTENT_POST_PATHS.has(pathname)) return true;
+  return Boolean(
+    pathname === '/api/settings' && body && typeof body === 'object' && body.__exportFileAction
+  );
+}
+
 async function callSidecarApi(path, { method = 'GET', body, abortKey = '', cdpTimeoutMs = 3500 } = {}) {
   const upperMethod = method.toUpperCase();
+  const nonIdempotent = isNonIdempotentPost(path, upperMethod, body);
   const activeEndpointId =
     String(getWindowBridgeConfig()?.[WINDOW_BRIDGE_ENDPOINT_KEY] || LOCAL_ENDPOINT_ID).trim() ||
     LOCAL_ENDPOINT_ID;
@@ -7896,9 +7493,11 @@ async function callSidecarApi(path, { method = 'GET', body, abortKey = '', cdpTi
       throw abortErr;
     }
     if (!res.ok) {
-      const httpErr = new Error(data.error || `HTTP ${res.status}`);
+      const httpErr = new Error(data?.error || `HTTP ${res.status}`);
       httpErr.httpStatus = res.status;
       httpErr.retryable = Boolean(data?.retryable);
+      httpErr.bridgeTokenRejected =
+        Boolean(activeBridge) && res.status === 403 && data?.error === 'Invalid bridge token';
       throw httpErr;
     }
     if (activeBridge) {
@@ -7918,6 +7517,12 @@ async function callSidecarApi(path, { method = 'GET', body, abortKey = '', cdpTi
       });
     } catch (cdpErr) {
       if (signal?.aborted || cdpErr?.name === 'AbortError') {
+        throw cdpErr;
+      }
+      if (cdpErr?.httpStatus && cdpErr.httpStatus !== 403) {
+        throw cdpErr;
+      }
+      if (nonIdempotent && !cdpErr?.notDelivered) {
         throw cdpErr;
       }
       // 热更新或守护重启期间若 CDP 尚未轮询投递，自动重置回 HTTP 并用最新桥接端口重试一次；
@@ -7952,8 +7557,10 @@ async function callSidecarApi(path, { method = 'GET', body, abortKey = '', cdpTi
         }
         throw fetchErr;
       }
-      // 仅在网络/CORS 阻断（无 HTTP 状态码）或桥接令牌失配（403）时切换至 CDP 兜底；
-      // 业务/初始化状态码（如 503 Remote endpoint initializing、400、500）保持 HTTP 通道等待正常重试。
+      // 仅阻断非幂等写接口在网络歧义失败时跨通道重放；幂等设置/同步操作仍允许无缝降级至 CDP
+      if (nonIdempotent && !fetchErr?.bridgeTokenRejected) {
+        throw fetchErr;
+      }
       if (fetchErr?.httpStatus && fetchErr.httpStatus !== 403) {
         throw fetchErr;
       }
@@ -8064,7 +7671,7 @@ return { getViewTabs, setStepsViewMode, uiStore, showUiToast, dismissUiToast, ge
 })();
 
 // --- src/core/fileExportClient.js ---
-const { revealExportedFile, exportTextFileWithFeedback, exportBinaryFileWithFeedback, copyTextWithFeedback } = (() => {
+const { revealExportedFile, exportBinaryFileWithFeedback, copyTextWithFeedback } = (() => {
 /**
  * @fileoverview 统一文本/二进制文件导出及剪贴板复制客户端 (`fileExportClient.js`)。
  * 优先调用本机后端 `/api/export-file` 落盘到用户 Downloads（或插件 `.data/exports`）并返回真实绝对路径，
@@ -8076,6 +7683,10 @@ const { revealExportedFile, exportTextFileWithFeedback, exportBinaryFileWithFeed
 function isHostEmbeddedWebview() {
   if (typeof window === 'undefined') return false;
   return Boolean(window.sidecar?.fetch) || isWindowOverlayMode();
+}
+
+function isMissingExportRoute(err) {
+  return err?.httpStatus === 404 || err?.httpStatus === 405;
 }
 
 function getPickerTypesForFilename(filename, mimeType) {
@@ -8114,9 +7725,9 @@ async function revealExportedFile(filePath) {
       body: { filePath },
       cdpTimeoutMs: 4000,
     });
-    if (res?.ok) return true;
+    return Boolean(res?.ok);
   } catch (err) {
-    if (err?.httpStatus === 403) return false;
+    if (!isMissingExportRoute(err)) return false;
   }
   try {
     const fallbackRes = await callSidecarApi('/api/settings', {
@@ -8131,43 +7742,27 @@ async function revealExportedFile(filePath) {
 }
 
 async function requestLocalBackendExport(payload) {
-  let remoteForbidden = false;
   try {
     const res = await callSidecarApi('/api/export-file', {
       method: 'POST',
       body: payload,
       cdpTimeoutMs: 6000,
     });
-    if (res && res.ok && res.filePath) {
-      return { res, remoteForbidden: false };
-    }
-    if (res && res.fallbackBrowser) {
-      return { res: null, remoteForbidden: true };
-    }
+    return res;
   } catch (err) {
-    if (err?.httpStatus === 403) {
-      remoteForbidden = true;
-    }
-  }
-
-  if (remoteForbidden) {
-    return { res: null, remoteForbidden: true };
+    if (!isMissingExportRoute(err)) return null;
   }
 
   // 兼容热更新后常驻父进程 main.mjs 尚未重注册 /api/export-file 的场景，回退经 POST /api/settings 穿透至最新 Worker
   try {
-    const fallbackRes = await callSidecarApi('/api/settings', {
+    return await callSidecarApi('/api/settings', {
       method: 'POST',
       body: { __exportFileAction: 'save', payload },
       cdpTimeoutMs: 6000,
     });
-    if (fallbackRes && fallbackRes.ok && fallbackRes.filePath) {
-      return { res: fallbackRes, remoteForbidden: false };
-    }
   } catch {
-    // 忽略回退异常，交由下方分环境处理
+    return null;
   }
-  return { res: null, remoteForbidden: false };
 }
 
 function triggerBlobDownload(filename, content, mimeType) {
@@ -8201,7 +7796,7 @@ async function runExportPipelineWithFeedback({
   writablePayload,
 }) {
   if (isHostEmbeddedWebview()) {
-    const { res: localRes } = await requestLocalBackendExport(backendPayload);
+    const localRes = await requestLocalBackendExport(backendPayload);
     if (localRes && localRes.ok && localRes.filePath) {
       const savedPath = String(localRes.filePath);
       const savedName = String(localRes.fileName || safeName);
@@ -8271,34 +7866,6 @@ async function runExportPipelineWithFeedback({
 }
 
 /**
- * 统一文本导出入口：优先本机后端落盘（返回精确路径 + 支持一键打开所在目录），
- * 仅在真正独立浏览器上下文下降级为浏览器保存。
- *
- * @param {string} filename
- * @param {string} content
- * @param {string} [mimeType='application/json;charset=utf-8']
- * @returns {Promise<{ ok: boolean, mode: 'local' | 'picker' | 'browser' | 'cancelled' | 'failed', filePath?: string, fileName?: string }>}
- */
-async function exportTextFileWithFeedback(
-  filename,
-  content,
-  mimeType = 'application/json;charset=utf-8'
-) {
-  const safeName = String(filename || 'export.txt');
-  const text = String(content ?? '');
-  return runExportPipelineWithFeedback({
-    safeName,
-    mimeType,
-    backendPayload: {
-      filename: safeName,
-      content: text,
-      mimeType,
-    },
-    writablePayload: text,
-  });
-}
-
-/**
  * 统一二进制文件导出入口（用于原生 `.xlsx` Excel 工作簿）。
  *
  * @param {string} filename
@@ -8353,11 +7920,11 @@ async function copyTextWithFeedback(text, successMessage) {
   }
   return ok;
 }
-return { revealExportedFile, exportTextFileWithFeedback, exportBinaryFileWithFeedback, copyTextWithFeedback };
+return { revealExportedFile, exportBinaryFileWithFeedback, copyTextWithFeedback };
 })();
 
 // --- src/store/telemetryStore.js ---
-const { extractHostRouteCascadeId, telemetryStore, clearConsumptionRangeCache, clearConversationViewCache, CLIENT_TOPBAR_SLOT_KEYS, DEFAULT_CLIENT_TOPBAR_SLOTS, DEFAULT_CLIENT_CONTEXT_AGENT_MODE, CLIENT_CLI_STATUSLINE_PRESETS, DEFAULT_CLIENT_CLI_STATUSLINE_SLOTS, CLIENT_OVERVIEW_MODULE_KEYS, DEFAULT_CLIENT_OVERVIEW_MODULES, DEFAULT_CLIENT_HOVER_MODULES, CLIENT_OVERVIEW_METRIC_KEYS, DEFAULT_CLIENT_OVERVIEW_METRICS, CLIENT_STEP_COLUMN_KEYS, DEFAULT_CLIENT_STEP_COLUMNS, DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT, MIN_CLIENT_POPOVER_WIDTH, MAX_CLIENT_POPOVER_WIDTH, DEFAULT_CLIENT_POPOVER_WIDTH, parseClientStepTokenComboSegments, normalizeClientStepTokenComboFormat, normalizeClientPopoverWidthMode, normalizeClientPopoverWidth, normalizeClientModelDisplayMode, normalizeClientTopbarSlots, normalizeClientContextAgentMode, normalizeClientCliStatusLineSlots, getDefaultCtxInspectorAgentId, resolveOverlayCtxInspectorAgentId, resolveEffectiveClientCliStatusLineSlots, normalizeClientHoverModules, normalizeClientOverviewModules, normalizeClientOverviewMetrics, normalizeClientStepColumns, normalizeClientUpdateMode, normalizeClientOrchestratorIdMode, normalizeClientWindowMountMode, isEquivalentTelemetry, resetTelemetryForEndpointSwitch, fetchTelemetry, selectConversation, selectConsumptionTimeRange, prefetchConsumptionPresets, saveSettingsPatch, resetAllSettings, rebuildTrajectoryCache, triggerCloudSync, triggerBridgeHostRelaunch, triggerCliStatusLineAction, triggerPluginUpdate, startAsyncTelemetryLoop, stopAsyncTelemetryLoop, resolveHostRouteMatch, resolveScopedConversation, isMacHostPlatform } = (() => {
+const { extractHostRouteCascadeId, telemetryStore, clearConsumptionRangeCache, clearConversationViewCache, DEFAULT_CLIENT_OVERVIEW_MODULES, DEFAULT_CLIENT_HOVER_MODULES, DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT, parseClientStepTokenComboSegments, normalizeClientStepTokenComboFormat, normalizeClientPopoverWidthMode, normalizeClientPopoverWidth, normalizeClientModelDisplayMode, normalizeClientTopbarSlots, normalizeClientContextAgentMode, normalizeClientCliStatusLineSlots, getDefaultCtxInspectorAgentId, resolveOverlayCtxInspectorAgentId, normalizeClientHoverModules, normalizeClientOverviewModules, normalizeClientOverviewMetrics, normalizeClientStepColumns, normalizeClientUpdateMode, normalizeClientOrchestratorIdMode, normalizeClientWindowMountMode, isEquivalentTelemetry, resetTelemetryForEndpointSwitch, fetchTelemetry, selectConversation, selectConsumptionTimeRange, prefetchConsumptionPresets, saveSettingsPatch, resetAllSettings, rebuildTrajectoryCache, triggerCloudSync, triggerBridgeHostRelaunch, triggerPluginUpdate, startAsyncTelemetryLoop, stopAsyncTelemetryLoop, resolveHostRouteMatch, resolveScopedConversation, isMacHostPlatform } = (() => {
 /**
  * @fileoverview Reactive telemetry store with async non-overlapping poll scheduler
  * and granular slice updates.
@@ -8728,22 +8295,9 @@ function reconcileIncomingTelemetrySettings(payload, reqSettingsRev) {
   return merged ? { ...payload, settings: merged } : payload;
 }
 
-const CLIENT_TOPBAR_SLOT_KEYS = TOPBAR_SLOT_KEYS;
-const DEFAULT_CLIENT_TOPBAR_SLOTS = DEFAULT_TOPBAR_SLOTS;
-const DEFAULT_CLIENT_CONTEXT_AGENT_MODE = DEFAULT_CONTEXT_AGENT_MODE;
-const CLIENT_CLI_STATUSLINE_PRESETS = CLI_STATUSLINE_PRESETS;
-const DEFAULT_CLIENT_CLI_STATUSLINE_SLOTS = DEFAULT_CLI_STATUSLINE_SLOTS;
-const CLIENT_OVERVIEW_MODULE_KEYS = OVERVIEW_MODULE_KEYS;
 const DEFAULT_CLIENT_OVERVIEW_MODULES = DEFAULT_OVERVIEW_MODULES;
 const DEFAULT_CLIENT_HOVER_MODULES = DEFAULT_HOVER_MODULES;
-const CLIENT_OVERVIEW_METRIC_KEYS = OVERVIEW_METRIC_KEYS;
-const DEFAULT_CLIENT_OVERVIEW_METRICS = DEFAULT_OVERVIEW_METRICS;
-const CLIENT_STEP_COLUMN_KEYS = STEP_TABLE_COLUMN_KEYS;
-const DEFAULT_CLIENT_STEP_COLUMNS = DEFAULT_STEP_TABLE_COLUMNS;
 const DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT = DEFAULT_STEP_TOKEN_COMBO_FORMAT;
-const MIN_CLIENT_POPOVER_WIDTH = MIN_POPOVER_WIDTH;
-const MAX_CLIENT_POPOVER_WIDTH = MAX_POPOVER_WIDTH;
-const DEFAULT_CLIENT_POPOVER_WIDTH = DEFAULT_POPOVER_WIDTH;
 
 const parseClientStepTokenComboSegments = parseStepTokenComboSegments;
 const normalizeClientStepTokenComboFormat = normalizeStepTokenComboFormat;
@@ -8779,7 +8333,6 @@ function resolveOverlayCtxInspectorAgentId(telemetry, ctxInspectorAgentId = 'aut
   }
   return ctxInspectorAgentId || 'auto';
 }
-const resolveEffectiveClientCliStatusLineSlots = resolveEffectiveCliStatusLineSlots;
 const normalizeClientHoverModules = normalizeHoverModules;
 const normalizeClientOverviewModules = normalizeOverviewModules;
 const normalizeClientOverviewMetrics = normalizeOverviewMetrics;
@@ -10243,24 +9796,6 @@ async function triggerBridgeHostRelaunch() {
   }
 }
 
-async function triggerCliStatusLineAction(action) {
-  const res = await callSidecarApi('/api/settings', {
-    method: 'POST',
-    body: { __cliStatusLineAction: String(action || 'force_install') },
-  });
-  const cur = telemetryStore.getState().telemetry;
-  if (cur && res && typeof res === 'object') {
-    const nextTelemetry = {
-      ...cur,
-      ...(res.cliStatusLine ? { cliStatusLine: res.cliStatusLine } : {}),
-      ...(res.settings ? { settings: { ...cur.settings, ...res.settings } } : {}),
-    };
-    telemetryStore.setState({ telemetry: nextTelemetry });
-  }
-  void fetchTelemetry({ force: true }).catch(() => {});
-  return res;
-}
-
 async function triggerPluginUpdate() {
   const res = await callSidecarApi('/api/plugin-update', { method: 'POST', body: {} });
   if (res?.ok && res?.restarting) {
@@ -10518,7 +10053,7 @@ function isMacHostPlatform(telemetry) {
   }
   return false;
 }
-return { extractHostRouteCascadeId, telemetryStore, clearConsumptionRangeCache, clearConversationViewCache, CLIENT_TOPBAR_SLOT_KEYS, DEFAULT_CLIENT_TOPBAR_SLOTS, DEFAULT_CLIENT_CONTEXT_AGENT_MODE, CLIENT_CLI_STATUSLINE_PRESETS, DEFAULT_CLIENT_CLI_STATUSLINE_SLOTS, CLIENT_OVERVIEW_MODULE_KEYS, DEFAULT_CLIENT_OVERVIEW_MODULES, DEFAULT_CLIENT_HOVER_MODULES, CLIENT_OVERVIEW_METRIC_KEYS, DEFAULT_CLIENT_OVERVIEW_METRICS, CLIENT_STEP_COLUMN_KEYS, DEFAULT_CLIENT_STEP_COLUMNS, DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT, MIN_CLIENT_POPOVER_WIDTH, MAX_CLIENT_POPOVER_WIDTH, DEFAULT_CLIENT_POPOVER_WIDTH, parseClientStepTokenComboSegments, normalizeClientStepTokenComboFormat, normalizeClientPopoverWidthMode, normalizeClientPopoverWidth, normalizeClientModelDisplayMode, normalizeClientTopbarSlots, normalizeClientContextAgentMode, normalizeClientCliStatusLineSlots, getDefaultCtxInspectorAgentId, resolveOverlayCtxInspectorAgentId, resolveEffectiveClientCliStatusLineSlots, normalizeClientHoverModules, normalizeClientOverviewModules, normalizeClientOverviewMetrics, normalizeClientStepColumns, normalizeClientUpdateMode, normalizeClientOrchestratorIdMode, normalizeClientWindowMountMode, isEquivalentTelemetry, resetTelemetryForEndpointSwitch, fetchTelemetry, selectConversation, selectConsumptionTimeRange, prefetchConsumptionPresets, saveSettingsPatch, resetAllSettings, rebuildTrajectoryCache, triggerCloudSync, triggerBridgeHostRelaunch, triggerCliStatusLineAction, triggerPluginUpdate, startAsyncTelemetryLoop, stopAsyncTelemetryLoop, resolveHostRouteMatch, resolveScopedConversation, isMacHostPlatform };
+return { extractHostRouteCascadeId, telemetryStore, clearConsumptionRangeCache, clearConversationViewCache, DEFAULT_CLIENT_OVERVIEW_MODULES, DEFAULT_CLIENT_HOVER_MODULES, DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT, parseClientStepTokenComboSegments, normalizeClientStepTokenComboFormat, normalizeClientPopoverWidthMode, normalizeClientPopoverWidth, normalizeClientModelDisplayMode, normalizeClientTopbarSlots, normalizeClientContextAgentMode, normalizeClientCliStatusLineSlots, getDefaultCtxInspectorAgentId, resolveOverlayCtxInspectorAgentId, normalizeClientHoverModules, normalizeClientOverviewModules, normalizeClientOverviewMetrics, normalizeClientStepColumns, normalizeClientUpdateMode, normalizeClientOrchestratorIdMode, normalizeClientWindowMountMode, isEquivalentTelemetry, resetTelemetryForEndpointSwitch, fetchTelemetry, selectConversation, selectConsumptionTimeRange, prefetchConsumptionPresets, saveSettingsPatch, resetAllSettings, rebuildTrajectoryCache, triggerCloudSync, triggerBridgeHostRelaunch, triggerPluginUpdate, startAsyncTelemetryLoop, stopAsyncTelemetryLoop, resolveHostRouteMatch, resolveScopedConversation, isMacHostPlatform };
 })();
 
 // --- src/components/ui/TopLongPillNav.js ---
@@ -16746,7 +16281,7 @@ return { extractContextHistory, ContextHistoryChart };
 })();
 
 // --- src/registries/metricRegistry.js ---
-const { CAPSULE_METRIC_KEYS, getCapsuleMetricOptions, getOverviewMetricOptions, resolveCapsuleMetricPresentation, resolveOverviewMetricCell } = (() => {
+const { resolveCapsuleMetricPresentation, resolveOverviewMetricCell } = (() => {
 /**
  * @fileoverview Decoupled Metric Registry (`metricRegistry.js`).
  * Centralizes presentation & option metadata for:
@@ -16755,21 +16290,6 @@ const { CAPSULE_METRIC_KEYS, getCapsuleMetricOptions, getOverviewMetricOptions, 
  */
 
 
-const CAPSULE_METRIC_KEYS = TOPBAR_SLOT_KEYS;
-
-function getCapsuleMetricOptions() {
-  return CAPSULE_METRIC_KEYS.map((key) => ({
-    value: key,
-    label: t(`capMetric.${key}`),
-  }));
-}
-
-function getOverviewMetricOptions() {
-  return OVERVIEW_METRIC_KEYS.map((key) => ({
-    value: key,
-    label: t(`ovMetric.${key}`),
-  }));
-}
 
 /**
  * 解析顶栏/输入框精简胶囊单槽位展示结构。
@@ -17220,7 +16740,7 @@ function resolveOverviewMetricCell(metricKey, cellCtx = {}) {
     subClass: 'cell-sub',
   };
 }
-return { CAPSULE_METRIC_KEYS, getCapsuleMetricOptions, getOverviewMetricOptions, resolveCapsuleMetricPresentation, resolveOverviewMetricCell };
+return { resolveCapsuleMetricPresentation, resolveOverviewMetricCell };
 })();
 
 // --- src/components/widgets/MetricMatrixWidget.js ---
@@ -18970,7 +18490,7 @@ return { buildFallbackRunningConversations, LiveActivityWidget };
 })();
 
 // --- src/registries/widgetRegistry.js ---
-const { OVERVIEW_WIDGET_KEYS, OVERVIEW_WIDGET_REGISTRY, getOverviewModuleOptions, createDynamicWidgetHost } = (() => {
+const { OVERVIEW_WIDGET_REGISTRY, createDynamicWidgetHost } = (() => {
 /**
  * @fileoverview Decoupled Overview & Hover Widget Registry (`widgetRegistry.js`).
  * Maps module keys (`metrics`, `context`, `live_tasks`) to standalone
@@ -18979,7 +18499,6 @@ const { OVERVIEW_WIDGET_KEYS, OVERVIEW_WIDGET_REGISTRY, getOverviewModuleOptions
  */
 
 
-const OVERVIEW_WIDGET_KEYS = OVERVIEW_MODULE_KEYS;
 
 const OVERVIEW_WIDGET_REGISTRY = Object.freeze({
   metrics: {
@@ -19012,13 +18531,6 @@ const OVERVIEW_WIDGET_REGISTRY = Object.freeze({
       }),
   },
 });
-
-function getOverviewModuleOptions() {
-  return OVERVIEW_WIDGET_KEYS.map((key) => ({
-    value: key,
-    label: t(`module.${key}`),
-  }));
-}
 
 /**
  * Create a dynamic container host that mounts, reorders, updates, and disposes
@@ -19177,11 +18689,11 @@ function createDynamicWidgetHost({
     destroy,
   };
 }
-return { OVERVIEW_WIDGET_KEYS, OVERVIEW_WIDGET_REGISTRY, getOverviewModuleOptions, createDynamicWidgetHost };
+return { OVERVIEW_WIDGET_REGISTRY, createDynamicWidgetHost };
 })();
 
 // --- src/registries/stepColumnRegistry.js ---
-const { STEP_COLUMN_KEYS, DEFAULT_STEP_COLUMN_KEYS, resolveStepTokenParts, formatCustomTokenComboHeader, resolveStepTimestampMs, formatStepClockTime, isCompactionStepItem, STEP_COLUMN_REGISTRY, getStepColumnOptions, sortStepsByColumn } = (() => {
+const { DEFAULT_STEP_COLUMN_KEYS, resolveStepTokenParts, formatCustomTokenComboHeader, resolveStepTimestampMs, formatStepClockTime, isCompactionStepItem, STEP_COLUMN_REGISTRY, sortStepsByColumn } = (() => {
 /**
  * @fileoverview Decoupled Step Table Column Registry (`stepColumnRegistry.js`).
  * Defines all 12 customizable columns for `StepsDetailView` ("按步查看"),
@@ -19190,9 +18702,7 @@ const { STEP_COLUMN_KEYS, DEFAULT_STEP_COLUMN_KEYS, resolveStepTokenParts, forma
  */
 
 
-const STEP_COLUMN_KEYS = STEP_TABLE_COLUMN_KEYS;
 const DEFAULT_STEP_COLUMN_KEYS = DEFAULT_STEP_TABLE_COLUMNS;
-const DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT = DEFAULT_STEP_TOKEN_COMBO_FORMAT;
 const normalizeClientStepTokenComboFormat = normalizeStepTokenComboFormat;
 const parseClientStepTokenComboSegments = parseStepTokenComboSegments;
 
@@ -19720,16 +19230,6 @@ const STEP_COLUMN_REGISTRY = Object.freeze({
   },
 });
 
-function getStepColumnOptions(
-  stepTokenComboFormat = DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT
-) {
-  const ctx = { stepTokenComboFormat };
-  return STEP_COLUMN_KEYS.map((key) => ({
-    value: key,
-    label: STEP_COLUMN_REGISTRY[key].optLabel(ctx),
-  }));
-}
-
 /**
  * 按指定列对步骤数组进行稳定排序（空值/不可用测速值始终置底）。
  *
@@ -19768,7 +19268,7 @@ function sortStepsByColumn(steps, sortKey, sortDir, ctx = {}) {
   });
   return decorated.map((d) => d.st);
 }
-return { STEP_COLUMN_KEYS, DEFAULT_STEP_COLUMN_KEYS, resolveStepTokenParts, formatCustomTokenComboHeader, resolveStepTimestampMs, formatStepClockTime, isCompactionStepItem, STEP_COLUMN_REGISTRY, getStepColumnOptions, sortStepsByColumn };
+return { DEFAULT_STEP_COLUMN_KEYS, resolveStepTokenParts, formatCustomTokenComboHeader, resolveStepTimestampMs, formatStepClockTime, isCompactionStepItem, STEP_COLUMN_REGISTRY, sortStepsByColumn };
 })();
 
 // --- src/components/widgets/CapsuleBarWidget.js ---
@@ -23790,7 +23290,6 @@ const StepsDetailView = defineComponent({
         orchestratorIdMode: slice.orchestratorIdMode,
       };
 
-      const showAgentPrefix = isMergedMultiAgents;
 
       const availableModelKeys = new Set();
       const perModelOptions = [];

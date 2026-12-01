@@ -48,6 +48,8 @@ import {
 } from '../backend/standalone-server.mjs';
 import { handleMcpJsonRpcMessage } from '../mcp-entry.mjs';
 import { computeCapsuleLayoutMode } from '../src/components/layout/WindowOverlayShell.js';
+import { callSidecarApi, deliverCdpBridgeResponses } from '../src/core/httpClient.js';
+import { isLocalHostRequest } from '../backend/http-helpers.mjs';
 import {
   getCacheToneClass,
   getSpeedToneClass,
@@ -60,6 +62,68 @@ import {
   resolveOverviewMetricCell,
 } from '../src/registries/metricRegistry.js';
 import { backendHarness } from './backend-harness.mjs';
+
+test('Bridge transport protects non-idempotent POST from ambiguous replay while keeping idempotent settings fallback seamless', async (t) => {
+  const originalWindow = globalThis.window;
+  t.after(() => { globalThis.window = originalWindow; });
+  const bridge = { port: 12345, token: 'fixture-token', transportMode: 'cdp' };
+  let httpCalls = 0;
+  const httpSuccess = async () => {
+    httpCalls += 1;
+    return { ok: true, status: 200, json: async () => ({ ok: true }) };
+  };
+  globalThis.window = { __AGUsageMonitorBridge: bridge, fetch: httpSuccess };
+
+  const exportPost = () => callSidecarApi('/api/export-file', {
+    method: 'POST', body: { filename: 'report.xlsx' }, cdpTimeoutMs: 20,
+  });
+  const settingsPost = () => callSidecarApi('/api/settings', {
+    method: 'POST', body: { language: 'en-US' }, cdpTimeoutMs: 20,
+  });
+
+  // Non-idempotent POST: once picked up by CDP relay, timeout must NOT replay over HTTP.
+  const consumed = exportPost();
+  assert.equal(bridge.rpcQueue.shift().method, 'POST');
+  await assert.rejects(consumed, /CDP bridge timeout/);
+  assert.equal(httpCalls, 0);
+
+  // Any backend HTTP 500 over CDP must NOT replay over HTTP.
+  const rejected = settingsPost();
+  const { id } = bridge.rpcQueue.shift();
+  deliverCdpBridgeResponses([{ id, ok: false, status: 500, error: 'Backend error' }]);
+  await assert.rejects(rejected, { message: 'Backend error', httpStatus: 500 });
+  assert.equal(httpCalls, 0);
+
+  // A queued non-idempotent request that times out before the relay picks it up can use HTTP.
+  assert.deepEqual(await exportPost(), { ok: true });
+  assert.equal(httpCalls, 1);
+  assert.equal(bridge.rpcQueue.length, 0);
+
+  // Network TypeError on non-idempotent POST refuses ambiguous HTTP->CDP replay.
+  globalThis.window.fetch = async () => { throw new TypeError('Disconnected'); };
+  await assert.rejects(exportPost(), /Disconnected/);
+  assert.equal(bridge.rpcQueue.length, 0);
+
+  // Network TypeError on idempotent POST /api/settings seamlessly falls back to CDP.
+  const idempotentFallback = settingsPost();
+  await new Promise((resolve) => setImmediate(resolve));
+  const queuedSettings = bridge.rpcQueue.shift();
+  assert.equal(queuedSettings.path, '/api/settings');
+  deliverCdpBridgeResponses([{ id: queuedSettings.id, ok: true, data: { ok: true } }]);
+  assert.deepEqual(await idempotentFallback, { ok: true });
+
+  // Explicit 403 Invalid bridge token on non-idempotent POST still safely falls back to CDP.
+  bridge.transportMode = 'http';
+  globalThis.window.fetch = async () => ({
+    ok: false, status: 403, json: async () => ({ error: 'Invalid bridge token' }),
+  });
+  const tokenRejected = exportPost();
+  await new Promise((resolve) => setImmediate(resolve));
+  const retried = bridge.rpcQueue.shift();
+  assert.equal(retried.path, '/api/export-file');
+  deliverCdpBridgeResponses([{ id: retried.id, ok: true, data: { ok: true } }]);
+  assert.deepEqual(await tokenRejected, { ok: true });
+});
 
 test('DevToolsActivePort parsing, cross-platform discovery (2.0 + IDE), and strict target/origin filtering', () => {
   assert.equal(parseDevToolsPortFile('9222\n/devtools/browser/abc-123\n'), 9222);
@@ -233,10 +297,26 @@ test('DevToolsActivePort parsing, cross-platform discovery (2.0 + IDE), and stri
   assert.equal(isAllowedBridgeOrigin('vscode-webview://panel'), false);
 });
 
+test('Bridge token validation compares buffers only when their byte widths match', () => {
+  const { verifyBridgeToken } = backendHarness();
+  const expected = 'a'.repeat(64);
+  let comparisons = 0;
+  const compare = (actualBytes, expectedBytes) => {
+    comparisons += 1;
+    assert.equal(actualBytes.length, expectedBytes.length);
+    return actualBytes.equals(expectedBytes);
+  };
+
+  assert.equal(verifyBridgeToken(expected, expected, compare), true);
+  assert.equal(verifyBridgeToken(expected.replace('a', 'é'), expected, compare), false);
+  assert.equal(comparisons, 1);
+});
+
 test('Loopback HTTP bridge enforces Origin, Private Network CORS, token auth, and body limits', async () => {
   const receivedCalls = [];
   const controller = createWindowBridgeController({
-    handleApiRequest: async (pathname, method, data) => {
+    handleApiRequest: (pathname, method, data) => {
+      if (data?.conversationId === 'handler-error') throw new Error('Fixture handler error');
       receivedCalls.push({ pathname, method, data });
       return {
         status: 200,
@@ -330,6 +410,12 @@ test('Loopback HTTP bridge enforces Origin, Private Network CORS, token auth, an
     assert.equal(getBody.ok, true);
     assert.equal(getBody.echoData.conversationId, 'conv-1');
     assert.equal(getBody.echoData.range, 'today');
+
+    const handlerErrorRes = await fetch(`http://127.0.0.1:${port}/api/telemetry?conversationId=handler-error`, {
+      headers: { Origin: validOrigin, 'X-Usage-Monitor-Token': token },
+    });
+    assert.equal(handlerErrorRes.status, 500);
+    assert.equal((await handlerErrorRes.json()).error, 'Internal bridge error');
 
     // 5. Valid POST /api/settings -> 200
     const okPostRes = await fetch(`http://127.0.0.1:${port}/api/settings`, {
@@ -3656,6 +3742,19 @@ test('Standalone Web server enforces loopback/non-loopback security boundaries, 
   assert.equal(isLoopbackBindHost('[::1]'), true);
   assert.equal(isLoopbackBindHost('0.0.0.0'), false);
   assert.equal(isLoopbackBindHost('192.168.1.25'), false);
+  for (const host of ['127.0.0.2', '[0:0:0:0:0:0:0:1]']) {
+    assert.equal(isLoopbackBindHost(host), true);
+    assert.equal(isLocalHostRequest({
+      headers: { host: `${host}:9090`, origin: `http://${host}:9090` },
+    }), true);
+    assert.equal(isLocalHostRequest({
+      headers: { host: `${host}:9090`, origin: `http://${host}:9000` },
+    }), false);
+  }
+  for (const args of [['--port'], ['--port='], ['-p', ' ']]) {
+    assert.throws(() => parseStandaloneCliArgs(args, {}), /Invalid --port value/);
+  }
+  assert.equal(parseStandaloneCliArgs(['--port=0'], {}).port, 0);
 
   const parsedArgs = parseStandaloneCliArgs(
     ['--port', '9090', '--host=0.0.0.0', '--token', 's3cr3t'],
@@ -3789,6 +3888,13 @@ test('Standalone Web server enforces loopback/non-loopback security boundaries, 
     // Unauthenticated API -> 401 JSON
     const unauthApi = await fetch(`${st.url}/api/telemetry`);
     assert.equal(unauthApi.status, 401);
+    for (const [route, method] of [
+      ['/api/telemetry', 'GET'], ['/api/settings', 'POST'], ['/app.js', 'GET'], ['/', 'HEAD'],
+    ]) {
+      const queryAuth = await fetch(`${st.url}${route}?token=cli-remote-secret`, { method });
+      assert.equal(queryAuth.status, 401);
+      assert.equal(queryAuth.headers.get('set-cookie'), null);
+    }
 
     // Bearer header works directly
     const bearerApi = await fetch(`${st.url}/api/telemetry?range=week`, {
@@ -3804,7 +3910,32 @@ test('Standalone Web server enforces loopback/non-loopback security boundaries, 
     assert.equal(loginRedirect.headers.get('location'), '/');
     const setCookie = loginRedirect.headers.get('set-cookie') || '';
     assert.match(setCookie, /ag_um_token=[0-9a-f]{64}; HttpOnly; SameSite=Strict; Path=\//);
+    assert.doesNotMatch(setCookie, /; Secure/);
     const cookiePair = setCookie.split(';')[0];
+
+    const proxiedRedirect = await fetch(`${st.url}/index.html?token=cli-remote-secret&range=today`, {
+      headers: { Cookie: cookiePair, 'X-Forwarded-Proto': 'https' },
+      redirect: 'manual',
+    });
+    assert.equal(proxiedRedirect.status, 302);
+    assert.equal(proxiedRedirect.headers.get('location'), '/?range=today');
+    assert.match(proxiedRedirect.headers.get('set-cookie'), /; Secure$/);
+
+    for (const [proto, expectSecure] of [
+      ['http', false],
+      ['https', true],
+      ['https, http', true],
+      ['http, https', false],
+    ]) {
+      const formLogin = await fetch(`${st.url}/api/standalone-auth`, {
+        method: 'POST',
+        headers: { 'X-Forwarded-Proto': proto },
+        body: new URLSearchParams({ token: 'cli-remote-secret' }),
+        redirect: 'manual',
+      });
+      assert.equal(formLogin.status, 303);
+      assert.equal(/; Secure$/.test(formLogin.headers.get('set-cookie')), expectSecure);
+    }
 
     // Cookie authenticates same-origin GET and POST, but blocks cross-origin POST CSRF
     const authedPage = await fetch(`${st.url}/`, {

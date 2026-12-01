@@ -15,6 +15,7 @@ import {
   isLocalHostRequest,
   readLocalAsync,
 } from './api-actions.mjs';
+import { isLoopbackBindHost } from './http-helpers.mjs';
 import { loadSettings, lsRuntimeEndpoint, setLsRuntimeEndpoint } from './config.mjs';
 import { flushAllEndpointCachesNow } from './endpoint-registry.mjs';
 import { ensureLsEndpointDiscovered } from './ls-discovery.mjs';
@@ -28,34 +29,24 @@ const NO_STORE_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
 };
 
-/**
- * 判断绑定监听地址是否属于纯本机回环地址。
- *
- * @param {string} host
- * @returns {boolean}
- */
-export function isLoopbackBindHost(host) {
-  const clean = String(host || '127.0.0.1')
-    .trim()
-    .toLowerCase()
-    .replace(/^\[|\]$/g, '');
-  if (!clean) return true;
-  if (clean === 'localhost' || clean === '::1' || clean === '0:0:0:0:0:0:0:1') {
-    return true;
-  }
-  return /^127\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)$/.test(
-    clean
-  );
-}
+export { isLoopbackBindHost };
 
 function isLoopbackRemoteAddress(remoteAddress) {
   const addr = String(remoteAddress || '').trim().toLowerCase();
-  if (!addr) return true;
-  if (addr === '::1' || addr === '127.0.0.1') return true;
   if (addr.startsWith('::ffff:')) {
     return isLoopbackBindHost(addr.slice(7));
   }
   return isLoopbackBindHost(addr);
+}
+
+function buildAuthCookie(req, value) {
+  const forwardedProto = String(req.headers?.['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const secure = req.socket?.encrypted ||
+    (isLoopbackRemoteAddress(req.socket?.remoteAddress) && forwardedProto === 'https');
+  return `${AUTH_COOKIE_NAME}=${value}; HttpOnly; SameSite=Strict; Path=/${secure ? '; Secure' : ''}`;
 }
 
 function sha256Buffer(value) {
@@ -181,7 +172,6 @@ function renderTokenLoginHtml(hasError = false) {
 export function parseStandaloneCliArgs(argv = [], env = process.env, { defaultPort = 8787 } = {}) {
   const out = {
     help: false,
-    standaloneFlag: false,
     host: String(env.USAGE_MONITOR_STANDALONE_HOST || '127.0.0.1').trim() || '127.0.0.1',
     port: null,
     portExplicit: false,
@@ -209,11 +199,6 @@ export function parseStandaloneCliArgs(argv = [], env = process.env, { defaultPo
       out.help = true;
       continue;
     }
-    if (raw === '--standalone') {
-      out.standaloneFlag = true;
-      continue;
-    }
-
     const eqIdx = raw.indexOf('=');
     const flag = eqIdx > 0 ? raw.slice(0, eqIdx) : raw;
     const readVal = () => {
@@ -226,8 +211,9 @@ export function parseStandaloneCliArgs(argv = [], env = process.env, { defaultPo
     };
 
     if (flag === '--port' || flag === '-p') {
-      const num = Number(readVal().trim());
-      if (!Number.isInteger(num) || num < 0 || num > 65535) {
+      const value = readVal().trim();
+      const num = Number(value);
+      if (!value || !Number.isInteger(num) || num < 0 || num > 65535) {
         throw new Error(`Invalid --port value (expected 0..65535)`);
       }
       out.port = num;
@@ -362,7 +348,7 @@ export function createStandaloneWebServer(options = {}) {
   }
 
   const expectedCookieVal = token ? deriveCookieValue(token) : '';
-  const onRestart = typeof options.onRestart === 'function' ? options.onRestart : () => {};
+  const onRestart = typeof options.onRestart === 'function' ? options.onRestart : null;
   const handleApi =
     options.handleApiRequest ||
     ((pathname, method, data) =>
@@ -383,7 +369,7 @@ export function createStandaloneWebServer(options = {}) {
     res.end(payload);
   }
 
-  function checkRequestAuthorized(req, urlObj) {
+  function checkRequestAuthorized(req) {
     if (!token) {
       if (!isLoopbackRemoteAddress(req.socket?.remoteAddress)) {
         return { ok: false, status: 403, reason: 'Forbidden non-loopback client' };
@@ -391,7 +377,7 @@ export function createStandaloneWebServer(options = {}) {
       if (!isLocalHostRequest(req)) {
         return { ok: false, status: 403, reason: 'Forbidden host or origin' };
       }
-      return { ok: true, viaQueryToken: false };
+      return { ok: true };
     }
 
     const headerToken = String(req.headers?.['x-usage-monitor-token'] || '').trim();
@@ -401,7 +387,7 @@ export function createStandaloneWebServer(options = {}) {
       (bearerToken && safeEqualSecret(bearerToken, token));
 
     if (hasExplicitHeaderAuth) {
-      return { ok: true, viaQueryToken: false };
+      return { ok: true };
     }
 
     if (req.method === 'POST' && !isSameOriginPostRequest(req)) {
@@ -410,14 +396,7 @@ export function createStandaloneWebServer(options = {}) {
 
     const cookies = parseCookies(req.headers?.cookie);
     if (cookies[AUTH_COOKIE_NAME] && safeEqualSecret(cookies[AUTH_COOKIE_NAME], expectedCookieVal)) {
-      return { ok: true, viaQueryToken: false };
-    }
-
-    if (req.method === 'GET' || req.method === 'HEAD') {
-      const queryToken = urlObj.searchParams.get('token') || '';
-      if (queryToken && safeEqualSecret(queryToken, token)) {
-        return { ok: true, viaQueryToken: true };
-      }
+      return { ok: true };
     }
 
     return { ok: false, status: 401, reason: 'Unauthorized: valid access token required' };
@@ -444,16 +423,29 @@ export function createStandaloneWebServer(options = {}) {
         }
         res.writeHead(303, {
           Location: '/',
-          'Set-Cookie': `${AUTH_COOKIE_NAME}=${expectedCookieVal}; HttpOnly; SameSite=Strict; Path=/`,
+          'Set-Cookie': buildAuthCookie(req, expectedCookieVal),
           ...NO_STORE_HEADERS,
         });
         res.end();
         return;
       }
 
-      const auth = checkRequestAuthorized(req, urlObj);
+      const isLoginPage = method === 'GET' && (pathname === '/' || pathname === '/index.html');
+      if (token && isLoginPage && safeEqualSecret(urlObj.searchParams.get('token'), token)) {
+        urlObj.searchParams.delete('token');
+        const cleanSearch = urlObj.searchParams.toString();
+        res.writeHead(302, {
+          Location: cleanSearch ? `/?${cleanSearch}` : '/',
+          'Set-Cookie': buildAuthCookie(req, expectedCookieVal),
+          ...NO_STORE_HEADERS,
+        });
+        res.end();
+        return;
+      }
+
+      const auth = checkRequestAuthorized(req);
       if (!auth.ok) {
-        if (auth.status === 401 && (pathname === '/' || pathname === '/index.html') && method === 'GET') {
+        if (auth.status === 401 && isLoginPage) {
           sendResponse(res, 401, 'text/html; charset=utf-8', renderTokenLoginHtml(false));
           return;
         }
@@ -463,19 +455,6 @@ export function createStandaloneWebServer(options = {}) {
           'application/json; charset=utf-8',
           JSON.stringify({ error: auth.reason })
         );
-        return;
-      }
-
-      if (auth.viaQueryToken && (pathname === '/' || pathname === '/index.html') && method === 'GET') {
-        urlObj.searchParams.delete('token');
-        const cleanSearch = urlObj.searchParams.toString();
-        const redirectTarget = cleanSearch ? `/?${cleanSearch}` : '/';
-        res.writeHead(302, {
-          Location: redirectTarget,
-          'Set-Cookie': `${AUTH_COOKIE_NAME}=${expectedCookieVal}; HttpOnly; SameSite=Strict; Path=/`,
-          ...NO_STORE_HEADERS,
-        });
-        res.end();
         return;
       }
 
@@ -525,7 +504,6 @@ export function createStandaloneWebServer(options = {}) {
           );
           return;
         }
-        const remoteAddr = String(req.socket?.remoteAddress || '').trim();
         let data = undefined;
         if (method === 'GET') {
           data = Object.fromEntries(urlObj.searchParams.entries());
@@ -635,7 +613,8 @@ export function createStandaloneWebServer(options = {}) {
       };
       srv.once('error', onError);
       srv.once('listening', onListening);
-      srv.listen(requestedPort, host);
+      const listenHost = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+      srv.listen(requestedPort, listenHost);
     });
 
     server = srv;

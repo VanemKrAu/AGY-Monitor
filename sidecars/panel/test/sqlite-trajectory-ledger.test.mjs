@@ -10,6 +10,7 @@ import {
   DEFAULT_HOT_SESSION_LRU_LIMIT,
   createTrajectoryCacheStore,
 } from '../backend/trajectory-cache-store.mjs';
+import { createTrajectorySqliteLedger } from '../backend/trajectory-sqlite-ledger.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -350,6 +351,134 @@ test('Step-level O(delta) UPSERT, conversation undo tail truncation, and cross-p
   storeWriter.clearCache({ liveCascadeIds: [cid] });
   storeReader.syncExternalChangesNow();
   assert.equal(storeReader.getCachedTrajectory(cid), undefined);
+});
+
+test('checking for a pending trajectory save leaves a cold store unopened and detects a deferred write', (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), 'agy-ledger-pending-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const sqliteFilePath = join(tmp, 'trajectory_store.sqlite');
+  let jsonLoads = 0;
+  const store = createTrajectoryCacheStore({
+    sqliteFilePath,
+    cacheFilePath: join(tmp, 'trajectory_usage_cache.json'),
+    loadJsonFn() {
+      jsonLoads++;
+      return {};
+    },
+  });
+  t.after(() => store.cancelFlushTimer());
+  assert.equal(store.hasPendingTrajectoryCacheSave(), false);
+  assert.equal(existsSync(sqliteFilePath), false);
+  assert.equal(jsonLoads, 0);
+
+  store.setCachedTrajectory('session', { title: 'First save', steps: [] });
+  assert.equal(store.flushTrajectoryCacheNow(), true);
+  assert.equal(existsSync(sqliteFilePath), store.isSqliteBacked);
+  store.setCachedTrajectory('session', { title: 'Pending save', steps: [] });
+  store.persistTrajectoryCacheIfNeeded({ hasRunningSessions: true });
+  assert.equal(store.hasPendingTrajectoryCacheSave(), true);
+  assert.equal(store.flushTrajectoryCacheNow(), true);
+  assert.equal(store.hasPendingTrajectoryCacheSave(), false);
+});
+
+test('A local SQLite flush leaves unread peer conversations visible on the next sync', (t) => {
+  if (!process.getBuiltinModule?.('node:sqlite')?.DatabaseSync) {
+    t.skip('node:sqlite DatabaseSync unavailable');
+    return;
+  }
+  const tmp = mkdtempSync(join(tmpdir(), 'agy-ledger-peer-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const sqliteFilePath = join(tmp, 'trajectory_store.sqlite');
+  const local = createTrajectoryCacheStore({ sqliteFilePath, enableSqlite: true });
+  const peer = createTrajectoryCacheStore({ sqliteFilePath, enableSqlite: true });
+  assert.equal(local.listCachedTrajectoryEntries().length, 0);
+  assert.equal(peer.listCachedTrajectoryEntries().length, 0);
+
+  peer.setCachedTrajectory('peer', { steps: [makeRichStep(1)] });
+  assert.equal(peer.flushTrajectoryCacheNow(), true);
+  local.setCachedTrajectory('local', { steps: [makeRichStep(2)] });
+  assert.equal(local.flushTrajectoryCacheNow(), true);
+
+  local.syncExternalChangesNow();
+  assert.equal(local.getCachedTrajectory('peer').steps[0].stepIndex, 1);
+  assert.equal(local.getCachedTrajectory('local').steps[0].stepIndex, 2);
+});
+
+test('A local metadata-only SQLite flush preserves unread peer step edits and appended steps', (t) => {
+  if (!process.getBuiltinModule?.('node:sqlite')?.DatabaseSync) {
+    t.skip('node:sqlite DatabaseSync unavailable');
+    return;
+  }
+  const tmp = mkdtempSync(join(tmpdir(), 'agy-ledger-peer-step-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const sqliteFilePath = join(tmp, 'trajectory_store.sqlite');
+  const local = createTrajectoryCacheStore({ sqliteFilePath, enableSqlite: true });
+  const peer = createTrajectoryCacheStore({ sqliteFilePath, enableSqlite: true });
+
+  local.setCachedTrajectory('session', { title: 'Initial', steps: [makeRichStep(1, { inputTokens: 100 })] });
+  assert.equal(local.flushTrajectoryCacheNow(), true);
+
+  peer.syncExternalChangesNow();
+  peer.setCachedTrajectory('session', {
+    title: 'Initial',
+    steps: [makeRichStep(1, { inputTokens: 200 }), makeRichStep(2, { inputTokens: 300 })],
+  });
+  assert.equal(peer.flushTrajectoryCacheNow(), true);
+
+  // Local has not synced yet and flushes title-only updates twice while still holding stale step 0 (100 tokens).
+  for (const nextTitle of ['Renamed Once', 'Renamed Twice']) {
+    local.setCachedTrajectory('session', {
+      title: nextTitle,
+      steps: [makeRichStep(1, { inputTokens: 100 })],
+    });
+    assert.equal(local.flushTrajectoryCacheNow(), true);
+  }
+
+  const reader = createTrajectoryCacheStore({ sqliteFilePath, enableSqlite: true });
+  const hydrated = reader.getHydratedTrajectory('session');
+  assert.equal(hydrated.title, 'Renamed Twice');
+  assert.equal(hydrated.steps.length, 2);
+  assert.equal(hydrated.steps[0].inputTokens, 200);
+  assert.equal(hydrated.steps[1].inputTokens, 300);
+});
+
+test('A rolled-back SQLite batch can be retried with the same steps', (t) => {
+  const DatabaseSync = process.getBuiltinModule?.('node:sqlite')?.DatabaseSync;
+  if (!DatabaseSync) {
+    t.skip('node:sqlite DatabaseSync unavailable');
+    return;
+  }
+  const tmp = mkdtempSync(join(tmpdir(), 'agy-ledger-rollback-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const sqliteFilePath = join(tmp, 'trajectory_store.sqlite');
+  const ledger = createTrajectorySqliteLedger({ sqliteFilePath });
+  const flushStep = (inputTokens) => ledger.flushDeltaBatch({
+    upserts: [{ cascadeId: 'session', entry: { steps: [makeRichStep(1, { inputTokens })] } }],
+  });
+  ledger.openAndHydrateInitial();
+  flushStep(100);
+
+  const runSql = (sql) => {
+    const db = new DatabaseSync(sqliteFilePath);
+    try {
+      db.exec(sql);
+    } finally {
+      db.close();
+    }
+  };
+  runSql(`
+    CREATE TRIGGER reject_batch BEFORE INSERT ON ledger_meta
+    WHEN NEW.key = 'last_write_seq'
+    BEGIN SELECT RAISE(ABORT, 'test write failure'); END;
+  `);
+  const readTokens = () => createTrajectorySqliteLedger({ sqliteFilePath })
+    .openAndHydrateInitial().cacheObj.session.steps[0].inputTokens;
+
+  assert.throws(() => flushStep(200), /test write failure/);
+  assert.equal(readTokens(), 100);
+  runSql('DROP TRIGGER reject_batch');
+  flushStep(200);
+  assert.equal(readTokens(), 200);
 });
 
 test('Deleting source conversation in Antigravity + clicking Rebuild Cache permanently preserves deleted conversation tokens, costs, and details', async (t) => {

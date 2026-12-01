@@ -8,9 +8,9 @@
  *    - 全量工作区干净度门禁（含未跟踪文件）：执行 `git status --porcelain`（不带 `--untracked-files=no`），
  *      只要存在任何已修改或未跟踪文件（`??`），立即终止（`dirty_worktree`），绝不执行 `git stash`；
  *    - 分支门禁：仅允许 `main` 或 `release/*` 发布分支执行快进更新（`not_on_main_branch`），防止污染特性分支或游离 HEAD；
- *    - 强制远端版本门禁（Git 通道）：必须且只能从 `git show origin/<branch>:plugin.json` 解析出合法 SemVer，
+ *    - 强制远端版本门禁（Git 通道）：必须且只能从 `git show <fetched-sha>:plugin.json` 解析出合法 SemVer，
  *      严禁回退使用缓存的 `cloudSyncState.latestPluginVersion`；仅当 `remoteVersion > previousVersion` 时才继续；
- *    - 提交拓扑与核心文件门禁：通过 `git merge-base --is-ancestor HEAD origin/<branch>` 确认本地无分叉提交（`diverged_worktree`）；
+ *    - 提交拓扑与核心文件门禁：通过 `git merge-base --is-ancestor HEAD <fetched-sha>` 确认本地无分叉提交（`diverged_worktree`）；
  *    - ZIP 通道安全覆盖与多余旧文件裁剪：覆盖前备份关键文件，覆盖后清理新版已删除的旧源码文件，异常回滚时同步删除残留新文件。
  */
 
@@ -34,14 +34,12 @@ import {
   DEFAULT_ARCHIVE_FALLBACK_URL,
   DEFAULT_DOWNLOAD_URL,
   LEGACY_GITHUB_REPOS,
-  LS_ADDR,
   OFFICIAL_GITHUB_REPO,
   PLUGIN_ROOT,
   REMOTE_CATALOG_CACHE_FILE,
   cloudSyncState,
   computeRuntimeCodeVersion,
   loadJson,
-  lsRuntimeEndpoint,
   pluginUpdateState,
   saveJson,
 } from './config.mjs';
@@ -92,33 +90,22 @@ export function setSidecarRestartHandler(handler) {
 }
 
 /**
- * 更新完成后调度 Sidecar 运行时热重载（若未注册自定义处理器，则回退平滑退出供父监督器拉起）。
- * 在单元测试环境（`!LS_ADDR || LS_ADDR === 'test.invalid'`）下自动跳过。
+ * 更新完成后调度已注册的 Sidecar 热重载或监督进程重启回调。
  *
  * @param {number} [delayMs=350] 延迟毫秒数，确保当前 HTTP 响应先发回前端
+ * @param {(() => void)|null} [restart]
+ * @returns {boolean}
  */
-export function scheduleSidecarRestart(delayMs = 350) {
-  const activeAddr = lsRuntimeEndpoint.addr || LS_ADDR;
-  if (!activeAddr || activeAddr === 'test.invalid') return;
-  if (typeof customSidecarRestartHandler === 'function') {
-    const fn = customSidecarRestartHandler;
-    setTimeout(() => {
-      try {
-        fn();
-      } catch {
-        // 忽略自定义热重载回调异常
-      }
-    }, delayMs);
-    return;
-  }
-  if (typeof process?.exit !== 'function') return;
+export function scheduleSidecarRestart(delayMs = 350, restart = customSidecarRestartHandler) {
+  if (typeof restart !== 'function') return false;
   setTimeout(() => {
     try {
-      process.exit(0);
+      restart();
     } catch {
-      // 忽略退出异常
+      // 忽略自定义热重载回调异常
     }
   }, delayMs);
+  return true;
 }
 
 /**
@@ -279,8 +266,6 @@ export function resolveMigratedGitRemoteUrl(rawUrl) {
  * @param {string} rootDir 插件根目录或解压目录
  */
 async function verifyPluginJsSyntax(rootDir) {
-  const activeAddr = lsRuntimeEndpoint.addr || LS_ADDR;
-  if (!activeAddr || activeAddr === 'test.invalid') return;
   const nodeBin = process?.execPath || 'node';
   const filesToCheck = [
     join(rootDir, 'sidecars', 'panel', 'main.mjs'),
@@ -300,7 +285,7 @@ async function verifyPluginJsSyntax(rootDir) {
  *
  * @returns {Promise<object>} 更新结果对象
  */
-export async function performPluginUpdate() {
+export async function performPluginUpdate({ onRestart } = {}) {
   if (pluginUpdateState.inFlight) {
     return pluginUpdateState.inFlight;
   }
@@ -370,31 +355,37 @@ export async function performPluginUpdate() {
         const remoteRef = `origin/${targetBranch}`;
 
         // 3. 存量旧仓库远程地址平滑迁移：若 origin 仍指向已更换的旧官方仓库，自动切换至新仓库地址
-        try {
-          const remoteUrlRes = await runExecFile('git', [
-            '-C',
-            PLUGIN_ROOT,
-            'remote',
-            'get-url',
-            'origin',
-          ]);
-          const migratedRemoteUrl = resolveMigratedGitRemoteUrl(remoteUrlRes.stdout);
-          if (migratedRemoteUrl) {
-            await runExecFile('git', [
+        if (LEGACY_GITHUB_REPOS.length > 0) {
+          try {
+            const remoteUrlRes = await runExecFile('git', [
               '-C',
               PLUGIN_ROOT,
               'remote',
-              'set-url',
+              'get-url',
               'origin',
-              migratedRemoteUrl,
             ]);
+            const migratedRemoteUrl = resolveMigratedGitRemoteUrl(remoteUrlRes.stdout);
+            if (migratedRemoteUrl) {
+              await runExecFile('git', [
+                '-C',
+                PLUGIN_ROOT,
+                'remote',
+                'set-url',
+                'origin',
+                migratedRemoteUrl,
+              ]);
+            }
+          } catch {
+            // 忽略非标准 remote 配置异常，不阻断常规拉取
           }
-        } catch {
-          // 忽略非标准 remote 配置异常，不阻断常规拉取
         }
 
-        // 4. 只读拉取远端分支引用，并严格从 origin/<branch>:plugin.json 读取远端版本号（严禁回退使用缓存版本）
+        // 4. 固定已拉取的提交，后续版本检查和合并都使用此提交。
         await runExecFile('git', ['-C', PLUGIN_ROOT, 'fetch', 'origin', targetBranch, '--tags']);
+        const { stdout: fetchedRef } = await runExecFile('git', [
+          '-C', PLUGIN_ROOT, 'rev-parse', '--verify', `${remoteRef}^{commit}`,
+        ]);
+        const fetchedSha = fetchedRef.trim();
 
         let remoteVersion = '';
         try {
@@ -402,7 +393,7 @@ export async function performPluginUpdate() {
             '-C',
             PLUGIN_ROOT,
             'show',
-            `${remoteRef}:plugin.json`,
+            `${fetchedSha}:plugin.json`,
           ]);
           const parsedManifest = JSON.parse(showRes.stdout || '{}');
           const rawVer =
@@ -414,7 +405,7 @@ export async function performPluginUpdate() {
           remoteVersion = '';
         }
 
-        // 5. 强制版本门禁：远端版本无法确认或不高于当前版本时，严禁执行 git pull 降级/覆盖
+        // 5. 强制版本门禁：远端版本无法确认或不高于当前版本时，跳过更新
         if (!remoteVersion || compareSemver(remoteVersion, previousVersion) <= 0) {
           const msg = `当前已是最新版本 (v${previousVersion})`;
           const result = {
@@ -441,7 +432,7 @@ export async function performPluginUpdate() {
             'merge-base',
             '--is-ancestor',
             'HEAD',
-            remoteRef,
+            fetchedSha,
           ]);
         } catch {
           const msg = '本地分支存在未推送提交，已跳过更新';
@@ -460,21 +451,36 @@ export async function performPluginUpdate() {
         }
 
         // 7. 确认全部门禁通过后，执行快进合并并校验 JS 语法
-        await runExecFile('git', ['-C', PLUGIN_ROOT, 'pull', '--ff-only', 'origin', targetBranch]);
-        await verifyPluginJsSyntax(PLUGIN_ROOT);
+        const { stdout: prevHeadRef } = await runExecFile('git', ['-C', PLUGIN_ROOT, 'rev-parse', 'HEAD']);
+        const prevHead = prevHeadRef.trim();
+        await runExecFile('git', ['-C', PLUGIN_ROOT, 'merge', '--ff-only', fetchedSha]);
+        try {
+          await verifyPluginJsSyntax(PLUGIN_ROOT);
+        } catch (syntaxError) {
+          try {
+            await runExecFile('git', ['-C', PLUGIN_ROOT, 'reset', '--merge', prevHead]);
+          } catch (rollbackError) {
+            throw new Error(`${syntaxError.message}; rollback failed: ${rollbackError.message}`, {
+              cause: syntaxError,
+            });
+          }
+          throw syntaxError;
+        }
         rebuildActiveCatalog();
         const currentVersion = readInstalledPluginVersion();
+        const restarting = scheduleSidecarRestart(350, onRestart);
         const result = {
           ok: true,
           mode: 'git',
           previousVersion,
           currentVersion,
-          restarting: true,
-          message: `已升级至 v${currentVersion}，正在重启面板…`,
+          restarting,
+          message: restarting
+            ? `已升级至 v${currentVersion}，正在重启面板…`
+            : `已升级至 v${currentVersion}，请手动重启面板以应用更新。`,
           updatedAtMs: Date.now(),
         };
         pluginUpdateState.lastResult = result;
-        scheduleSidecarRestart();
         return result;
       }
 
@@ -608,17 +614,19 @@ export async function performPluginUpdate() {
 
           rebuildActiveCatalog();
           const currentVersion = readInstalledPluginVersion();
+          const restarting = scheduleSidecarRestart(350, onRestart);
           const result = {
             ok: true,
             mode: 'zip',
             previousVersion,
             currentVersion,
-            restarting: true,
-            message: `已下载并更新至 v${currentVersion}，正在重载面板…`,
+            restarting,
+            message: restarting
+              ? `已下载并更新至 v${currentVersion}，正在重载面板…`
+              : `已下载并更新至 v${currentVersion}，请手动重启面板以应用更新。`,
             updatedAtMs: Date.now(),
           };
           pluginUpdateState.lastResult = result;
-          scheduleSidecarRestart();
           return result;
         } catch (err) {
           lastZipErr = err;
@@ -702,7 +710,10 @@ export async function syncCloudCatalog({ force = false, urls = CLOUD_CATALOG_URL
             fetchedAtMs: Date.now(),
             sourceUrl: url,
           };
-          saveJson(REMOTE_CATALOG_CACHE_FILE, persisted);
+          if (!saveJson(REMOTE_CATALOG_CACHE_FILE, persisted)) {
+            lastErr = new Error('Failed to save the pricing catalog to the local cache');
+            break;
+          }
           cloudSyncState.fetchedAtMs = persisted.fetchedAtMs;
           cloudSyncState.sourceUrl = url;
           cloudSyncState.lastError = null;

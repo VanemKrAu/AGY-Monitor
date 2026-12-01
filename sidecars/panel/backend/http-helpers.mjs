@@ -37,8 +37,19 @@ export const readLocalAsync = async (relPath) => {
   return readFileSync(fullPath, 'utf8');
 };
 
+export function isLoopbackBindHost(host) {
+  const clean = String(host || '').trim().toLowerCase();
+  const address = clean.startsWith('[') && clean.endsWith(']') ? clean.slice(1, -1) : clean;
+  if (address === 'localhost' || address === '::1' || address === '0:0:0:0:0:0:0:1') {
+    return true;
+  }
+  return /^127\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)$/.test(
+    address
+  );
+}
+
 /**
- * 校验请求是否来自本机回环同端口地址 (`127.0.0.1` / `localhost` / `[::1]`) 或受信 Webview Origin，
+ * 校验请求是否来自本机回环同端口地址或受信 Webview Origin，
  * 阻止跨端口本地服务（如本地其他端口的开发服务器）或跨站 DNS Rebinding 访问 API。
  *
  * @param {object} req
@@ -47,8 +58,8 @@ export const readLocalAsync = async (relPath) => {
 export function isLocalHostRequest(req) {
   if (!req?.headers) return true;
   const host = String(req.headers.host || '').trim().toLowerCase();
-  const hostMatch = host.match(/^(127\.0\.0\.1|localhost|\[::1\])(?::(\d+))?$/);
-  if (host && !hostMatch) {
+  const hostMatch = host.match(/^(\[[^\]]+\]|[^:]+)(?::(\d+))?$/);
+  if (host && (!hostMatch || !isLoopbackBindHost(hostMatch[1]))) {
     return false;
   }
   const origin = String(req.headers.origin || '').trim().toLowerCase();
@@ -61,9 +72,9 @@ export function isLocalHostRequest(req) {
   }
   if (origin) {
     const originMatch = origin.match(
-      /^(https?):\/\/(127\.0\.0\.1|localhost|\[::1\])(?::(\d+))?$/
+      /^(https?):\/\/(\[[^\]]+\]|[^:/?#]+)(?::(\d+))?$/
     );
-    if (!originMatch) {
+    if (!originMatch || !isLoopbackBindHost(originMatch[2])) {
       return false;
     }
     if (hostMatch) {

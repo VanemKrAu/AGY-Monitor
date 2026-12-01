@@ -892,6 +892,20 @@ export function buildMergedCliCapsuleContext({
   }
   const hasWaiting = stdinIsWaiting || localTargetWaiting || localOtherWaiting || snapHasWaiting;
 
+  const targetCid = String(
+    localMetrics?.cascadeId ||
+      stdinData?.cascade_id ||
+      stdinData?.conversation_id ||
+      stdinData?.session_id ||
+      ''
+  ).toLowerCase();
+  const activeConversation = snapshot?.activeConversation;
+  const snapActive =
+    snapLiveFresh &&
+    activeConversation &&
+    (!targetCid || String(activeConversation.cascadeId || '').toLowerCase() === targetCid)
+      ? activeConversation
+      : null;
   const stdinUsedPct = stdinData?.context_window?.used_percentage;
   // 优先采用本地轨迹里语言服务器官方上报的有效压缩上限（如 512k 压缩线），
   // 避免 agy stdin 按模型物理上限（如 1M）算出的占比和桌面端监控面板脱节
@@ -900,7 +914,7 @@ export function buildMergedCliCapsuleContext({
       ? localMetrics.usedPct
       : stdinUsedPct != null && Number.isFinite(Number(stdinUsedPct))
         ? Math.max(0, Math.min(100, Number(stdinUsedPct)))
-        : localMetrics?.usedPct ?? (snapLiveFresh ? snapshot?.activeConversation?.usedPct ?? null : null);
+        : localMetrics?.usedPct ?? snapActive?.usedPct ?? null;
 
   const stdinTotalUsd = stdinData?.cost?.total_usd;
   const sessionCost =
@@ -917,18 +931,6 @@ export function buildMergedCliCapsuleContext({
       ? Math.max(0, (Number.isFinite(stdinInTok) ? stdinInTok : 0) + (Number.isFinite(stdinOutTok) ? stdinOutTok : 0))
       : null;
 
-  const targetCid =
-    localMetrics?.cascadeId ||
-    stdinData?.cascade_id ||
-    stdinData?.conversation_id ||
-    stdinData?.session_id ||
-    '';
-  const snapActive =
-    snapLiveFresh &&
-    snapshot?.activeConversation &&
-    (!targetCid || snapshot.activeConversation.cascadeId === targetCid)
-      ? snapshot.activeConversation
-      : null;
   const snapTps = localMetrics?.found && localDbNewerThanSnap
     ? null
     : snapActive?.latestTokPerSec ?? snapActive?.lastKnownTokPerSec ?? null;

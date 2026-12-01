@@ -13,7 +13,7 @@ import {
   bootWindowBridgeRuntime,
   dispatchBridgeApiRequest,
 } from './api-actions.mjs';
-import { computeRuntimeCodeVersion } from './config.mjs';
+import { computeRuntimeCodeVersion, pluginUpdateState } from './config.mjs';
 import { flushAllEndpointCachesNow } from './endpoint-registry.mjs';
 
 let shuttingDown = false;
@@ -35,7 +35,7 @@ const bridgeController = bootWindowBridgeRuntime({
 });
 
 const driftWatchTimer = setInterval(() => {
-  if (shuttingDown || reloadRequested) return;
+  if (shuttingDown || reloadRequested || pluginUpdateState.isUpdating) return;
   try {
     const diskVersion = String(computeRuntimeCodeVersion() || '');
     if (bootBundleVersion && diskVersion && diskVersion !== String(bootBundleVersion)) {

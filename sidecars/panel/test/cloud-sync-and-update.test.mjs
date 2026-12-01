@@ -7,6 +7,16 @@ import { backendHarness } from './backend-harness.mjs';
 import { touchInstalledRuntimeMtimes } from '../backend/plugin-updater.mjs';
 
 const createdAtMs = Date.now() - 20_000;
+const PREVIOUS_HEAD = 'a'.repeat(40);
+const FETCHED_HEAD = 'b'.repeat(40);
+
+function mockUpdateRevision(args) {
+  if (args.includes('--abbrev-ref')) return 'main\n';
+  if (args.at(-1) === 'HEAD') return `${PREVIOUS_HEAD}\n`;
+  assert.equal(args.at(-1), 'origin/main^{commit}');
+  return `${FETCHED_HEAD}\n`;
+}
+
 function makeStep(index, modelKey, responseModel = '') {
   return {
     type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
@@ -286,6 +296,41 @@ test('cloud catalog sync fetches from GitHub raw URL and dynamically prices newl
   assert.equal(after.consumption.account.costUsd, 1.56);
 });
 
+test('cloud catalog sync keeps the last saved pricing and skips mirrors after a local write failure', async () => {
+  const sourceUrl = 'https://raw.githubusercontent.com/infinitex233/AGY-Monitor/main/pricing-catalog.json';
+  const rate = { input: 2, cache: 0.1, output: 10, short: 'test', family: 'Gemini' };
+  const saved = {
+    sourceUrl, fetchedAtMs: 100, catalogVersion: 'saved',
+    pricing: { 'gemini-test': rate },
+  };
+  const fetched = [];
+  const h = backendHarness({
+    clock: () => 200,
+    remoteCatalog: saved,
+    remoteFetch: async (url) => {
+      fetched.push(url);
+      return { ok: true, json: async () => ({
+        catalogVersion: 'new', pricing: { 'gemini-test': { ...rate, input: 4 } },
+      }) };
+    },
+  });
+  h.state.catalogWriteError = new Error('Disk full');
+  const status = await h.syncCloudCatalog({ force: true, urls: [sourceUrl, 'https://mirror.invalid/catalog'] });
+  assert.match(status.lastSyncError, /save.*pricing catalog/i);
+  assert.equal(status.lastSyncedAtMs, 100);
+  assert.equal(status.catalogVersion, 'saved');
+  assert.equal(h.resolveModelInfo('gemini-test').pricing.input, 2);
+  assert.equal(h.state.remoteCatalog, saved);
+  assert.deepEqual(fetched, [`${sourceUrl}?_t=200`]);
+
+  h.state.catalogWriteError = null;
+  const retry = await h.syncCloudCatalog({ force: true });
+  assert.equal(retry.lastSyncError, null);
+  assert.equal(retry.lastSyncedAtMs, 200);
+  assert.equal(retry.catalogVersion, 'new');
+  assert.equal(h.resolveModelInfo('gemini-test').pricing.input, 4);
+});
+
 test('resolveModelInfo falls back to responseModel when placeholder enum is unmapped', async () => {
   const step = makeStep(1, 'MODEL_PLACEHOLDER_M777', 'gemini-4-argon-high');
   const h = backendHarness({
@@ -354,7 +399,7 @@ test('performPluginUpdate blocks non-main branches and diverged git history', as
     execFileImpl: (_cmd, args, opts, cb) => {
       const fn = typeof opts === 'function' ? opts : cb;
       if (args.includes('rev-parse')) {
-        fn(null, 'main\n', '');
+        fn(null, mockUpdateRevision(args), '');
         return;
       }
       if (args.includes('show')) {
@@ -373,7 +418,7 @@ test('performPluginUpdate blocks non-main branches and diverged git history', as
   assert.equal(divRes.reason, 'diverged_worktree');
 });
 
-test('performPluginUpdate refuses to downgrade or pull when remote version is older, equal, or unreadable', async () => {
+test('performPluginUpdate refuses to merge when the fetched version is older, equal, or unreadable', async () => {
   for (const showOutput of [
     JSON.stringify({ name: 'agy-monitor', version: '1.2.0' }),
     JSON.stringify({ name: 'agy-monitor', version: '1.4.0' }),
@@ -395,7 +440,7 @@ test('performPluginUpdate refuses to downgrade or pull when remote version is ol
         const fn = typeof opts === 'function' ? opts : cb;
         gitCalls.push(args);
         if (args.includes('rev-parse')) {
-          fn(null, 'main\n', '');
+          fn(null, mockUpdateRevision(args), '');
           return;
         }
         if (args.includes('show')) {
@@ -416,11 +461,11 @@ test('performPluginUpdate refuses to downgrade or pull when remote version is ol
     assert.equal(res.upToDate, true);
     assert.equal(res.reason, 'already_up_to_date');
     assert.equal(res.currentVersion, '1.4.0');
-    assert(!gitCalls.some((args) => args.includes('pull')));
+    assert(!gitCalls.some((args) => args.includes('pull') || args.includes('merge')));
   }
 });
 
-test('performPluginUpdate pulls fast-forward when git worktree is clean, on main, ancestor, and remote version is newer', async () => {
+test('performPluginUpdate inspects and fast-forwards to the same fetched commit', async () => {
   const gitCalls = [];
   const h = backendHarness({
     hasGitDir: true,
@@ -430,14 +475,14 @@ test('performPluginUpdate pulls fast-forward when git worktree is clean, on main
       const fn = typeof opts === 'function' ? opts : cb;
       gitCalls.push(args);
       if (args.includes('rev-parse')) {
-        fn(null, 'main\n', '');
+        fn(null, mockUpdateRevision(args), '');
         return;
       }
       if (args.includes('show')) {
         fn(null, JSON.stringify({ name: 'agy-monitor', version: '1.4.0' }), '');
         return;
       }
-      if (args.includes('pull')) {
+      if (args.includes('merge')) {
         h.state.pluginManifest = { name: 'agy-monitor', version: '1.4.0' };
       }
       fn(null, '', '');
@@ -449,7 +494,75 @@ test('performPluginUpdate pulls fast-forward when git worktree is clean, on main
   assert.equal(res.mode, 'git');
   assert.equal(res.previousVersion, '1.3.1');
   assert.equal(res.currentVersion, '1.4.0');
-  assert.equal(gitCalls.length, 7); // status, rev-parse, remote get-url, fetch, show, merge-base, pull
+  assert.equal(res.restarting, false);
+  assert.match(res.message, /请手动重启/);
+  assert.deepEqual(gitCalls.map((args) => [...args.slice(2)]), [
+    ['status', '--porcelain'],
+    ['rev-parse', '--abbrev-ref', 'HEAD'],
+    ['fetch', 'origin', 'main', '--tags'],
+    ['rev-parse', '--verify', 'origin/main^{commit}'],
+    ['show', `${FETCHED_HEAD}:plugin.json`],
+    ['merge-base', '--is-ancestor', 'HEAD', FETCHED_HEAD],
+    ['rev-parse', 'HEAD'],
+    ['merge', '--ff-only', FETCHED_HEAD],
+  ]);
+});
+
+test('Git update rolls back on syntax failure and schedules a supervisor only on success', async () => {
+  const pluginRoot = '/Users/test/.gemini/config/plugins/agy-monitor';
+  const commands = [];
+  const scheduled = [];
+  let badSyntax = true;
+  let restarts = 0;
+  const h = backendHarness({
+    hasGitDir: true,
+    pluginRootPath: pluginRoot,
+    pluginManifest: { name: 'agy-monitor', version: '1.3.1' },
+    diskDirs: { [`${pluginRoot}/sidecars/panel/app.js`]: true },
+    timerApi: {
+      setTimeout: (callback, delay) => scheduled.push({ callback, delay }),
+      clearTimeout() {},
+    },
+    execFileImpl: (cmd, args, _opts, cb) => {
+      commands.push(cmd === 'git' ? [...args.slice(2)] : [args[0]]);
+      if (args.includes('rev-parse')) {
+        cb(null, mockUpdateRevision(args), '');
+      } else if (args.includes('show')) {
+        cb(null, JSON.stringify({ version: '1.4.0' }), '');
+      } else if (cmd === 'node' && badSyntax) {
+        cb(new Error('Unexpected token'));
+      } else {
+        if (args.includes('merge')) h.state.pluginManifest.version = '1.4.0';
+        if (args.includes('reset')) h.state.pluginManifest.version = '1.3.1';
+        cb(null, '', '');
+      }
+    },
+  });
+  const update = async (onRestart) => JSON.parse((await h.dispatchBridgeApiRequest(
+    '/api/plugin-update', 'POST', {}, { onRestart },
+  )).body);
+  const onRestart = () => { restarts += 1; };
+
+  const failed = await update(onRestart);
+  assert.equal(failed.ok, false);
+  assert.match(failed.message, /Unexpected token/);
+  assert.deepEqual(commands.slice(-3), [
+    ['merge', '--ff-only', FETCHED_HEAD],
+    ['--check'],
+    ['reset', '--merge', PREVIOUS_HEAD],
+  ]);
+  assert.equal(h.state.pluginManifest.version, '1.3.1');
+  assert.deepEqual(scheduled, []);
+
+  badSyntax = false;
+  const result = await update(onRestart);
+  assert.equal(result.ok, true);
+  assert.equal(result.restarting, true);
+  assert.equal(scheduled.length, 1);
+  assert.ok(scheduled[0].delay > 0);
+  assert.equal(restarts, 0);
+  scheduled[0].callback();
+  assert.equal(restarts, 1);
 });
 
 test('repository decoupling: ignores foreign upstream catalog latestPluginVersion/TTL and syncs from infinitex233', async () => {
@@ -520,18 +633,14 @@ test('repository decoupling: ignores foreign upstream catalog latestPluginVersio
       const fn = typeof opts === 'function' ? opts : cb;
       gitCalls.push(args);
       if (args.includes('rev-parse')) {
-        fn(null, 'main\n', '');
-        return;
-      }
-      if (args.includes('remote') && args.includes('get-url')) {
-        fn(null, 'https://github.com/infinitex233/AGY-Monitor.git\n', '');
+        fn(null, mockUpdateRevision(args), '');
         return;
       }
       if (args.includes('show')) {
         fn(null, JSON.stringify({ name: 'agy-monitor', version: '1.0.1' }), '');
         return;
       }
-      if (args.includes('pull')) {
+      if (args.includes('merge')) {
         updateH.state.pluginManifest = { name: 'agy-monitor', version: '1.0.1' };
       }
       fn(null, '', '');
@@ -541,7 +650,7 @@ test('repository decoupling: ignores foreign upstream catalog latestPluginVersio
   const updRes = await updateH.performPluginUpdate({ isAuto: false });
   assert.equal(updRes.ok, true);
   assert.equal(updRes.currentVersion, '1.0.1');
-  assert.equal(gitCalls.some((args) => args.includes('set-url')), false);
+  assert.equal(gitCalls.some((args) => args.includes('remote')), false);
 });
 
 test('pluginUpdateMode supports manual (default) and off, normalizes legacy auto to manual, and syncCloudCatalog never triggers background auto-update', async () => {

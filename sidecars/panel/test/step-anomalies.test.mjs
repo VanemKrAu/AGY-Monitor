@@ -9,7 +9,6 @@ import { buildScopedModelBreakdown } from '../backend/usage-aggregator.mjs';
 import { createMockDom } from './mock-dom.mjs';
 import { i18nStore, setI18nLanguage } from '../src/i18n/index.js';
 import {
-  buildModelAnomalyDiagnostic,
   buildStepAnomalyDiagnostic,
   buildStepCompactionDiagnostic,
   buildStepTimingDiagnostic,

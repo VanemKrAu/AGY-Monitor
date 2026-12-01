@@ -7,7 +7,7 @@
  * 4. 定制日期时间选择器 (.datetime-picker)
  * 5. 微边框分段控制器 (.segmented)
  * 6. 独立轨道槽自定义滚动条 (.custom-scroll-host)
- * 7. 设置表单行与主次操作按钮 (.form-row, .btn-primary, .btn-secondary, .cloud-actions-row)
+ * 7. 设置表单行与主次操作按钮 (.form-row, .btn-primary, .btn-secondary)
  */
 
 /* --- 1. 顶部会话控制栏与二级代理切换条 (Top Session Control Header & Agent Scope Bar) --- */
@@ -997,13 +997,6 @@
 .update-badge-btn:disabled {
   opacity: 0.6;
   cursor: default;
-}
-
-.cloud-actions-row {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
 }
 
 .update-badge-btn {

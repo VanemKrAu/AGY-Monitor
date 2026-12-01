@@ -20,7 +20,7 @@ import {
   speedReasonText,
 } from '../core/formatters.js';
 import { t } from '../i18n/index.js';
-import { OVERVIEW_METRIC_KEYS, TOPBAR_SLOT_KEYS } from '../../shared/settings-normalization.mjs';
+import { OVERVIEW_METRIC_KEYS } from '../../shared/settings-normalization.mjs';
 import {
   formatCompactCapsuleCost,
   formatCompactCapsuleTtft,
@@ -31,21 +31,6 @@ export {
   formatCompactCapsuleCost,
   formatCompactCapsuleTtft,
 };
-export const CAPSULE_METRIC_KEYS = TOPBAR_SLOT_KEYS;
-
-export function getCapsuleMetricOptions() {
-  return CAPSULE_METRIC_KEYS.map((key) => ({
-    value: key,
-    label: t(`capMetric.${key}`),
-  }));
-}
-
-export function getOverviewMetricOptions() {
-  return OVERVIEW_METRIC_KEYS.map((key) => ({
-    value: key,
-    label: t(`ovMetric.${key}`),
-  }));
-}
 
 /**
  * 解析顶栏/输入框精简胶囊单槽位展示结构。

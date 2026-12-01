@@ -1,5 +1,5 @@
 /**
- * @fileoverview 原生多工作表 Excel (`.xlsx`)、RFC-4180 防公式注入 CSV 及双语 Markdown 诊断报告生成纯函数模块 (`reportExporter.js`)。
+ * @fileoverview 原生多工作表 Excel (`.xlsx`) 及双语 Markdown 诊断报告生成纯函数模块 (`reportExporter.js`)。
  * 零外部依赖，供「按步查看」和「用量统计」视图复用。
  */
 
@@ -12,14 +12,11 @@ import {
   formatPctNumber,
   formatSpeedMetric,
   formatTokensPrecise,
-  formatTrendSlotFullLabel,
   formatUsd,
   mergeModelsByDisplayName,
   resolveModelDisplayInfo,
 } from './formatters.js';
 import { buildXlsxWorkbookBytes } from './xlsxBuilder.js';
-
-const PLAIN_SIGNED_NUMBER_RE = /^[+-]?\d+(\.\d+)?$/;
 
 const RANGE_LABELS_ZH = Object.freeze({
   '5h': '近5小时',
@@ -295,37 +292,6 @@ function summarizeStepsForExport(list, displaySettings) {
 }
 
 /**
- * RFC-4180 安全转义单个 CSV 单元格，并防御电子表格公式注入（`=`, `+`, `-`, `@`, `\t`, `\r`）。
- *
- * @param {unknown} value
- * @returns {string}
- */
-export function escapeCsvCell(value) {
-  if (value === null || value === undefined) return '';
-  let str = String(value);
-  if (str.length > 0) {
-    const first = str[0];
-    if (
-      first === '=' ||
-      first === '@' ||
-      first === '\t' ||
-      first === '\r' ||
-      ((first === '+' || first === '-') && !PLAIN_SIGNED_NUMBER_RE.test(str.trim()))
-    ) {
-      str = `'${str}`;
-    }
-  }
-  if (/[",\r\n]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
-
-function csvRow(cells) {
-  return cells.map(escapeCsvCell).join(',');
-}
-
-/**
  * 生成安全跨平台导出文件名（剔除非法路径字符并附加 `YYYYMMDD-HHmm` 时间戳）。
  *
  * @param {string} baseName
@@ -393,101 +359,6 @@ function escapeMdCell(value) {
     .replace(/\r?\n/g, ' ')
     .replace(/\|/g, '\\|')
     .trim();
-}
-
-/**
- * 将当前步骤列表导出为带 UTF-8 BOM 的 RFC-4180 安全 CSV 字符串（向后兼容保留）。
- *
- * @param {Array<object>} steps
- * @param {{ displaySettings?: object, includeBom?: boolean }} [opts]
- * @returns {string}
- */
-export function buildStepsCsv(steps, { displaySettings = {}, includeBom = true } = {}) {
-  const list = Array.isArray(steps) ? steps : [];
-  const header = csvRow([
-    'step',
-    'timestamp',
-    'agent',
-    'model',
-    'raw_model_id',
-    'tok_per_sec',
-    'ttft_sec',
-    'duration_sec',
-    'input_tokens',
-    'cache_read_tokens',
-    'output_tokens',
-    'thinking_tokens',
-    'response_tokens',
-    'context_tokens',
-    'cache_hit_pct',
-    'cost_usd',
-    'compaction',
-    'anomaly_count',
-    'anomalies',
-    'prompt',
-  ]);
-
-  const rows = [header];
-  for (let i = 0; i < list.length; i += 1) {
-    const st = list[i];
-    if (!st) continue;
-    const mInfo = resolveModelDisplayInfo(st, displaySettings);
-    const inTok = Number(st.inputTokens || 0);
-    const cacheTok = Number(st.cacheReadTokens || 0);
-    const outTok = Number(st.outputTokens || 0);
-    const thinkTok = Number(st.thinkingTokens || 0);
-    const replyTok =
-      st.responseTokens != null ? Number(st.responseTokens) : Math.max(0, outTok - thinkTok);
-    const promptTok = inTok + cacheTok;
-    const cachePct =
-      st.cacheHitPct != null && Number.isFinite(Number(st.cacheHitPct))
-        ? formatPctNumber(st.cacheHitPct)
-        : promptTok > 0
-          ? formatPctNumber((cacheTok / promptTok) * 100)
-          : '0';
-    const ctxTok = Number(st.contextTokens || promptTok + outTok);
-    const anomCount = Number(st.anomaly?.count || 0);
-    const anomDesc =
-      anomCount > 0
-        ? Object.entries(st.anomaly?.kinds || {})
-            .map(([k, v]) => `${k}:${v}`)
-            .join(';') || String(st.anomaly?.primaryKind || 'error')
-        : '';
-    rows.push(
-      csvRow([
-        st.stepIndex ?? '',
-        st.createdAtMs ? new Date(st.createdAtMs).toISOString() : '',
-        st.agentLabel || st.agentBadge || (st.isSubagent ? st.agentId || 'subagent' : 'main'),
-        mInfo.text,
-        st.rawModelId || st.modelKey || '',
-        st.tokPerSec != null && Number.isFinite(Number(st.tokPerSec))
-          ? Number(st.tokPerSec).toFixed(2)
-          : '',
-        st.ttftSec != null && Number.isFinite(Number(st.ttftSec))
-          ? Number(st.ttftSec).toFixed(3)
-          : '',
-        (st.totalDurationSec ?? st.durationSec) != null &&
-        Number.isFinite(Number(st.totalDurationSec ?? st.durationSec))
-          ? Number(st.totalDurationSec ?? st.durationSec).toFixed(3)
-          : '',
-        inTok,
-        cacheTok,
-        outTok,
-        thinkTok,
-        replyTok,
-        ctxTok,
-        cachePct,
-        st.costUsd != null && Number.isFinite(Number(st.costUsd))
-          ? Number(st.costUsd).toFixed(6)
-          : '',
-        st.isCompactionStep ? 'true' : 'false',
-        anomCount,
-        anomDesc,
-        String(st.turnPrompt || st.rootTurnPrompt || '').replace(/\r?\n/g, ' ').trim(),
-      ])
-    );
-  }
-  return `${includeBom ? '\uFEFF' : ''}${rows.join('\r\n')}\r\n`;
 }
 
 /**
@@ -809,130 +680,6 @@ export function buildStepsMarkdownReport(
   }
 
   return `${lines.join('\n')}\n`;
-}
-
-/**
- * 将历史用量统计视图当前区间数据导出为结构化 CSV（向后兼容保留）。
- *
- * @param {object} consumption
- * @param {Array<object>} modelBreakdown
- * @param {{ displaySettings?: object, includeBom?: boolean }} [opts]
- * @returns {string}
- */
-export function buildConsumptionCsv(
-  consumption,
-  modelBreakdown = [],
-  { displaySettings = {}, includeBom = true, locale } = {}
-) {
-  const en = resolveExportEnglish(locale);
-  const effectiveLocale = en ? 'en-US' : 'zh-CN';
-  const cons = consumption || {};
-  const acc = cons.account || {};
-  const range = cons.selectedRange || {};
-  const models = mergeModelsByDisplayName(modelBreakdown || [], displaySettings, {
-    preferLabelInShort: true,
-  });
-  const workspaces = Array.isArray(cons.topWorkspaces) ? cons.topWorkspaces : [];
-  const sessions = Array.isArray(cons.topConversations) ? cons.topConversations : [];
-  const trend = Array.isArray(cons.trendSeries) ? cons.trendSeries : [];
-
-  const rows = [
-    csvRow([
-      'section',
-      'name',
-      'calls',
-      'input_tokens',
-      'cache_read_tokens',
-      'output_tokens',
-      'total_tokens',
-      'cache_hit_pct',
-      'cost_usd',
-      'extra',
-    ]),
-    csvRow([
-      'summary',
-      resolveLocalizedRangeLabel(range, en),
-      Number(acc.calls || 0),
-      Number(acc.inputTokens || 0),
-      Number(acc.cacheReadTokens || 0),
-      Number(acc.outputTokens || 0),
-      Number(acc.totalTokens || 0),
-      formatPctNumber(acc.cacheHitPct || 0),
-      Number(acc.costUsd || 0).toFixed(4),
-      `saved_usd=${Number(acc.savedCostUsd || 0).toFixed(4)}`,
-    ]),
-  ];
-
-  for (const m of models) {
-    rows.push(
-      csvRow([
-        'model',
-        m.displayText || m.label || m.shortName || '—',
-        Number(m.calls || 0),
-        Number(m.inputTokens || 0),
-        Number(m.cacheReadTokens || 0),
-        Number(m.outputTokens || 0),
-        Number(m.totalTokens || 0),
-        formatPctNumber(m.cacheHitPct || 0),
-        Number(m.costUsd || 0).toFixed(4),
-        m.avgTokPerSec != null ? `avg_tps=${Number(m.avgTokPerSec).toFixed(1)}` : '',
-      ])
-    );
-  }
-
-  for (const w of workspaces) {
-    rows.push(
-      csvRow([
-        'project',
-        w.label || w.workspacePath || 'unbound',
-        Number(w.calls || 0),
-        Number(w.inputTokens || 0),
-        Number(w.cacheReadTokens || 0),
-        Number(w.responseTokens || 0) + Number(w.thinkingTokens || 0),
-        Number(w.totalTokens || 0),
-        formatPctNumber(w.cacheHitPct || 0),
-        Number(w.costUsd || 0).toFixed(4),
-        `sessions=${Number(w.sessionCount || 0)}`,
-      ])
-    );
-  }
-
-  for (const c of sessions) {
-    rows.push(
-      csvRow([
-        'session',
-        c.title || c.cascadeId || '—',
-        Number(c.calls || 0),
-        Number(c.inputTokens || 0),
-        Number(c.cacheReadTokens || 0),
-        Number(c.responseTokens || 0) + Number(c.thinkingTokens || 0),
-        Number(c.totalTokens || 0),
-        formatPctNumber(c.cacheHitPct || 0),
-        Number(c.costUsd || 0).toFixed(4),
-        c.sourceName || c.appSource || '',
-      ])
-    );
-  }
-
-  for (const slot of trend) {
-    if (!slot || !(Number(slot.tokens || 0) > 0 || Number(slot.calls || 0) > 0)) continue;
-    rows.push(
-      csvRow([
-        'trend',
-        formatTrendSlotFullLabel(slot, { locale: effectiveLocale }) || slot.label || '',
-        Number(slot.calls || 0),
-        Number(slot.inputTokens || 0),
-        Number(slot.cacheReadTokens || 0),
-        Number(slot.outputTokens || 0),
-        Number(slot.tokens || 0),
-        '',
-        Number(slot.costUsd || 0).toFixed(4),
-        slot.granularity || '',
-      ])
-    );
-  }
-
-  return `${includeBom ? '\uFEFF' : ''}${rows.join('\r\n')}\r\n`;
 }
 
 /**

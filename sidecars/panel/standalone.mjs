@@ -77,6 +77,7 @@ export async function runStandaloneCli(argv = process.argv.slice(2)) {
       token: parsed.token,
       lsAddr: parsed.lsAddr,
       csrfToken: parsed.csrfToken,
+      onRestart: null,
     });
     const status = await controller.start();
     await ensureLsEndpointDiscovered({ force: false }).catch(() => false);

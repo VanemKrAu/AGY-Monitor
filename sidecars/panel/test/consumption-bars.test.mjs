@@ -191,6 +191,16 @@ test('Backend keeps source totals and per-model details on the usage trend', asy
     },
     deepStats: {
       perConvo: {
+        [`ide:${appCid.toUpperCase()}`]: {
+          appSource: 'ide',
+          entries: [0, 5].map((seconds) => ({
+            ts: `2026-11-18T12:00:0${seconds}Z`,
+            modelRuntimeId: 'MODEL_PLACEHOLDER_M429',
+            inp: 6000,
+            cache: 2000,
+            out: 2000,
+          })),
+        },
         [`cli:${cliCid}`]: {
           appSource: 'cli',
           entries: [
@@ -252,6 +262,63 @@ test('Backend keeps source totals and per-model details on the usage trend', asy
   if (zeroTrendSlot) {
     assert.equal(zeroTrendSlot.models, undefined);
   }
+
+  // The IDE snapshot still contains both model calls after the live conversation undoes them.
+  const summary = harness.state.summaries[appCid];
+  const trajectorySteps = harness.state.trajectories[appCid].trajectory.steps;
+  for (const [stepCount, totalTokens, calls] of [[2, 15_000, 2], [1, 5_000, 1]]) {
+    trajectorySteps.length = stepCount;
+    summary.stepCount = stepCount;
+    const afterUndo = await harness.buildTelemetryPayloadInternal(appCid, true, { range: 'all' });
+    assert.equal(afterUndo.consumption.account.totalTokens, totalTokens);
+    assert.equal(afterUndo.consumption.account.calls, calls);
+    const cliSource = afterUndo.consumption.sourcesBreakdown.find((source) => source.name === 'Antigravity CLI');
+    assert.equal(cliSource.totalTokens, 5_000, 'external-only conversations still count');
+  }
+
+  // Partial offline transcript fallbacks still defer to a fuller deep-stats snapshot.
+  const fallbackCid = 'cccccccc-3333-4333-8333-333333333333';
+  const fallbackHarness = backendHarness({
+    clock: () => nowMs + 60_000,
+    cache: {
+      [fallbackCid]: {
+        title: 'Offline Fallback Session',
+        appSource: 'standalone',
+        offlineTranscriptFallback: true,
+        offlineSqliteTelemetry: false,
+        steps: [
+          {
+            stepIndex: 1,
+            createdAtMs: nowMs,
+            modelRuntimeId: 'MODEL_PLACEHOLDER_M429',
+            inputTokens: 1000,
+            cacheReadTokens: 0,
+            outputTokens: 500,
+            thinkingTokens: 0,
+            responseTokens: 500,
+            totalTokens: 1500,
+          },
+        ],
+      },
+    },
+    deepStats: {
+      perConvo: {
+        [`ide:${fallbackCid.toUpperCase()}`]: {
+          appSource: 'ide',
+          entries: [0, 5].map((seconds) => ({
+            ts: `2026-11-18T12:00:0${seconds}Z`,
+            modelRuntimeId: 'MODEL_PLACEHOLDER_M429',
+            inp: 6000,
+            cache: 2000,
+            out: 2000,
+          })),
+        },
+      },
+    },
+  });
+  const fallbackPayload = await fallbackHarness.buildTelemetryPayloadInternal(fallbackCid, false, { range: 'all' });
+  assert.equal(fallbackPayload.consumption.account.calls, 2);
+  assert.equal(fallbackPayload.consumption.account.totalTokens, 20_000);
 });
 
 test('ConsumptionView renders the overview, model table, and compact usage trend tooltip', async (t) => {
