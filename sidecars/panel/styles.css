@@ -32,7 +32,6 @@
   --surface-subtle: color-mix(in srgb, var(--surface-panel) 97%, var(--text-primary) 3%);
   --surface-track: color-mix(in srgb, var(--border-hairline) 42%, var(--surface-panel));
   --surface-hover: color-mix(in srgb, var(--accent-primary) 6%, var(--surface-panel));
-  --surface-active: color-mix(in srgb, var(--accent-primary) 12%, var(--surface-panel));
 
   /* Crisp 1px Hairline Borders */
   --border-hairline: color-mix(
@@ -119,7 +118,6 @@
   --lg-accent: var(--user-accent-primary, #007aff);
   --lg-accent-soft: color-mix(in srgb, var(--lg-accent) 12%, transparent);
   --lg-accent-ring: color-mix(in srgb, var(--lg-accent) 30%, transparent);
-  --lg-indigo: #5856d6;
   --lg-purple: #af52de;
   --lg-teal: #32ade6;
   --lg-teal-text: #0e8ec7;
@@ -188,7 +186,6 @@
   --lg-row-hover: rgba(17, 17, 19, 0.042);
   --lg-row-stripe: rgba(17, 17, 19, 0.018);
   --lg-dot-idle: rgba(17, 17, 19, 0.075);
-  --lg-dot-hover-col: rgba(0, 122, 255, 0.085);
   --lg-subcard-bg: rgba(255, 255, 255, 0.34);
   --lg-subcard-hover: rgba(255, 255, 255, 0.52);
   --lg-shadow-card:
@@ -271,7 +268,6 @@
   --lg-accent: var(--user-accent-primary, #0a84ff);
   --lg-accent-soft: color-mix(in srgb, var(--lg-accent) 22%, transparent);
   --lg-accent-ring: color-mix(in srgb, var(--lg-accent) 44%, transparent);
-  --lg-indigo: #5e5ce6;
   --lg-purple: #bf5af2;
   --lg-teal: #40c8e0;
   --lg-teal-text: #40c8e0;
@@ -340,7 +336,6 @@
   --lg-row-hover: rgba(255, 255, 255, 0.065);
   --lg-row-stripe: rgba(255, 255, 255, 0.025);
   --lg-dot-idle: rgba(255, 255, 255, 0.088);
-  --lg-dot-hover-col: rgba(10, 132, 255, 0.16);
   --lg-subcard-bg: rgba(255, 255, 255, 0.045);
   --lg-subcard-hover: rgba(255, 255, 255, 0.08);
   --lg-shadow-card:
@@ -651,7 +646,7 @@ html[data-standalone="true"] .app-shell {
  * 4. 定制日期时间选择器 (.datetime-picker)
  * 5. 微边框分段控制器 (.segmented)
  * 6. 独立轨道槽自定义滚动条 (.custom-scroll-host)
- * 7. 设置表单行与主次操作按钮 (.form-row, .btn-primary, .btn-secondary, .cloud-actions-row)
+ * 7. 设置表单行与主次操作按钮 (.form-row, .btn-primary, .btn-secondary)
  */
 
 /* --- 1. 顶部会话控制栏与二级代理切换条 (Top Session Control Header & Agent Scope Bar) --- */
@@ -1643,13 +1638,6 @@ html[data-standalone="true"] .app-shell {
   cursor: default;
 }
 
-.cloud-actions-row {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
-}
-
 .update-badge-btn {
   display: inline-flex;
   align-items: center;
@@ -2325,11 +2313,6 @@ html[data-standalone="true"] .app-shell {
 
 .telemetry-matrix .cell-value .cell-unit.is-spaced {
   margin-left: 3px;
-}
-
-.cell-value.accent-speed,
-.accent-speed {
-  color: var(--metric-speed);
 }
 
 .cell-value.accent-ok,
@@ -7649,8 +7632,7 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
   color: var(--lg-green-text);
 }
 
-[data-ui-theme="liquid-glass"] .telemetry-matrix .cell-value.tone-info,
-[data-ui-theme="liquid-glass"] .telemetry-matrix .cell-value.accent-speed {
+[data-ui-theme="liquid-glass"] .telemetry-matrix .cell-value.tone-info {
   color: var(--lg-teal-text);
 }
 
@@ -8122,8 +8104,7 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
 }
 
 [data-ui-theme="liquid-glass"] .trend-tip-tokens,
-[data-ui-theme="liquid-glass"] .trend-tip-cost,
-[data-ui-theme="liquid-glass"] .cons-pop-cost {
+[data-ui-theme="liquid-glass"] .trend-tip-cost {
   color: var(--lg-ink-1);
 }
 

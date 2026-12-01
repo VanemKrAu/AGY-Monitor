@@ -66,7 +66,9 @@ export function deliverCdpBridgeResponses(responses) {
     if (item.ok) {
       entry.resolve(item.data);
     } else {
-      entry.reject(new Error(item.error || `HTTP ${item.status || 500}`));
+      const err = new Error(item.error || `HTTP ${item.status || 500}`);
+      err.httpStatus = item.status;
+      entry.reject(err);
     }
   }
   return delivered;
@@ -85,15 +87,20 @@ function callViaCdpBridge(bridge, path, { method, body, signal, cdpTimeoutMs }) 
 
     const reqId = `rpc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const cleanupQueueItem = () => {
-      if (!Array.isArray(bridge.rpcQueue)) return;
+      if (!Array.isArray(bridge.rpcQueue)) return false;
       const idx = bridge.rpcQueue.findIndex((item) => item?.id === reqId);
-      if (idx >= 0) bridge.rpcQueue.splice(idx, 1);
+      if (idx < 0) return false;
+      bridge.rpcQueue.splice(idx, 1);
+      return true;
     };
 
     const timeoutId = setTimeout(() => {
       bridge.rpcPending.delete(reqId);
-      cleanupQueueItem();
-      reject(new Error('CDP bridge timeout'));
+      signal?.removeEventListener('abort', onAbort);
+      const err = new Error('CDP bridge timeout');
+      // The CDP relay removes each request from the queue before executing it.
+      err.notDelivered = cleanupQueueItem();
+      reject(err);
     }, cdpTimeoutMs);
 
     const onAbort = () => {
@@ -126,15 +133,34 @@ function callViaCdpBridge(bridge, path, { method, body, signal, cdpTimeoutMs }) 
       if (dropped?.id) {
         const stale = bridge.rpcPending.get(dropped.id);
         bridge.rpcPending.delete(dropped.id);
-        stale?.reject(new Error('CDP queue superseded'));
+        const err = new Error('CDP queue superseded');
+        err.notDelivered = true;
+        stale?.reject(err);
       }
     }
     bridge.rpcQueue.push({ id: reqId, path, method, body });
   });
 }
 
+const NON_IDEMPOTENT_POST_PATHS = new Set([
+  '/api/export-file',
+  '/api/reveal-file',
+  '/api/bridge/relaunch',
+  '/api/plugin-update',
+]);
+
+function isNonIdempotentPost(path, upperMethod, body) {
+  if (upperMethod !== 'POST') return false;
+  const pathname = String(path || '').split('?')[0];
+  if (NON_IDEMPOTENT_POST_PATHS.has(pathname)) return true;
+  return Boolean(
+    pathname === '/api/settings' && body && typeof body === 'object' && body.__exportFileAction
+  );
+}
+
 export async function callSidecarApi(path, { method = 'GET', body, abortKey = '', cdpTimeoutMs = 3500 } = {}) {
   const upperMethod = method.toUpperCase();
+  const nonIdempotent = isNonIdempotentPost(path, upperMethod, body);
   const activeEndpointId =
     String(getWindowBridgeConfig()?.[WINDOW_BRIDGE_ENDPOINT_KEY] || LOCAL_ENDPOINT_ID).trim() ||
     LOCAL_ENDPOINT_ID;
@@ -206,9 +232,11 @@ export async function callSidecarApi(path, { method = 'GET', body, abortKey = ''
       throw abortErr;
     }
     if (!res.ok) {
-      const httpErr = new Error(data.error || `HTTP ${res.status}`);
+      const httpErr = new Error(data?.error || `HTTP ${res.status}`);
       httpErr.httpStatus = res.status;
       httpErr.retryable = Boolean(data?.retryable);
+      httpErr.bridgeTokenRejected =
+        Boolean(activeBridge) && res.status === 403 && data?.error === 'Invalid bridge token';
       throw httpErr;
     }
     if (activeBridge) {
@@ -228,6 +256,12 @@ export async function callSidecarApi(path, { method = 'GET', body, abortKey = ''
       });
     } catch (cdpErr) {
       if (signal?.aborted || cdpErr?.name === 'AbortError') {
+        throw cdpErr;
+      }
+      if (cdpErr?.httpStatus && cdpErr.httpStatus !== 403) {
+        throw cdpErr;
+      }
+      if (nonIdempotent && !cdpErr?.notDelivered) {
         throw cdpErr;
       }
       // 热更新或守护重启期间若 CDP 尚未轮询投递，自动重置回 HTTP 并用最新桥接端口重试一次；
@@ -262,8 +296,10 @@ export async function callSidecarApi(path, { method = 'GET', body, abortKey = ''
         }
         throw fetchErr;
       }
-      // 仅在网络/CORS 阻断（无 HTTP 状态码）或桥接令牌失配（403）时切换至 CDP 兜底；
-      // 业务/初始化状态码（如 503 Remote endpoint initializing、400、500）保持 HTTP 通道等待正常重试。
+      // 仅阻断非幂等写接口在网络歧义失败时跨通道重放；幂等设置/同步操作仍允许无缝降级至 CDP
+      if (nonIdempotent && !fetchErr?.bridgeTokenRejected) {
+        throw fetchErr;
+      }
       if (fetchErr?.httpStatus && fetchErr.httpStatus !== 403) {
         throw fetchErr;
       }

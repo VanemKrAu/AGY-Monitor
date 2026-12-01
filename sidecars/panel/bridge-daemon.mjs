@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 export async function startBridgeDaemon() {
   const [
     { bootBundleVersion, bootWindowBridgeRuntime, setStandalonePortListener },
-    { computeRuntimeCodeVersion, loadSettings, normalizeStandalonePort },
+    { computeRuntimeCodeVersion, loadSettings, normalizeStandalonePort, pluginUpdateState },
     { createStandaloneWebServer, parseStandaloneCliArgs },
   ] = await Promise.all([
     import('./backend/api-actions.mjs'),
@@ -43,7 +43,7 @@ export async function startBridgeDaemon() {
   });
 
   const driftWatchTimer = setInterval(() => {
-    if (shuttingDown) return;
+    if (shuttingDown || pluginUpdateState.isUpdating) return;
     try {
       const diskVersion = String(computeRuntimeCodeVersion() || '');
       if (bootBundleVersion && diskVersion && diskVersion !== String(bootBundleVersion)) {

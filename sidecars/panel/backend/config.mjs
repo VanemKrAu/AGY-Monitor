@@ -260,11 +260,7 @@ export function getDeepStatsCacheCandidates(opts) {
 export const PRODUCT_DATA_ROOTS = getProductDataRoots();
 export const CONVERSATION_DIRS = getConversationDirs();
 export const BRAIN_DIRS = getBrainDirs();
-export const ANNOTATION_DIRS = getAnnotationDirs();
-export const DAEMON_DIRS = getDaemonDirs();
 export const CONVERSATIONS_DIR = CONVERSATION_DIRS[0];
-export const BRAIN_DIR = BRAIN_DIRS[0];
-export const DEEP_STATS_CACHE_CANDIDATES = getDeepStatsCacheCandidates();
 
 /**
  * Antigravity 本地 Language Server Connect RPC 端点与鉴权 Token（支持环境变量静态注入与进程/守护文件动态发现）。
@@ -515,10 +511,6 @@ const localTrajectoryCacheStore = createTrajectoryCacheStore({
     lsRuntimeEndpoint.addr === 'test.invalid' && !allowThrottleInTest,
   registerExitHook: !isUnscopedHostTestRunner,
 });
-
-export function getLocalTrajectoryCacheStore() {
-  return localTrajectoryCacheStore;
-}
 
 export function getCachedTrajectory(cascadeId) {
   return localTrajectoryCacheStore.getCachedTrajectory(cascadeId);

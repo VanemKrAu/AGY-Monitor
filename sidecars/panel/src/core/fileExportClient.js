@@ -16,6 +16,10 @@ function isHostEmbeddedWebview() {
   return Boolean(window.sidecar?.fetch) || isWindowOverlayMode();
 }
 
+function isMissingExportRoute(err) {
+  return err?.httpStatus === 404 || err?.httpStatus === 405;
+}
+
 function getPickerTypesForFilename(filename, mimeType) {
   const lower = String(filename || '').toLowerCase();
   if (lower.endsWith('.xlsx') || String(mimeType || '').includes('spreadsheetml')) {
@@ -52,9 +56,9 @@ export async function revealExportedFile(filePath) {
       body: { filePath },
       cdpTimeoutMs: 4000,
     });
-    if (res?.ok) return true;
+    return Boolean(res?.ok);
   } catch (err) {
-    if (err?.httpStatus === 403) return false;
+    if (!isMissingExportRoute(err)) return false;
   }
   try {
     const fallbackRes = await callSidecarApi('/api/settings', {
@@ -69,43 +73,27 @@ export async function revealExportedFile(filePath) {
 }
 
 async function requestLocalBackendExport(payload) {
-  let remoteForbidden = false;
   try {
     const res = await callSidecarApi('/api/export-file', {
       method: 'POST',
       body: payload,
       cdpTimeoutMs: 6000,
     });
-    if (res && res.ok && res.filePath) {
-      return { res, remoteForbidden: false };
-    }
-    if (res && res.fallbackBrowser) {
-      return { res: null, remoteForbidden: true };
-    }
+    return res;
   } catch (err) {
-    if (err?.httpStatus === 403) {
-      remoteForbidden = true;
-    }
-  }
-
-  if (remoteForbidden) {
-    return { res: null, remoteForbidden: true };
+    if (!isMissingExportRoute(err)) return null;
   }
 
   // 兼容热更新后常驻父进程 main.mjs 尚未重注册 /api/export-file 的场景，回退经 POST /api/settings 穿透至最新 Worker
   try {
-    const fallbackRes = await callSidecarApi('/api/settings', {
+    return await callSidecarApi('/api/settings', {
       method: 'POST',
       body: { __exportFileAction: 'save', payload },
       cdpTimeoutMs: 6000,
     });
-    if (fallbackRes && fallbackRes.ok && fallbackRes.filePath) {
-      return { res: fallbackRes, remoteForbidden: false };
-    }
   } catch {
-    // 忽略回退异常，交由下方分环境处理
+    return null;
   }
-  return { res: null, remoteForbidden: false };
 }
 
 function triggerBlobDownload(filename, content, mimeType) {
@@ -139,7 +127,7 @@ async function runExportPipelineWithFeedback({
   writablePayload,
 }) {
   if (isHostEmbeddedWebview()) {
-    const { res: localRes } = await requestLocalBackendExport(backendPayload);
+    const localRes = await requestLocalBackendExport(backendPayload);
     if (localRes && localRes.ok && localRes.filePath) {
       const savedPath = String(localRes.filePath);
       const savedName = String(localRes.fileName || safeName);
@@ -206,34 +194,6 @@ async function runExportPipelineWithFeedback({
     durationMs: 3600,
   });
   return { ok: false, mode: 'failed' };
-}
-
-/**
- * 统一文本导出入口：优先本机后端落盘（返回精确路径 + 支持一键打开所在目录），
- * 仅在真正独立浏览器上下文下降级为浏览器保存。
- *
- * @param {string} filename
- * @param {string} content
- * @param {string} [mimeType='application/json;charset=utf-8']
- * @returns {Promise<{ ok: boolean, mode: 'local' | 'picker' | 'browser' | 'cancelled' | 'failed', filePath?: string, fileName?: string }>}
- */
-export async function exportTextFileWithFeedback(
-  filename,
-  content,
-  mimeType = 'application/json;charset=utf-8'
-) {
-  const safeName = String(filename || 'export.txt');
-  const text = String(content ?? '');
-  return runExportPipelineWithFeedback({
-    safeName,
-    mimeType,
-    backendPayload: {
-      filename: safeName,
-      content: text,
-      mimeType,
-    },
-    writablePayload: text,
-  });
 }
 
 /**

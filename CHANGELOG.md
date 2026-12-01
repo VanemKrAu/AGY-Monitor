@@ -2,6 +2,38 @@
 
 All notable changes to **AGY Monitor** are documented in this file.
 
+## [1.2.7] - 2026-12
+
+### 更新内容
+- **安全边界、桥接传输与更新可靠性加固**：
+  - 桥接令牌校验（`window-bridge.mjs`）改为先比对 UTF-8 字节长度再调用 `timingSafeEqual`，并为 HTTP 请求入口增加异常兜底（返回 HTTP 500），避免畸形输入触发未捕获崩溃。
+  - 收紧非幂等写接口（导出、定位文件、重启宿主、插件更新）在网络层歧义失败时的 HTTP ↔ CDP 跨通道重放，导出/定位仅在 `404`/`405` 时回退；同时保留普通设置保存/重置、价格同步与缓存重建的无缝跨通道降级。
+  - Git 更新流程（`plugin-updater.mjs`）固定已校验的 `fetchedSha` 执行 `merge --ff-only`，语法检查失败时改用 `git reset --merge` 安全回滚，更新期间暂停漂移重启；直接启动 `standalone.mjs` 时改为提示手动重启，Worker 与守护进程继续走受监督热重载。
+  - 独立 Web 模式（`standalone-server.mjs` / `http-helpers.mjs`）仅在登录页接受查询参数令牌并立即重定向剥离，为 HTTPS / 反代场景设置 `Secure` Cookie（兼容多跳 `X-Forwarded-Proto`），统一回环地址校验并拒绝缺值的 `--port` 参数。
+- **数据一致性、CLI 状态栏与运行时健壮性**：
+  - SQLite 多进程账本（`trajectory-sqlite-ledger.mjs` / `trajectory-cache-store.mjs`）在本地写入时保留未读同行更新与已追加步骤，事务提交后再更新内存摘要，并在进程退出/端点清理判断待写状态时避免触发未加载库的冷启动全量读取。
+  - 用量聚合（`usage-aggregator.mjs`）优先采信已拉取的权威实时轨迹，避免 Undo 截断的步骤被旧缓存复活，同时保持不完整离线转录对更完整快照的兼容及外部独立会话统计。
+  - CLI 状态栏（`cli-statusline.mjs`）复用同会话匹配结果回退上下文占比，修复多会话并行时串用其他会话占比的问题。
+  - Sidecar Worker 监督器（`main.mjs`）为连续快速崩溃引入上限 10 秒的共用指数退避（冷却期返回可重试 `503`），正常响应/稳定运行自动重置，主动热更新保持即时切换；云端价格表同步在本地写盘失败时正确上报错误而非误报成功。
+- **价格表与代码库精简**：
+  - 同步 Carbon / Argon 12 月 1 日后默认计费标准（`pricing-catalog.json`）。
+  - 清理已移除历史功能（跨端迁移、订阅配额倒计时/胶囊、旧版选项选择器）残留的死代码、未用导出/翻译键/图标与废弃 CSS，合并设置保存与重置的重复副作用分发。
+
+### What's Changed
+- **Security Boundaries, Bridge Transport & Updater Reliability**:
+  - Updated bridge token verification (`window-bridge.mjs`) to compare UTF-8 byte lengths before `timingSafeEqual` and wrapped the bridge HTTP request handler in an exception boundary returning HTTP 500.
+  - Prevented ambiguous HTTP ↔ CDP replay on non-idempotent write endpoints (file export, file reveal, host relaunch, plugin update) and narrowed export/reveal fallback to `404`/`405`, while preserving seamless fallback for idempotent settings, cloud-sync, and cache-rebuild calls.
+  - Hardened Git updates (`plugin-updater.mjs`) to fast-forward the verified `fetchedSha`, roll back via `git reset --merge` if syntax verification fails, and pause drift restarts while updating; direct `standalone.mjs` launches now instruct manual restart while supervised workers and daemons continue hot-reloading.
+  - Scoped standalone query-token login (`standalone-server.mjs`) strictly to login pages with immediate redirect stripping, added `Secure` cookies for HTTPS / reverse-proxy requests (including multi-hop `X-Forwarded-Proto`), unified loopback checks (`http-helpers.mjs`), and rejected empty `--port` flags.
+- **Data Consistency, CLI Statusline & Runtime Robustness**:
+  - Updated the SQLite ledger (`trajectory-sqlite-ledger.mjs` / `trajectory-cache-store.mjs`) to preserve unread peer step edits and appended steps across local flushes, commit memory digests only after `COMMIT`, and avoid cold-loading SQLite during exit/cleanup pending-save checks.
+  - Updated usage aggregation (`usage-aggregator.mjs`) to treat fetched live trajectories as authoritative after Undo while still allowing partial offline transcript fallbacks to defer to fuller deep-stats snapshots and keeping external-only sessions counted.
+  - Fixed CLI statusline context percentage fallback (`cli-statusline.mjs`) to match the active target session before reading desktop snapshot percentages.
+  - Added shared exponential crash-loop backoff (120 ms up to 10 s, returning retryable `503` during cooldown) to `main.mjs` while keeping intentional hot-reloads immediate, and made cloud pricing sync surface local cache write failures instead of reporting false success.
+- **Pricing & Codebase Cleanup**:
+  - Updated default Carbon/Argon rates in `pricing-catalog.json` to post-December-1 pricing.
+  - Removed dead code, unused exports/i18n keys/icons, and obsolete CSS left over from removed legacy features, and deduplicated post-save/reset settings side effects.
+
 ## [1.2.6] - 2026-11
 
 ### 更新内容

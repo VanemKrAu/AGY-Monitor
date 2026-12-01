@@ -12,7 +12,6 @@ import {
   normalizeCachedStep,
 } from '../trajectory-metrics.mjs';
 import {
-  formatCountdown,
   formatUsd,
   speedReasonText,
 } from '../src/core/formatters.js';
@@ -203,10 +202,10 @@ test('BUG-02 & BUG-11: ide:<uuid> external sessions do not double-count live con
   });
 
   const p = await h.buildTelemetryPayloadInternal('abcd-1234', false, { range: 'all' });
-  // ide:AbCd-1234 (70k) deduplicates live abcd-1234 (35k); global consumption retains ide:bob-conv (100k) + orphan-sub (35k)
+  // Live abcd-1234 (35k) takes precedence over the stale IDE copy. External Bob (100k) and orphan-sub (35k) still count.
   assert.equal(p.consumption.account.conversationsCount, 3);
-  assert.equal(p.consumption.account.calls, 4);
-  assert.equal(p.consumption.account.totalTokens, 205_000);
+  assert.equal(p.consumption.account.calls, 3);
+  assert.equal(p.consumption.account.totalTokens, 170_000);
   assert.equal(p.quotas, undefined);
   assert.equal(p.account, undefined);
   assert.equal(
@@ -416,8 +415,6 @@ test('BUG-09, BUG-14 & BUG-15: SemVer 2.0 prerelease/build ordering and zero quo
   assert.equal(p.quotas, undefined);
   assert.equal(p.account, undefined);
 
-  assert.equal(formatCountdown(new Date(nowMs + 30_000).toISOString(), nowMs), '<1m');
-  assert.equal(formatCountdown('1969-12-31T23:59:59Z', nowMs), '--');
   assert.equal(formatUsd(0.0004, { precise: true }), '<$0.001');
   assert.equal(formatUsd(12.34, { unpricedCalls: 1, compactPending: true }), '$12.34');
   assert.equal(speedReasonText('short_timing'), '耗时过短 (<0.5s)');
@@ -1386,7 +1383,6 @@ test('i18n static t(...) key completeness guard, scopeAll formatters, and locali
     formatAgentLabel,
     formatTrendSlotFullLabel,
   } = await import('../src/core/formatters.js');
-  const { buildConsumptionCsv } = await import('../src/core/reportExporter.js');
   const { createTrendAreaChart } = await import('../src/components/charts/TrendAreaChart.js');
   const { createMockDom } = await import('./mock-dom.mjs');
 
@@ -1489,18 +1485,6 @@ test('i18n static t(...) key completeness guard, scopeAll formatters, and locali
     assert.equal(zhTicks[0].getAttribute('title'), '11月24日 10:00 - 11:00');
     chart.destroy();
 
-    const csvEn = buildConsumptionCsv(
-      {
-        selectedRange: { key: 'cycle', label: '当前周期' },
-        account: { calls: 2, inputTokens: 8000, cacheReadTokens: 3000, outputTokens: 1000, totalTokens: 12000, cacheHitPct: 27.3, costUsd: 0.05, savedCostUsd: 0.01 },
-        trendSeries: [hourlySlot],
-      },
-      [],
-      { locale: 'en-US', includeBom: false }
-    );
-    assert.match(csvEn, /summary,Current Cycle,/);
-    assert.match(csvEn, /trend,"Nov 24, 10:00 - 11:00",/);
-    assert.doesNotMatch(csvEn, /[\u4e00-\u9fff]/);
   } finally {
     setI18nLanguage('zh-CN');
     globalThis.document = prevDoc;

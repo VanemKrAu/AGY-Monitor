@@ -408,11 +408,6 @@
   margin-left: 3px;
 }
 
-.cell-value.accent-speed,
-.accent-speed {
-  color: var(--metric-speed);
-}
-
 .cell-value.accent-ok,
 .accent-ok,
 .cell-value.tone-good,

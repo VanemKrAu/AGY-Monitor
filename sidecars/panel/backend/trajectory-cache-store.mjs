@@ -150,7 +150,6 @@ export function createTrajectoryCacheStore({
   const hotLru = new Map();
   const dirtyUpserts = new Set();
   const dirtyRemovals = new Set();
-  let pendingEpochBump = false;
   let loadedOnce = false;
   let lastWalSyncCheckMs = 0;
 
@@ -339,7 +338,7 @@ export function createTrajectoryCacheStore({
     cancelFlushTimer();
 
     if (useSqlite && sqliteLedger) {
-      if (dirtyUpserts.size === 0 && dirtyRemovals.size === 0 && !pendingEpochBump) {
+      if (dirtyUpserts.size === 0 && dirtyRemovals.size === 0) {
         state.needsSave = false;
         return true;
       }
@@ -353,17 +352,11 @@ export function createTrajectoryCacheStore({
       }
       const removals = Array.from(dirtyRemovals);
       try {
-        sqliteLedger.flushDeltaBatch({
-          upserts,
-          removals,
-          bumpEpoch: pendingEpochBump,
-        });
+        sqliteLedger.flushDeltaBatch({ upserts, removals });
         dirtyUpserts.clear();
         dirtyRemovals.clear();
-        pendingEpochBump = false;
         state.needsSave = false;
         state.lastSavedAtMs = Date.now();
-        lastWalSyncCheckMs = state.lastSavedAtMs;
         evictOverflowHotSessions();
         return true;
       } catch (err) {
@@ -519,7 +512,6 @@ export function createTrajectoryCacheStore({
     for (const { cascadeId } of archivedUpserts) {
       dirtyUpserts.delete(cascadeId.toLowerCase());
     }
-    pendingEpochBump = false;
     state.needsSave = false;
     state.lastSavedAtMs = 0;
     return true;
@@ -632,8 +624,7 @@ export function createTrajectoryCacheStore({
       }
     },
     hasPendingTrajectoryCacheSave() {
-      ensureLoaded();
-      return state.needsSave;
+      return Boolean(loadedOnce && state.needsSave);
     },
     persistTrajectoryCacheIfNeeded,
     flushTrajectoryCacheNow,

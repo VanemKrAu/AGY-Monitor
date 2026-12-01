@@ -28,22 +28,9 @@ import {
   resolveSettingsUiTheme,
 } from '../core/appearance.js';
 import {
-  CLI_STATUSLINE_PRESETS,
-  DEFAULT_CLI_STATUSLINE_SLOTS,
-  DEFAULT_CONTEXT_AGENT_MODE,
   DEFAULT_HOVER_MODULES,
-  DEFAULT_OVERVIEW_METRICS,
   DEFAULT_OVERVIEW_MODULES,
-  DEFAULT_POPOVER_WIDTH,
-  DEFAULT_STEP_TABLE_COLUMNS,
   DEFAULT_STEP_TOKEN_COMBO_FORMAT,
-  DEFAULT_TOPBAR_SLOTS,
-  MAX_POPOVER_WIDTH,
-  MIN_POPOVER_WIDTH,
-  OVERVIEW_METRIC_KEYS,
-  OVERVIEW_MODULE_KEYS,
-  STEP_TABLE_COLUMN_KEYS,
-  TOPBAR_SLOT_KEYS,
   normalizeCliStatusLineSlots,
   normalizeContextAgentMode,
   normalizeHoverModules,
@@ -59,7 +46,6 @@ import {
   normalizeTopbarCapsuleSlots,
   normalizeWindowMountMode,
   parseStepTokenComboSegments,
-  resolveEffectiveCliStatusLineSlots,
 } from '../../shared/settings-normalization.mjs';
 import {
   LOCAL_ENDPOINT_ID,
@@ -432,22 +418,9 @@ function reconcileIncomingTelemetrySettings(payload, reqSettingsRev) {
   return merged ? { ...payload, settings: merged } : payload;
 }
 
-export const CLIENT_TOPBAR_SLOT_KEYS = TOPBAR_SLOT_KEYS;
-export const DEFAULT_CLIENT_TOPBAR_SLOTS = DEFAULT_TOPBAR_SLOTS;
-export const DEFAULT_CLIENT_CONTEXT_AGENT_MODE = DEFAULT_CONTEXT_AGENT_MODE;
-export const CLIENT_CLI_STATUSLINE_PRESETS = CLI_STATUSLINE_PRESETS;
-export const DEFAULT_CLIENT_CLI_STATUSLINE_SLOTS = DEFAULT_CLI_STATUSLINE_SLOTS;
-export const CLIENT_OVERVIEW_MODULE_KEYS = OVERVIEW_MODULE_KEYS;
 export const DEFAULT_CLIENT_OVERVIEW_MODULES = DEFAULT_OVERVIEW_MODULES;
 export const DEFAULT_CLIENT_HOVER_MODULES = DEFAULT_HOVER_MODULES;
-export const CLIENT_OVERVIEW_METRIC_KEYS = OVERVIEW_METRIC_KEYS;
-export const DEFAULT_CLIENT_OVERVIEW_METRICS = DEFAULT_OVERVIEW_METRICS;
-export const CLIENT_STEP_COLUMN_KEYS = STEP_TABLE_COLUMN_KEYS;
-export const DEFAULT_CLIENT_STEP_COLUMNS = DEFAULT_STEP_TABLE_COLUMNS;
 export const DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT = DEFAULT_STEP_TOKEN_COMBO_FORMAT;
-export const MIN_CLIENT_POPOVER_WIDTH = MIN_POPOVER_WIDTH;
-export const MAX_CLIENT_POPOVER_WIDTH = MAX_POPOVER_WIDTH;
-export const DEFAULT_CLIENT_POPOVER_WIDTH = DEFAULT_POPOVER_WIDTH;
 
 export const parseClientStepTokenComboSegments = parseStepTokenComboSegments;
 export const normalizeClientStepTokenComboFormat = normalizeStepTokenComboFormat;
@@ -483,7 +456,6 @@ export function resolveOverlayCtxInspectorAgentId(telemetry, ctxInspectorAgentId
   }
   return ctxInspectorAgentId || 'auto';
 }
-export const resolveEffectiveClientCliStatusLineSlots = resolveEffectiveCliStatusLineSlots;
 export const normalizeClientHoverModules = normalizeHoverModules;
 export const normalizeClientOverviewModules = normalizeOverviewModules;
 export const normalizeClientOverviewMetrics = normalizeOverviewMetrics;
@@ -1945,24 +1917,6 @@ export async function triggerBridgeHostRelaunch() {
       body: { __bridgeAction: 'relaunch' },
     });
   }
-}
-
-export async function triggerCliStatusLineAction(action) {
-  const res = await callSidecarApi('/api/settings', {
-    method: 'POST',
-    body: { __cliStatusLineAction: String(action || 'force_install') },
-  });
-  const cur = telemetryStore.getState().telemetry;
-  if (cur && res && typeof res === 'object') {
-    const nextTelemetry = {
-      ...cur,
-      ...(res.cliStatusLine ? { cliStatusLine: res.cliStatusLine } : {}),
-      ...(res.settings ? { settings: { ...cur.settings, ...res.settings } } : {}),
-    };
-    telemetryStore.setState({ telemetry: nextTelemetry });
-  }
-  void fetchTelemetry({ force: true }).catch(() => {});
-  return res;
 }
 
 export async function triggerPluginUpdate() {

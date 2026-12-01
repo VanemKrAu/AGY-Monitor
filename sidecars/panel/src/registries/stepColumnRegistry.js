@@ -22,15 +22,11 @@ import {
 import { t } from '../i18n/index.js';
 import {
   DEFAULT_STEP_TABLE_COLUMNS,
-  DEFAULT_STEP_TOKEN_COMBO_FORMAT,
-  STEP_TABLE_COLUMN_KEYS,
   normalizeStepTokenComboFormat,
   parseStepTokenComboSegments,
 } from '../../shared/settings-normalization.mjs';
 
-export const STEP_COLUMN_KEYS = STEP_TABLE_COLUMN_KEYS;
 export const DEFAULT_STEP_COLUMN_KEYS = DEFAULT_STEP_TABLE_COLUMNS;
-const DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT = DEFAULT_STEP_TOKEN_COMBO_FORMAT;
 const normalizeClientStepTokenComboFormat = normalizeStepTokenComboFormat;
 const parseClientStepTokenComboSegments = parseStepTokenComboSegments;
 
@@ -557,16 +553,6 @@ export const STEP_COLUMN_REGISTRY = Object.freeze({
     },
   },
 });
-
-export function getStepColumnOptions(
-  stepTokenComboFormat = DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT
-) {
-  const ctx = { stepTokenComboFormat };
-  return STEP_COLUMN_KEYS.map((key) => ({
-    value: key,
-    label: STEP_COLUMN_REGISTRY[key].optLabel(ctx),
-  }));
-}
 
 /**
  * 按指定列对步骤数组进行稳定排序（空值/不可用测速值始终置底）。

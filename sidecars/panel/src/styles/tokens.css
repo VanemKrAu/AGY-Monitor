@@ -31,7 +31,6 @@
   --surface-subtle: color-mix(in srgb, var(--surface-panel) 97%, var(--text-primary) 3%);
   --surface-track: color-mix(in srgb, var(--border-hairline) 42%, var(--surface-panel));
   --surface-hover: color-mix(in srgb, var(--accent-primary) 6%, var(--surface-panel));
-  --surface-active: color-mix(in srgb, var(--accent-primary) 12%, var(--surface-panel));
 
   /* Crisp 1px Hairline Borders */
   --border-hairline: color-mix(
@@ -118,7 +117,6 @@
   --lg-accent: var(--user-accent-primary, #007aff);
   --lg-accent-soft: color-mix(in srgb, var(--lg-accent) 12%, transparent);
   --lg-accent-ring: color-mix(in srgb, var(--lg-accent) 30%, transparent);
-  --lg-indigo: #5856d6;
   --lg-purple: #af52de;
   --lg-teal: #32ade6;
   --lg-teal-text: #0e8ec7;
@@ -187,7 +185,6 @@
   --lg-row-hover: rgba(17, 17, 19, 0.042);
   --lg-row-stripe: rgba(17, 17, 19, 0.018);
   --lg-dot-idle: rgba(17, 17, 19, 0.075);
-  --lg-dot-hover-col: rgba(0, 122, 255, 0.085);
   --lg-subcard-bg: rgba(255, 255, 255, 0.34);
   --lg-subcard-hover: rgba(255, 255, 255, 0.52);
   --lg-shadow-card:
@@ -270,7 +267,6 @@
   --lg-accent: var(--user-accent-primary, #0a84ff);
   --lg-accent-soft: color-mix(in srgb, var(--lg-accent) 22%, transparent);
   --lg-accent-ring: color-mix(in srgb, var(--lg-accent) 44%, transparent);
-  --lg-indigo: #5e5ce6;
   --lg-purple: #bf5af2;
   --lg-teal: #40c8e0;
   --lg-teal-text: #40c8e0;
@@ -339,7 +335,6 @@
   --lg-row-hover: rgba(255, 255, 255, 0.065);
   --lg-row-stripe: rgba(255, 255, 255, 0.025);
   --lg-dot-idle: rgba(255, 255, 255, 0.088);
-  --lg-dot-hover-col: rgba(10, 132, 255, 0.16);
   --lg-subcard-bg: rgba(255, 255, 255, 0.045);
   --lg-subcard-hover: rgba(255, 255, 255, 0.08);
   --lg-shadow-card:

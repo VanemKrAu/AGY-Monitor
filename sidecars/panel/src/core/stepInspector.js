@@ -1,25 +1,13 @@
 /**
- * @fileoverview 步骤搜索筛选、快捷诊断统计、耗时瀑布计算及单步诊断 Markdown 导出纯函数模块 (`stepInspector.js`)。
+ * @fileoverview 步骤搜索筛选、快捷诊断统计、耗时瀑布计算与剪贴板工具 (`stepInspector.js`)。
  * 保持零 DOM 耦合和单遍 O(N) 高性能，供 `StepsDetailView` 及单元测试直接复用。
  */
 
 import { classifyTtftTier } from '../../shared/telemetry-display-rules.mjs';
-import {
-  formatAnomalyKindLabel,
-  formatCompactDateTime,
-  formatMetric,
-  formatPctNumber,
-  formatSpeedMetric,
-  formatTimingDetailSec,
-  formatTokensPrecise,
-  formatUsd,
-  resolveModelDisplayInfo,
-  speedReasonText,
-} from './formatters.js';
+import { resolveModelDisplayInfo } from './formatters.js';
 
 export const STEP_LOW_CACHE_MIN_PROMPT_TOKENS = 2000;
 export const STEP_LOW_CACHE_MAX_PCT = 50;
-export const STEP_SLOW_TTFT_MIN_SEC = 30;
 
 /**
  * 同 `StepTableWidget` 保持一致的单步稳定选择键。
@@ -177,42 +165,6 @@ export function filterStepsBySearchAndChip(
 }
 
 /**
- * 在同代理步骤集合中定位目标步骤之前最近一步的上下文 Token 数，用于展示单步上下文增量。
- *
- * @param {Array<object>} allSteps
- * @param {object|null|undefined} targetStep
- * @returns {number|null}
- */
-export function findPrevAgentContextTokens(allSteps, targetStep) {
-  if (!Array.isArray(allSteps) || !targetStep || targetStep.stepIndex == null) return null;
-  const targetIdx = Number(targetStep.stepIndex);
-  const targetAgent = targetStep.agentId || 'main';
-  if (!Number.isFinite(targetIdx)) return null;
-
-  let bestIdx = -Infinity;
-  let bestCtx = null;
-  for (let i = 0; i < allSteps.length; i += 1) {
-    const st = allSteps[i];
-    if (!st) continue;
-    if ((st.agentId || 'main') !== targetAgent) continue;
-    const idx = Number(st.stepIndex);
-    if (Number.isFinite(idx) && idx < targetIdx && idx > bestIdx) {
-      const ctxVal = Number(
-        st.contextTokens ||
-          Number(st.inputTokens || 0) +
-            Number(st.cacheReadTokens || 0) +
-            Number(st.outputTokens || 0)
-      );
-      if (ctxVal > 0) {
-        bestIdx = idx;
-        bestCtx = ctxVal;
-      }
-    }
-  }
-  return bestCtx;
-}
-
-/**
  * 计算单步耗时瀑布分段比例（TTFT 首字等待 / 流式输出 / 工具及尾部阶段）。
  *
  * @param {object|null|undefined} st
@@ -260,58 +212,6 @@ export function computeStepTimingWaterfall(st) {
     streamPct,
     otherPct,
   };
-}
-
-/**
- * 生成结构化的单步诊断 Markdown 文本，便于直接复制到工单、讨论或性能复盘中。
- *
- * @param {object} st
- * @param {{ prevContextTokens?: number|null, displaySettings?: object }} [opts]
- * @returns {string}
- */
-export function buildStepDiagnosticMarkdown(
-  st,
-  { prevContextTokens = null, displaySettings = {} } = {}
-) {
-  if (!st || typeof st !== 'object') return '';
-  const modelInfo = resolveModelDisplayInfo(st, displaySettings);
-  const timeStr = st.createdAtMs ? formatCompactDateTime(st.createdAtMs) : '—';
-  const promptTok = Number(st.inputTokens || 0) + Number(st.cacheReadTokens || 0);
-  const cachePct =
-    st.cacheHitPct != null && Number.isFinite(Number(st.cacheHitPct))
-      ? formatPctNumber(st.cacheHitPct, { withSymbol: true })
-      : promptTok > 0
-        ? formatPctNumber((Number(st.cacheReadTokens || 0) / promptTok) * 100, {
-            withSymbol: true,
-          })
-        : '0%';
-  const ctxTok = Number(st.contextTokens || promptTok + Number(st.outputTokens || 0));
-  const ctxDelta =
-    prevContextTokens != null && ctxTok > 0
-      ? ` (${ctxTok >= prevContextTokens ? '+' : '-'}${formatTokensPrecise(Math.abs(ctxTok - prevContextTokens))})`
-      : '';
-  const wf = computeStepTimingWaterfall(st);
-  const lines = [
-    `### Step #${st.stepIndex ?? '—'} · ${modelInfo.text}${st.isCompactionStep ? ' [Compaction]' : ''}`,
-    `- **Time**: ${timeStr}`,
-    ...(modelInfo.title && modelInfo.title !== modelInfo.text
-      ? [`- **Model ID**: \`${modelInfo.title}\``]
-      : []),
-    `- **Speed / Timing**: ${formatSpeedMetric(st.tokPerSec, ' tok/s')} | TTFT ${formatMetric(st.ttftSec, 's')} | Total ${wf ? formatTimingDetailSec(wf.totalSec) : '—'}${st.selectedSpeedReason ? ` (${speedReasonText(st.selectedSpeedReason) || st.selectedSpeedReason})` : ''}`,
-    `- **Tokens**: Input ${formatTokensPrecise(st.inputTokens || 0)} | Cache ${formatTokensPrecise(st.cacheReadTokens || 0)} (${cachePct}) | Output ${formatTokensPrecise(st.outputTokens || 0)} (Think ${formatTokensPrecise(st.thinkingTokens || 0)} / Reply ${formatTokensPrecise(st.responseTokens || 0)})`,
-    `- **Context / Cost**: ${formatTokensPrecise(ctxTok)}${ctxDelta} | ${formatUsd(st.costUsd, { precise: true })}`,
-  ];
-  if (st.anomaly && Number(st.anomaly.count) > 0) {
-    const kinds = Object.entries(st.anomaly.kinds || {})
-      .map(([k, v]) => `${formatAnomalyKindLabel(k)}×${v}`)
-      .join(', ');
-    lines.push(`- **Anomalies (${st.anomaly.count})**: ${kinds || st.anomaly.primaryKind || 'error'}`);
-  }
-  const promptText = String(st.turnPrompt || st.rootTurnPrompt || '').trim();
-  if (promptText) {
-    lines.push('', '> ' + promptText.replace(/\r?\n/g, '\n> '));
-  }
-  return lines.join('\n');
 }
 
 /**

@@ -28,12 +28,35 @@ const isTestHarnessEnv =
 
 let activeWorker = null;
 let workerSwapPromise = null;
+const WORKER_RESTART_BASE_MS = 120;
+const WORKER_RESTART_MAX_MS = 10_000;
+const WORKER_STABLE_UPTIME_MS = 30_000;
+let workerRestartDelayMs = WORKER_RESTART_BASE_MS;
+let workerRestartTimer = null;
 let rpcSeq = 0;
 const pendingWorkerRpcs = new Map();
 
+function scheduleWorkerRestart() {
+  if (workerRestartTimer) return;
+  const delayMs = workerRestartDelayMs;
+  workerRestartDelayMs = Math.min(delayMs * 2, WORKER_RESTART_MAX_MS);
+  workerRestartTimer = setTimeout(() => {
+    workerRestartTimer = null;
+    void ensureActiveWorker();
+  }, delayMs);
+  workerRestartTimer.unref?.();
+}
+
 function createBackendWorkerInstance() {
   const workerUrl = new URL('./backend/sidecar-worker.mjs', import.meta.url);
-  const worker = new Worker(workerUrl);
+  let worker;
+  try {
+    worker = new Worker(workerUrl);
+  } catch {
+    scheduleWorkerRestart();
+    return null;
+  }
+  const startedAtMs = Date.now();
 
   worker.on('message', (msg) => {
     if (!msg || typeof msg !== 'object') return;
@@ -45,9 +68,13 @@ function createBackendWorkerInstance() {
     }
     if (msg.type === 'api_result' || msg.type === 'shutdown_ack') {
       const pending = pendingWorkerRpcs.get(msg.id);
-      if (!pending) return;
+      if (pending?.worker !== worker) return;
       pendingWorkerRpcs.delete(msg.id);
       clearTimeout(pending.timer);
+      if (worker === activeWorker && msg.type === 'api_result' && msg.ok &&
+          msg.response?.status >= 200 && msg.response.status < 300) {
+        workerRestartDelayMs = WORKER_RESTART_BASE_MS;
+      }
       if (msg.type === 'shutdown_ack' || msg.ok) {
         pending.resolve(msg.response ?? true);
       } else {
@@ -67,11 +94,10 @@ function createBackendWorkerInstance() {
     if (activeWorker === worker) {
       activeWorker = null;
       if (!workerSwapPromise) {
-        setTimeout(() => {
-          if (!activeWorker && !workerSwapPromise) {
-            activeWorker = createBackendWorkerInstance();
-          }
-        }, 120).unref?.();
+        if (Date.now() - startedAtMs >= WORKER_STABLE_UPTIME_MS) {
+          workerRestartDelayMs = WORKER_RESTART_BASE_MS;
+        }
+        scheduleWorkerRestart();
       }
     }
   });
@@ -118,6 +144,9 @@ async function stopWorkerGracefully(worker) {
 
 function reloadBackendWorker() {
   if (workerSwapPromise) return workerSwapPromise;
+  clearTimeout(workerRestartTimer);
+  workerRestartTimer = null;
+  workerRestartDelayMs = WORKER_RESTART_BASE_MS;
   workerSwapPromise = (async () => {
     const prev = activeWorker;
     activeWorker = null;
@@ -134,7 +163,7 @@ async function ensureActiveWorker() {
   if (workerSwapPromise) {
     return workerSwapPromise;
   }
-  if (!activeWorker) {
+  if (!activeWorker && !workerRestartTimer) {
     activeWorker = createBackendWorkerInstance();
   }
   return activeWorker;
@@ -156,13 +185,23 @@ async function forwardApiCall(pathname, method, data) {
     return mod.dispatchBridgeApiRequest(pathname, method, data);
   }
   const upperMethod = String(method || 'GET').toUpperCase();
-  try {
+  async function callWorker() {
     const worker = await ensureActiveWorker();
-    return await sendWorkerMessage(worker, { type: 'api', pathname, method: upperMethod, data });
+    if (!worker) {
+      return {
+        status: 503,
+        contentType: 'application/json',
+        headers: { 'Cache-Control': 'no-store' },
+        body: JSON.stringify({ error: 'Backend worker is restarting', retryable: true }),
+      };
+    }
+    return sendWorkerMessage(worker, { type: 'api', pathname, method: upperMethod, data });
+  }
+  try {
+    return await callWorker();
   } catch (err) {
     if (upperMethod === 'GET') {
-      const retryWorker = await ensureActiveWorker();
-      return sendWorkerMessage(retryWorker, { type: 'api', pathname, method: upperMethod, data });
+      return callWorker();
     }
     throw err;
   }
@@ -246,6 +285,8 @@ if (isTestHarnessEnv) {
   async function handleProcessExitSignal(exitCode = 0) {
     if (processStopping) return;
     processStopping = true;
+    clearTimeout(workerRestartTimer);
+    workerRestartTimer = null;
     const forceTimer = setTimeout(() => process.exit(exitCode), 1800);
     forceTimer.unref?.();
     try {

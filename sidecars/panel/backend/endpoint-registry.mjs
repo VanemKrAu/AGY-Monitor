@@ -416,10 +416,6 @@ export function pruneStaleRemoteEndpoints(activeRemoteWsUrls, ttlMs = ENDPOINT_S
   }
 }
 
-export function listRegisteredRemoteEndpoints() {
-  return Array.from(remoteEndpointRegistry.values());
-}
-
 export function clearRemoteEndpointRegistry() {
   for (const ep of remoteEndpointRegistry.values()) {
     ep.store.cancelFlushTimer();

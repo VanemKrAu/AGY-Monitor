@@ -5,13 +5,10 @@
  * live reordering, and clean instance disposal.
  */
 
-import { OVERVIEW_MODULE_KEYS } from '../../shared/settings-normalization.mjs';
 import { ContextWindowWidget } from '../components/widgets/ContextWindowWidget.js';
 import { LiveActivityWidget } from '../components/widgets/LiveActivityWidget.js';
 import { MetricMatrixWidget } from '../components/widgets/MetricMatrixWidget.js';
-import { t } from '../i18n/index.js';
 
-export const OVERVIEW_WIDGET_KEYS = OVERVIEW_MODULE_KEYS;
 
 export const OVERVIEW_WIDGET_REGISTRY = Object.freeze({
   metrics: {
@@ -44,13 +41,6 @@ export const OVERVIEW_WIDGET_REGISTRY = Object.freeze({
       }),
   },
 });
-
-export function getOverviewModuleOptions() {
-  return OVERVIEW_WIDGET_KEYS.map((key) => ({
-    value: key,
-    label: t(`module.${key}`),
-  }));
-}
 
 /**
  * Create a dynamic container host that mounts, reorders, updates, and disposes

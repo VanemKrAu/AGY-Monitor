@@ -477,9 +477,18 @@ function collectUsageEntriesToAggregate(familySet, endpoint = null) {
 
   for (const [cidLower, entry] of allLiveByLower.entries()) {
     const extMatch = externalByCid.get(cidLower);
-    if (extMatch && (extMatch.steps?.length || 0) > (entry?.steps?.length || 0)) {
+    // A fetched trajectory (RPC or SQLite) is authoritative even when Undo removes steps;
+    // partial offline transcript fallbacks still defer to a fuller external deep-stats snapshot.
+    const isPartialOfflineFallback = Boolean(
+      entry.offlineTranscriptFallback && !entry.offlineSqliteTelemetry
+    );
+    const hasAuthoritativeLive =
+      !isPartialOfflineFallback &&
+      (entry.steps?.length > 0 || entry.contextLimitTelemetry === true);
+    if (!hasAuthoritativeLive && (extMatch?.steps?.length || 0) > (entry.steps?.length || 0)) {
       continue;
     }
+    externalByCid.delete(cidLower);
     const groupCascadeId = String(
       entry?.rootConversationId || entry?.parentConversationId || cidLower
     ).toLowerCase();
@@ -502,9 +511,6 @@ function collectUsageEntriesToAggregate(familySet, endpoint = null) {
 
   for (const [extCidLower, ext] of externalByCid.entries()) {
     const liveEntry = allLiveByLower.get(extCidLower);
-    if (liveEntry && (liveEntry.steps?.length || 0) >= (ext.steps?.length || 0)) {
-      continue;
-    }
     allEntriesToAggregate.push({
       cascadeId: extCidLower,
       title: String(ext.title || liveEntry?.title || '').trim(),

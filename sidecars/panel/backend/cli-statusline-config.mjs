@@ -33,7 +33,6 @@ import {
   formatCompactTokens,
 } from '../shared/telemetry-display-rules.mjs';
 
-export const CLI_STATUSLINE_GAUGE_STYLES = Object.freeze(['pill', 'bar', 'compact']);
 
 /**
  * 归一化 CLI 进度指示器样式（`pill` 底色胶囊 / `bar` 透明盲文条 / `compact` 极简纯文本）。
@@ -69,13 +68,11 @@ const SGR_FG_MODE_VIOLET = '\x1b[38;2;192;132;252m';
 // 底色胶囊专用 24-bit 背景和前景对比色（深灰暗轨 + 四档低刺眼饱和填充底色 + 亮白数字）
 const SGR_BG_PILL_TRACK = '\x1b[48;2;36;40;50m';
 const SGR_BG_PILL_BLUE = '\x1b[48;2;36;72;128m';
-const SGR_BG_PILL_GREEN = '\x1b[48;2;24;96;68m';
 const SGR_BG_PILL_WARN = '\x1b[48;2;116;84;22m';
 const SGR_BG_PILL_DANGER = '\x1b[48;2;124;42;48m';
 const SGR_FG_PILL_LABEL_TRACK = '\x1b[38;2;176;186;202m';
 const SGR_FG_PILL_VAL_TRACK = `${SGR_BOLD}\x1b[38;2;238;242;248m`;
 const SGR_FG_PILL_LABEL_BLUE = '\x1b[38;2;216;230;250m';
-const SGR_FG_PILL_LABEL_GREEN = '\x1b[38;2;210;244;228m';
 const SGR_FG_PILL_LABEL_WARN = '\x1b[38;2;254;240;199m';
 const SGR_FG_PILL_LABEL_DANGER = '\x1b[38;2;254;222;224m';
 const SGR_FG_PILL_VAL_FILLED = `${SGR_BOLD}\x1b[38;2;248;250;252m`;

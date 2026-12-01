@@ -529,8 +529,7 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
   color: var(--lg-green-text);
 }
 
-[data-ui-theme="liquid-glass"] .telemetry-matrix .cell-value.tone-info,
-[data-ui-theme="liquid-glass"] .telemetry-matrix .cell-value.accent-speed {
+[data-ui-theme="liquid-glass"] .telemetry-matrix .cell-value.tone-info {
   color: var(--lg-teal-text);
 }
 
@@ -1002,8 +1001,7 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
 }
 
 [data-ui-theme="liquid-glass"] .trend-tip-tokens,
-[data-ui-theme="liquid-glass"] .trend-tip-cost,
-[data-ui-theme="liquid-glass"] .cons-pop-cost {
+[data-ui-theme="liquid-glass"] .trend-tip-cost {
   color: var(--lg-ink-1);
 }
 

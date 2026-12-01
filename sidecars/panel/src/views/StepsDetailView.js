@@ -780,7 +780,6 @@ export const StepsDetailView = defineComponent({
         orchestratorIdMode: slice.orchestratorIdMode,
       };
 
-      const showAgentPrefix = isMergedMultiAgents;
 
       const availableModelKeys = new Set();
       const perModelOptions = [];

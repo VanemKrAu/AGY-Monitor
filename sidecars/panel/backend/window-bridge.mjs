@@ -1090,7 +1090,9 @@ function verifyBridgeToken(actual, expected, timingSafeEqualFn = null) {
   if (typeof actual !== 'string' || typeof expected !== 'string' || !expected) return false;
   if (actual.length !== expected.length) return false;
   if (typeof timingSafeEqualFn === 'function') {
-    return timingSafeEqualFn(Buffer.from(actual, 'utf8'), Buffer.from(expected, 'utf8'));
+    const actualBytes = Buffer.from(actual, 'utf8');
+    const expectedBytes = Buffer.from(expected, 'utf8');
+    return actualBytes.length === expectedBytes.length && timingSafeEqualFn(actualBytes, expectedBytes);
   }
   let diff = 0;
   for (let i = 0; i < expected.length; i++) {
@@ -1350,183 +1352,155 @@ export function createWindowBridgeController(options) {
           : crypto.randomBytes(32).toString('hex');
       }
 
-      const srv = http.createServer((req, res) => {
-        // 注意：主窗口为 https://127.0.0.1，桥接为 http://127.0.0.1，跨协议请求在 Chromium 中必然携带
-        // Sec-Fetch-Site: cross-site；此处通过严格 Origin 白名单 + Host 校验 + 256-bit 随机令牌保障回环安全。
-        const origin = String(req.headers.origin || '').trim();
-        if (!isAllowedBridgeOrigin(origin) && !allowedDynamicOrigins.has(origin)) {
-          res.writeHead(403, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'Forbidden origin' }));
-          return;
-        }
-
-        const hostHeader = String(req.headers.host || '').trim().toLowerCase();
-        if (
-          hostHeader &&
-          hostHeader !== `127.0.0.1:${bridgePort}` &&
-          hostHeader !== `localhost:${bridgePort}` &&
-          hostHeader !== `[::1]:${bridgePort}`
-        ) {
-          res.writeHead(403, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'Forbidden host' }));
-          return;
-        }
-
-        applyCorsHeaders(res, origin);
-
-        const method = String(req.method || 'GET').toUpperCase();
-        if (method === 'OPTIONS') {
-          res.writeHead(204);
-          res.end();
-          return;
-        }
-
-        let parsedUrl;
+      const srv = http.createServer(async (req, res) => {
         try {
-          parsedUrl = new URL(req.url || '/', `http://127.0.0.1:${bridgePort}`);
-        } catch {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'Malformed URL' }));
-          return;
-        }
-
-        if (!ALLOWED_BRIDGE_PATHS.has(parsedUrl.pathname)) {
-          res.writeHead(404, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'Not found' }));
-          return;
-        }
-
-        const headerToken = String(req.headers['x-usage-monitor-token'] || '');
-        if (!verifyBridgeToken(headerToken, bridgeToken, crypto.timingSafeEqual)) {
-          res.writeHead(403, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'Invalid bridge token' }));
-          return;
-        }
-
-        const headerEndpointRaw = String(
-          req.headers[WINDOW_BRIDGE_ENDPOINT_HEADER.toLowerCase()] || ''
-        ).trim();
-        const queryEndpointRaw = String(parsedUrl.searchParams.get('endpointId') || '').trim();
-        const requestedEndpointRaw = headerEndpointRaw || queryEndpointRaw;
-        const normalizedReqEndpoint = requestedEndpointRaw
-          ? normalizeEndpointId(requestedEndpointRaw)
-          : LOCAL_ENDPOINT_ID;
-        if (normalizedReqEndpoint === null) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'Invalid endpointId' }));
-          return;
-        }
-
-        if (method === 'GET') {
-          const queryData = Object.fromEntries(parsedUrl.searchParams.entries());
-          Promise.resolve(invokeApiHandler(parsedUrl.pathname, 'GET', queryData, normalizedReqEndpoint))
-            .then((out) => {
-              const hdrs = {
-                'Content-Type': out.contentType || 'application/json',
-                ...(out.headers || {}),
-              };
-              res.writeHead(out.status || 200, hdrs);
-              res.end(out.body);
-            })
-            .catch((err) => {
-              if (!res.headersSent) {
-                res.writeHead(500, { 'Content-Type': 'application/json' });
-              }
-              res.end(
-                JSON.stringify({
-                  error: 'Internal bridge error',
-                  detail: String(err?.message || err || ''),
-                })
-              );
-            });
-          return;
-        }
-
-        if (method !== 'POST') {
-          res.writeHead(405, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'Method not allowed' }));
-          return;
-        }
-
-        let maxBodyBytes =
-          parsedUrl.pathname === '/api/export-file'
-            ? BRIDGE_MAX_EXPORT_BODY_BYTES
-            : BRIDGE_MAX_BODY_BYTES;
-        const chunks = [];
-        let totalBytes = 0;
-        let aborted = false;
-        let checkedSettingsExportPrefix = false;
-        req.on('data', (chunk) => {
-          const nextTotal = totalBytes + chunk.length;
-          if (
-            nextTotal > maxBodyBytes &&
-            !checkedSettingsExportPrefix &&
-            parsedUrl.pathname === '/api/settings' &&
-            nextTotal <= BRIDGE_MAX_EXPORT_BODY_BYTES
-          ) {
-            checkedSettingsExportPrefix = true;
-            const sampleParts = chunks.length > 0 ? [...chunks, chunk] : [chunk];
-            const headBuf = Buffer.concat(sampleParts, Math.min(nextTotal, 512));
-            const headStr = headBuf.toString('utf8').trimStart();
-            if (/^\{\s*"__exportFileAction"\s*:\s*"(?:save|reveal)"/.test(headStr)) {
-              maxBodyBytes = BRIDGE_MAX_EXPORT_BODY_BYTES;
-            }
-          }
-          totalBytes = nextTotal;
-          if (totalBytes > maxBodyBytes) {
-            aborted = true;
-            chunks.length = 0;
-            res.writeHead(413, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: 'Payload too large' }));
-            req.destroy();
+          // 注意：主窗口为 https://127.0.0.1，桥接为 http://127.0.0.1，跨协议请求在 Chromium 中必然携带
+          // Sec-Fetch-Site: cross-site；此处通过严格 Origin 白名单 + Host 校验 + 256-bit 随机令牌保障回环安全。
+          const origin = String(req.headers.origin || '').trim();
+          if (!isAllowedBridgeOrigin(origin) && !allowedDynamicOrigins.has(origin)) {
+            res.writeHead(403, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Forbidden origin' }));
             return;
           }
-          chunks.push(chunk);
-        });
-        req.on('end', () => {
-          if (aborted) return;
-          let bodyObj = {};
+
+          const hostHeader = String(req.headers.host || '').trim().toLowerCase();
+          if (
+            hostHeader &&
+            hostHeader !== `127.0.0.1:${bridgePort}` &&
+            hostHeader !== `localhost:${bridgePort}` &&
+            hostHeader !== `[::1]:${bridgePort}`
+          ) {
+            res.writeHead(403, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Forbidden host' }));
+            return;
+          }
+
+          applyCorsHeaders(res, origin);
+
+          const method = String(req.method || 'GET').toUpperCase();
+          if (method === 'OPTIONS') {
+            res.writeHead(204);
+            res.end();
+            return;
+          }
+
+          let parsedUrl;
           try {
-            const raw = Buffer.concat(chunks).toString('utf8').trim();
-            bodyObj = raw ? JSON.parse(raw) : {};
+            parsedUrl = new URL(req.url || '/', `http://127.0.0.1:${bridgePort}`);
           } catch {
             res.writeHead(400, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: 'Invalid JSON body' }));
+            res.end(JSON.stringify({ error: 'Malformed URL' }));
             return;
           }
-          if (
-            totalBytes > BRIDGE_MAX_BODY_BYTES &&
-            parsedUrl.pathname === '/api/settings' &&
-            (!bodyObj ||
-              typeof bodyObj !== 'object' ||
-              Array.isArray(bodyObj) ||
-              typeof bodyObj.__exportFileAction !== 'string')
-          ) {
-            res.writeHead(413, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: 'Payload too large' }));
+
+          if (!ALLOWED_BRIDGE_PATHS.has(parsedUrl.pathname)) {
+            res.writeHead(404, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Not found' }));
             return;
           }
-          Promise.resolve(invokeApiHandler(parsedUrl.pathname, 'POST', bodyObj, normalizedReqEndpoint))
-            .then((out) => {
-              const hdrs = {
-                'Content-Type': out.contentType || 'application/json',
-                ...(out.headers || {}),
-              };
-              res.writeHead(out.status || 200, hdrs);
-              res.end(out.body);
-            })
-            .catch((err) => {
-              if (!res.headersSent) {
-                res.writeHead(500, { 'Content-Type': 'application/json' });
+
+          const headerToken = String(req.headers['x-usage-monitor-token'] || '');
+          if (!verifyBridgeToken(headerToken, bridgeToken, crypto.timingSafeEqual)) {
+            res.writeHead(403, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Invalid bridge token' }));
+            return;
+          }
+
+          const headerEndpointRaw = String(
+            req.headers[WINDOW_BRIDGE_ENDPOINT_HEADER.toLowerCase()] || ''
+          ).trim();
+          const queryEndpointRaw = String(parsedUrl.searchParams.get('endpointId') || '').trim();
+          const requestedEndpointRaw = headerEndpointRaw || queryEndpointRaw;
+          const normalizedReqEndpoint = requestedEndpointRaw
+            ? normalizeEndpointId(requestedEndpointRaw)
+            : LOCAL_ENDPOINT_ID;
+          if (normalizedReqEndpoint === null) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Invalid endpointId' }));
+            return;
+          }
+          if (method !== 'GET' && method !== 'POST') {
+            res.writeHead(405, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Method not allowed' }));
+            return;
+          }
+
+          let data;
+          if (method === 'GET') {
+            data = Object.fromEntries(parsedUrl.searchParams.entries());
+          } else {
+            let maxBodyBytes =
+              parsedUrl.pathname === '/api/export-file'
+                ? BRIDGE_MAX_EXPORT_BODY_BYTES
+                : BRIDGE_MAX_BODY_BYTES;
+            const chunks = [];
+            let totalBytes = 0;
+            let checkedSettingsExportPrefix = false;
+            for await (const chunk of req) {
+              const nextTotal = totalBytes + chunk.length;
+              if (
+                nextTotal > maxBodyBytes &&
+                !checkedSettingsExportPrefix &&
+                parsedUrl.pathname === '/api/settings' &&
+                nextTotal <= BRIDGE_MAX_EXPORT_BODY_BYTES
+              ) {
+                checkedSettingsExportPrefix = true;
+                const sampleParts = chunks.length > 0 ? [...chunks, chunk] : [chunk];
+                const headBuf = Buffer.concat(sampleParts, Math.min(nextTotal, 512));
+                const headStr = headBuf.toString('utf8').trimStart();
+                if (/^\{\s*"__exportFileAction"\s*:\s*"(?:save|reveal)"/.test(headStr)) {
+                  maxBodyBytes = BRIDGE_MAX_EXPORT_BODY_BYTES;
+                }
               }
-              res.end(
-                JSON.stringify({
-                  error: 'Internal bridge error',
-                  detail: String(err?.message || err || ''),
-                })
-              );
-            });
-        });
+              totalBytes = nextTotal;
+              if (totalBytes > maxBodyBytes) {
+                res.writeHead(413, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ error: 'Payload too large' }));
+                req.destroy();
+                return;
+              }
+              chunks.push(chunk);
+            }
+            try {
+              const raw = Buffer.concat(chunks).toString('utf8').trim();
+              data = raw ? JSON.parse(raw) : {};
+            } catch {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: 'Invalid JSON body' }));
+              return;
+            }
+            if (
+              totalBytes > BRIDGE_MAX_BODY_BYTES &&
+              parsedUrl.pathname === '/api/settings' &&
+              (!data ||
+                typeof data !== 'object' ||
+                Array.isArray(data) ||
+                typeof data.__exportFileAction !== 'string')
+            ) {
+              res.writeHead(413, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: 'Payload too large' }));
+              return;
+            }
+          }
+
+          const out = await invokeApiHandler(parsedUrl.pathname, method, data, normalizedReqEndpoint);
+          res.writeHead(out.status || 200, {
+            'Content-Type': out.contentType || 'application/json',
+            ...(out.headers || {}),
+          });
+          res.end(out.body);
+        } catch (err) {
+          if (res.destroyed || res.writableEnded) return;
+          if (!res.headersSent) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({
+              error: 'Internal bridge error',
+              detail: String(err?.message || err || ''),
+            }));
+          } else {
+            res.end();
+          }
+        }
       });
 
       const listenOnLoopback = (targetPort) =>

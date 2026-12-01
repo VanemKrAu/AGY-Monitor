@@ -1769,7 +1769,6 @@ export async function enumerateAndSyncConversations({
       ? cacheStore.getHydratedTrajectory
       : getEntry;
   const setEntry = cacheStore.setCachedTrajectory;
-  const removeEntry = cacheStore.removeCachedTrajectory;
   const listEntries = cacheStore.listCachedTrajectoryEntries;
   const hasPendingSave = cacheStore.hasPendingTrajectoryCacheSave;
   const persistCacheIfNeeded = cacheStore.persistTrajectoryCacheIfNeeded;

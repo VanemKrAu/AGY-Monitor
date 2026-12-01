@@ -1024,7 +1024,6 @@ test('Feature 10: StepsDetailView live search, dynamic diagnostic chips, and cli
     computeStepQuickChipCounts,
     computeStepTimingWaterfall,
     filterStepsBySearchAndChip,
-    buildStepDiagnosticMarkdown,
   } = await import('../src/core/stepInspector.js');
 
   const steps = [
@@ -1120,11 +1119,6 @@ test('Feature 10: StepsDetailView live search, dynamic diagnostic chips, and cli
     ]).slow_ttft,
     1
   );
-
-  const md = buildStepDiagnosticMarkdown(steps[0], { prevContextTokens: 41_500 });
-  assert.match(md, /Step #4/);
-  assert.match(md, /Debug SQLite migrator/);
-  assert.match(md, /\+79\.1k/);
 
   // 2. Full StepsDetailView DOM integration: search input, diagnostic chips, row click -> drawer, keyboard Escape
   const prevDoc = globalThis.document;
@@ -1241,15 +1235,12 @@ test('Feature 10: StepsDetailView live search, dynamic diagnostic chips, and cli
   assert.equal(rows[0].classList.contains('is-selected'), false);
 });
 
-test('Feature 11: native multi-sheet localized XLSX, formula-safe CSV and bilingual Markdown report export', async () => {
+test('Feature 11: native multi-sheet localized XLSX and bilingual Markdown report export', async () => {
   const {
-    escapeCsvCell,
     sanitizeExportFilename,
-    buildStepsCsv,
     buildStepsXlsx,
     buildStepsMarkdownReport,
     buildStepsExportBaseName,
-    buildConsumptionCsv,
     buildConsumptionXlsx,
     buildConsumptionMarkdownReport,
     buildConsumptionExportBaseName,
@@ -1282,17 +1273,10 @@ test('Feature 11: native multi-sheet localized XLSX, formula-safe CSV and biling
     return entries;
   }
 
-  // 1. Formula injection neutralization and RFC-4180 quoting
-  assert.equal(escapeCsvCell('=CMD("calc")'), `"'=CMD(""calc"")"` );
-  assert.equal(escapeCsvCell('+SUM(A1:A2)'), `'+SUM(A1:A2)`);
-  assert.equal(escapeCsvCell('@evil'), `'@evil`);
-  assert.equal(escapeCsvCell('-12.5'), '-12.5'); // genuine signed numbers preserved
-  assert.equal(escapeCsvCell('hello, "world"\nline2'), '"hello, ""world""\nline2"');
-
   const fname = sanitizeExportFilename('my:bad/title*name?', 'xlsx', Date.UTC(2026, 10, 22, 8, 5));
   assert.match(fname, /^my-bad-title-name-\d{8}-\d{4}\.xlsx$/);
 
-  // 2. Steps CSV, bilingual Markdown report, and native multi-sheet XLSX (with danger/info row styles)
+  // Steps Markdown reports and native multi-sheet XLSX (with danger/info row styles)
   const sampleSteps = [
     {
       stepIndex: 2,
@@ -1326,11 +1310,6 @@ test('Feature 11: native multi-sheet localized XLSX, formula-safe CSV and biling
       isCompactionStep: true,
     },
   ];
-  const stepsCsv = buildStepsCsv(sampleSteps);
-  assert.equal(stepsCsv.startsWith('\uFEFFstep,timestamp,'), true);
-  assert.match(stepsCsv, /"'=HYPERLINK\(""http:\/\/x""\), ""test"""/);
-  assert.match(stepsCsv, /0\.145000/);
-
   const stepsMdEn = buildStepsMarkdownReport(sampleSteps, {
     title: 'Perf Audit',
     cascadeId: 'cid-export-1',
@@ -1371,7 +1350,7 @@ test('Feature 11: native multi-sheet localized XLSX, formula-safe CSV and biling
   assert.match(stepsXlsxEn.get('xl/worksheets/sheet1.xml'), /Compaction/);
   assert.match(stepsXlsxEn.get('xl/worksheets/sheet1.xml'), /Total \(2 steps\)/);
 
-  // 3. Consumption CSV, bilingual Markdown report, and 6-sheet native XLSX
+  // Consumption Markdown reports and 6-sheet native XLSX
   const cons = {
     selectedRange: { key: '7d', label: '近7天', startMs: Date.UTC(2026, 10, 15), endMs: Date.UTC(2026, 10, 22) },
     account: {
@@ -1437,11 +1416,6 @@ test('Feature 11: native multi-sheet localized XLSX, formula-safe CSV and biling
       costUsd: 28.9826,
     },
   ];
-  const consCsv = buildConsumptionCsv(cons, models);
-  assert.equal(consCsv.startsWith('\uFEFFsection,name,'), true);
-  assert.match(consCsv, /project,usage-monitor,333,/);
-  assert.match(consCsv, /trend,2026-11-22,410,/);
-
   const consMdEn = buildConsumptionMarkdownReport(cons, models, { locale: 'en-US' });
   assert.match(consMdEn, /# Usage Report · Last 7 Days/);
   assert.match(consMdEn, /## Models/);
@@ -1853,17 +1827,18 @@ test('Feature 14: compact vertical ActionMenu replaces export bars, backend expo
   assert.ok(revealCall, 'Open Folder action invokes /api/reveal-file');
   assert.equal(revealCall.body.filePath, apiSaveBody.filePath);
 
-  // 5. Fallback via POST /api/settings (__exportFileAction) when sticky main.mjs returns 404 for new routes
-  const { exportTextFileWithFeedback, revealExportedFile } = await import(
+  // 5. Fallback via POST /api/settings when the running host lacks the newer export routes
+  const { exportBinaryFileWithFeedback, revealExportedFile } = await import(
     '../src/core/fileExportClient.js'
   );
+  const reportBytes = Uint8Array.of(0x50, 0x4b, 0x03, 0x04);
   const fallbackCalls = [];
   globalThis.window.sidecar = {
     fetch: async (url, init) => {
       const parsedBody = init?.body ? JSON.parse(init.body) : {};
       fallbackCalls.push({ url, body: parsedBody });
-      if (String(url).includes('/api/export-file') || String(url).includes('/api/reveal-file')) {
-        return { ok: false, status: 404, json: async () => ({ error: 'Not found' }) };
+      if (url === '/api/export-file' || url === '/api/reveal-file') {
+        return { ok: false, status: url === '/api/export-file' ? 404 : 405, json: async () => ({}) };
       }
       if (String(url).includes('/api/settings') && parsedBody.__exportFileAction === 'save') {
         const out = await dispatchBridgeApiRequest('/api/settings', 'POST', parsedBody, {
@@ -1885,15 +1860,11 @@ test('Feature 14: compact vertical ActionMenu replaces export bars, backend expo
     },
   };
 
-  const fallbackRes = await exportTextFileWithFeedback(
-    'hotreload-settings.json',
-    '{"theme":"blue"}\n',
-    'application/json;charset=utf-8'
-  );
+  const fallbackRes = await exportBinaryFileWithFeedback('hotreload-report.xlsx', reportBytes);
   assert.equal(fallbackRes.ok, true);
   assert.equal(fallbackRes.mode, 'local');
-  assert.equal(fallbackRes.fileName, 'hotreload-settings.json');
-  assert.equal(readFileSync(fallbackRes.filePath, 'utf8'), '{"theme":"blue"}\n');
+  assert.equal(fallbackRes.fileName, 'hotreload-report.xlsx');
+  assert.deepEqual(readFileSync(fallbackRes.filePath), Buffer.from(reportBytes));
   assert.ok(
     fallbackCalls.some((c) => c.url === '/api/settings' && c.body.__exportFileAction === 'save'),
     'Falls back to POST /api/settings when sticky main.mjs returns 404'
@@ -1905,14 +1876,25 @@ test('Feature 14: compact vertical ActionMenu replaces export bars, backend expo
     fallbackCalls.some((c) => c.url === '/api/settings' && c.body.__exportFileAction === 'reveal')
   );
 
-  // 6. Inside host embedded Webview, total backend failure never fakes a browser download toast
-  globalThis.window.sidecar = {
-    fetch: async () => ({ ok: false, status: 500, json: async () => ({ error: 'Down' }) }),
-  };
-  const failedRes = await exportTextFileWithFeedback('broken.csv', 'a,b\n', 'text/csv');
-  assert.equal(failedRes.ok, false);
-  assert.equal(failedRes.mode, 'failed');
-  assert.equal(uiStore.getState().toast?.tone, 'warn');
+  // 6. Ambiguous failures are surfaced without repeating either file action.
+  for (const fail of [
+    () => ({ ok: false, status: 500, json: async () => ({ error: 'Down' }) }),
+    () => { throw new Error('Response timed out'); },
+  ]) {
+    const failedRoutes = [];
+    globalThis.window.sidecar = {
+      fetch: async (url) => {
+        failedRoutes.push(url);
+        return fail();
+      },
+    };
+    const failedRes = await exportBinaryFileWithFeedback('broken.xlsx', reportBytes);
+    assert.equal(failedRes.ok, false);
+    assert.equal(failedRes.mode, 'failed');
+    assert.equal(uiStore.getState().toast?.tone, 'warn');
+    assert.equal(await revealExportedFile(fallbackRes.filePath), false);
+    assert.deepEqual(failedRoutes, ['/api/export-file', '/api/reveal-file']);
+  }
 
   // 7. Standalone browser mode (no window.sidecar and no window bridge) skips /api/export-file
   //    completely (even over ssh -L / loopback reverse proxy) and invokes native Save Picker directly
@@ -1936,16 +1918,15 @@ test('Feature 14: compact vertical ActionMenu replaces export bars, backend expo
       }),
     };
   };
-  const standalonePickerRes = await exportTextFileWithFeedback(
-    'standalone-report.md',
-    '# Hello Browser\n',
-    'text/markdown'
+  const standalonePickerRes = await exportBinaryFileWithFeedback(
+    'standalone-report.xlsx',
+    reportBytes
   );
   assert.equal(browserExportBackendCalled, false, 'Standalone browser must NOT call /api/export-file');
   assert.equal(standalonePickerRes.ok, true);
   assert.equal(standalonePickerRes.mode, 'picker');
-  assert.equal(pickedSuggestedName, 'standalone-report.md');
-  assert.equal(pickedWrittenPayload, '# Hello Browser\n');
+  assert.equal(pickedSuggestedName, 'standalone-report.xlsx');
+  assert.deepEqual(pickedWrittenPayload, reportBytes);
   assert.equal(await revealExportedFile('/remote/Downloads/leak.json'), false);
 });
 
@@ -1962,7 +1943,6 @@ test('P0 regression: V4 display-projected steps open inspector, preserve waterfa
   } = await import('../src/core/formatters.js');
   const {
     buildStepsXlsx,
-    buildStepsCsv,
     buildStepsMarkdownReport,
     buildConsumptionXlsx,
   } = await import('../src/core/reportExporter.js');
@@ -2102,7 +2082,7 @@ test('P0 regression: V4 display-projected steps open inspector, preserve waterfa
     1
   );
 
-  // B-02 & B-03: Waterfall, XLSX H2 duration cell, CSV duration, and timing diagnostic parity
+  // B-02 & B-03: Waterfall, XLSX H2 duration cell, and timing diagnostic parity
   const wf = computeStepTimingWaterfall(projectedLikeStep);
   assert.equal(wf.totalSec, 10.05);
   assert.equal(wf.ttftSec, 8.32);
@@ -2113,7 +2093,6 @@ test('P0 regression: V4 display-projected steps open inspector, preserve waterfa
     'xl/worksheets/sheet1.xml'
   );
   assert.match(xlsxXml, /<c r="H2"[^>]*><v>10\.05<\/v><\/c>/);
-  assert.match(buildStepsCsv([projectedLikeStep], { includeBom: false }), /,10\.050,/);
 
   setI18nLanguage('zh-CN');
   const diag = buildStepTimingDiagnostic(projectedLikeStep);

@@ -453,53 +453,10 @@ export function buildStepTimingDiagnostic(st) {
   };
 }
 
-export function buildModelAnomalyDiagnostic(m) {
-  const sum = resolveModelAnomalySummary(m);
-  if (!sum) return null;
-  const title = t('steps.anomalyModelTitle', {
-    model: m?.displayText || m?.shortName || m?.label || '—',
-    count: sum.count,
-  });
-  const subParts = [t('steps.anomalyModelSub', { steps: sum.steps })];
-  if (sum.totalDelaySec > 0) {
-    subParts.push(t('steps.anomalyDelayPart', { sec: sum.totalDelaySec }));
-  }
-  const rows = sum.entries.map(([k, v]) => ({
-    text: t('steps.anomalyModelKindRow', { kind: formatAnomalyKindLabel(k), count: v }),
-    detail: '',
-    danger: k === 'rate_limit' || k === 'auth_or_model',
-  }));
-  return {
-    title,
-    sub: subParts.join(' · '),
-    rows,
-    hint: t('steps.anomalyModelClickHint'),
-    severity: sum.severity,
-  };
-}
-
 export function sampleSummary(summary) {
   const valid = summary?.sampleCount || 0;
   const excluded = summary?.excludedCount || 0;
   return t('fmt.sampleSteps', { valid, total: valid + excluded });
-}
-
-export function formatCountdown(isoTime, nowMs = Date.now()) {
-  if (!isoTime) return t('fmt.resetUnknown');
-  const targetMs = Date.parse(isoTime);
-  if (!Number.isFinite(targetMs) || targetMs <= 0) return t('fmt.resetUnknown');
-  const diffMs = targetMs - nowMs;
-  if (diffMs <= 0) return t('fmt.resetSoon');
-  if (diffMs < 60_000) return t('fmt.resetUnder1m');
-
-  const totalMinutes = Math.floor(diffMs / 60000);
-  const days = Math.floor(totalMinutes / (60 * 24));
-  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
-  const minutes = totalMinutes % 60;
-
-  if (days > 0) return t('fmt.resetDaysHours', { d: days, h: hours });
-  if (hours > 0) return t('fmt.resetHoursMins', { h: hours, m: minutes });
-  return t('fmt.resetMins', { m: minutes });
 }
 
 export function formatCompactDateTime(ms) {
