@@ -194,7 +194,7 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
 
 [data-modern-ui="true"] .panel,
 [data-modern-ui="true"] .session-header {
-  border: none;
+  border: 1px solid var(--modern-divider);
   background: var(--modern-surface-card);
   box-shadow: var(--modern-card-shadow);
 }
@@ -214,7 +214,13 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
   border-radius: 10px;
 }
 
+[data-modern-ui="true"] .session-header .select-label {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
 [data-modern-ui="true"] .panel .panel {
+  border: none;
   border-radius: 12px;
   background: var(--modern-surface-subtle);
   box-shadow: none;
@@ -349,10 +355,12 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
   height: 26px;
   min-width: 26px;
   padding: 0;
+  border: 1px solid var(--modern-divider);
   border-radius: var(--radius-pill);
 }
 
 [data-modern-ui="true"] .btn-secondary {
+  border: 1px solid var(--modern-divider);
   border-radius: var(--radius-pill);
 }
 
@@ -372,7 +380,12 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
 }
 
 [data-modern-ui="true"] .icon-btn:hover,
-[data-modern-ui="true"] .btn-secondary:hover:not(:disabled),
+[data-modern-ui="true"] .session-header .icon-btn:hover,
+[data-modern-ui="true"] .btn-secondary:hover:not(:disabled) {
+  border: 1px solid var(--modern-divider);
+  background: var(--modern-surface-hover);
+}
+
 [data-modern-ui="true"] .btn-ghost-sm:hover:not(:disabled),
 [data-modern-ui="true"] .live-sub-toggle:hover,
 [data-modern-ui="true"] .ctx-agent-pill:hover,
@@ -567,7 +580,7 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
 }
 
 [data-modern-ui="true"] .live-task-card {
-  border: none;
+  border: 1px solid var(--modern-divider);
   background: var(--modern-surface-card);
   box-shadow: var(--modern-card-shadow);
   padding: 12px 15px;
@@ -625,6 +638,11 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
   background: var(--modern-surface-hover);
 }
 
+[data-modern-ui="true"]:not([data-ui-theme="liquid-glass"]) .dt-popover .icon-btn,
+[data-modern-ui="true"]:not([data-ui-theme="liquid-glass"]) .dt-popover .icon-btn:hover {
+  border: none;
+}
+
 [data-modern-ui="true"] .cons-unified-matrix {
   border: none;
   background: transparent;
@@ -649,6 +667,18 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
   margin-top: -2px;
 }
 
+[data-modern-ui="true"] .cons-badge {
+  font-weight: 600;
+}
+
+[data-modern-ui="true"] .cons-hero-num,
+[data-modern-ui="true"] .cons-hero-cost,
+[data-modern-ui="true"] .cons-hero-cache,
+[data-modern-ui="true"] .cons-hero-speed {
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+
 [data-modern-ui="true"] .cons-hero-cost,
 [data-modern-ui="true"] .cons-hero-cache,
 [data-modern-ui="true"] .cons-hero-speed {
@@ -664,11 +694,15 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
 }
 
 [data-modern-ui="true"] .cons-models-table thead th {
-  border-bottom-color: color-mix(in srgb, var(--text-primary) 7%, transparent);
+  border-bottom-color: var(--modern-divider);
 }
 
 [data-modern-ui="true"] .cons-models-table tbody td {
-  border-bottom-color: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  border-bottom-color: var(--modern-divider);
+}
+
+[data-modern-ui="true"] .cons-models-table tbody td.col-model {
+  font-weight: 500;
 }
 
 [data-modern-ui="true"] .cons-models-table tbody tr:last-child td {
@@ -688,6 +722,7 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
 [data-modern-ui="true"] .trend-peak-pill {
   border-radius: var(--radius-pill);
   padding: 2px 9px;
+  font-weight: 500;
 }
 
 [data-modern-ui="true"] .trend-tip-cost {
@@ -708,11 +743,16 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
 [data-modern-ui="true"] .data-table th {
   padding-top: 5px;
   padding-bottom: 7px;
+  border-bottom: none;
+}
+
+[data-modern-ui="true"]:not([data-ui-theme="liquid-glass"]) .data-table th {
+  box-shadow: inset 0 -1px 0 var(--modern-divider);
 }
 
 [data-modern-ui="true"] .steps-view-mode-switch {
   background: var(--modern-inline-track-bg);
-  border: none;
+  border: 0.5px solid var(--modern-divider);
 }
 
 [data-modern-ui="true"] .steps-view-mode-thumb {
@@ -720,8 +760,11 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
   box-shadow: var(--modern-glider-shadow);
 }
 
-[data-modern-ui="true"] .data-table th,
 [data-modern-ui="true"] .data-table td {
+  border-bottom: 1px solid var(--modern-divider);
+}
+
+[data-modern-ui="true"] .data-table tbody tr:last-child td {
   border-bottom: none;
 }
 
@@ -883,12 +926,12 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
   background: var(--modern-surface-subtle);
 }
 
-/* --- 7. 全景悬浮窗与工具提示浮层：零边框 + 空气阴影 + 0.15s 平滑跟随过渡 --- */
+/* --- 7. 全景悬浮窗与工具提示浮层：细边框与平滑跟随过渡 --- */
 [data-modern-ui="true"] .select-menu,
 [data-modern-ui="true"] .action-menu-popover,
 [data-modern-ui="true"] .app-toast,
 [data-modern-ui="true"] .dt-popover {
-  border: none;
+  border: 1px solid var(--modern-divider);
   border-radius: 16px;
   background: var(--modern-surface-card);
   box-shadow: var(--shadow-popover);
@@ -924,10 +967,17 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
 }
 
 [data-modern-ui="true"] .trend-tooltip,
-[data-modern-ui="true"] .step-trend-tooltip,
 [data-modern-ui="true"] .turn-prompt-tip,
 [data-modern-ui="true"] .step-anomaly-tip {
-  border: none;
+  border: 1px solid var(--modern-divider);
+  border-radius: 16px;
+  background: var(--modern-surface-card);
+  box-shadow: var(--shadow-popover);
+  animation: anim-modern-tip-fade 150ms var(--ease-modern);
+}
+
+[data-modern-ui="true"] .step-trend-tooltip {
+  border: 1px solid var(--modern-divider);
   border-radius: 16px;
   background: var(--modern-surface-card);
   box-shadow: var(--shadow-popover);
@@ -997,7 +1047,7 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
 :host([data-modern-ui="true"]) .wm-popover-panel,
 :host([data-modern-ui="true"]) .wm-hover-tip,
 :host([data-modern-ui="true"]) .wm-multi-panel {
-  border: none;
+  border: 1px solid var(--modern-divider);
   border-radius: 24px;
   background: var(--modern-canvas-bg);
   box-shadow: var(--shadow-overlay);
@@ -1071,6 +1121,7 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
 [data-modern-ui="true"].wm-multi-panel .live-task-card,
 :host([data-modern-ui="true"]) .wm-multi-panel .live-task-card {
   padding: 8px 0;
+  border: none;
   border-radius: 0;
   background: transparent;
   box-shadow: none;

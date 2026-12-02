@@ -2,6 +2,26 @@
 
 All notable changes to **AGY Monitor** are documented in this file.
 
+## [1.2.8] - 2026-12
+
+### 更新内容
+
+- 为默认 Modern UI 的顶层卡片、实时概览任务卡和浮窗外壳添加细边框，并将会话标题的字重和字距与液态玻璃对齐。嵌套面板和多会话浮窗内的任务卡保持无边框。
+- 为明细表添加行分隔线和不占高度的粘性表头底线，并为三态视图切换器添加细边框。在默认 620px 高的浮窗中使用默认字号（`md`）时，两种主题均可完整显示约 6 条明细。
+- 对齐用量页日期徽标、四项关键指标、趋势峰值标签和模型名称的字重，收紧关键指标的字距，并统一模型表的分隔线。
+- 为用量和设置等页面的次级按钮、圆形图标按钮、菜单、通知、日期选择浮层及悬浮提示添加细边框。默认主题的日历月份切换箭头保持无边框。
+- 将 `agy-monitor.zip` 解压至 `~/.gemini/config/plugins/` 以得到 `agy-monitor/` 目录，或在应用内更新，然后重启宿主。构建、自动化测试和发布包打包均已通过。
+
+### What's Changed
+
+- Added hairline borders to Default Modern UI top-level cards, Live Overview task cards, and popover shells. Matched the session title's weight and letter spacing to Liquid Glass. Nested panels and task cards inside the multi-session popover remain borderless.
+- Added Steps Detail row dividers, an inset sticky-header divider, and a thin outline for the three-mode view switch. Both themes fit about six complete detail rows at the default 620px popover height and default font scale (`md`).
+- Matched the font weights of the Consumption date badge, four KPI values, trend peak pill, and model names. Tightened KPI letter spacing and aligned the model-table dividers.
+- Added hairline borders to secondary buttons, circular icon buttons, menus, toasts, date picker popovers, and floating tooltips across Consumption, Settings, and other views. Calendar month arrows remain borderless in Default Modern UI.
+- Extract `agy-monitor.zip` into `~/.gemini/config/plugins/` to create the `agy-monitor/` directory, or update in the app, then restart the host. The build, automated tests, and release packaging passed.
+
+[Full Changelog](https://github.com/infinitex233/AGY-Monitor/compare/v1.2.7...v1.2.8)
+
 ## [1.2.7] - 2026-12
 
 ### 更新内容

@@ -22,7 +22,7 @@
 
 <br />
 
-<img src="assets/screenshots/popover-live.png" alt="AGY Monitor 实时监控浮窗" width="100%" />
+<img src="assets/screenshots/hero-live.png" alt="AGY Monitor 实时监控浮窗" width="100%" />
 
 <br />
 

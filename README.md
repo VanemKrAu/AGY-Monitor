@@ -22,7 +22,7 @@ Switchable Default & Liquid Glass UI · 2×2 four-metric live trends · Pure Dec
 
 <br />
 
-<img src="assets/screenshots/popover-live.png" alt="AGY Monitor Live Popover Preview" width="100%" />
+<img src="assets/screenshots/hero-live.png" alt="AGY Monitor Live Popover Preview" width="100%" />
 
 <br />
 
