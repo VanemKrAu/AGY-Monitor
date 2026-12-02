@@ -1182,7 +1182,8 @@ test('StepTableWidget virtualizes large sessions (>80 rows) with exact turn-rail
   // Verify compiled CSS ships virtualized zebra striping, sizer, spacer, and overflow-anchor rules
   const builtStyles = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
   assert.match(builtStyles, /\.data-table\.is-virtualized\s+tbody\s+tr\.is-stripe-even/);
-  assert.match(builtStyles, /\.step-vspacer-cell/);
+  assert.match(builtStyles, /tr\.step-vspacer td\.step-vspacer-cell\s*\{[^}]*border:\s*none !important;/);
+  assert.match(builtStyles, /tr\.step-vsizer td\s*\{[^}]*border:\s*none !important;/);
   assert.match(builtStyles, /\.step-vsizer-inner/);
   assert.match(builtStyles, /overflow-anchor:\s*none;/);
   assert.ok(initialRenderMs < 150, `Virtualized 1722-row initial render should stay fast (was ${initialRenderMs.toFixed(1)}ms)`);
@@ -1515,6 +1516,7 @@ test('uiTheme setting defaults to default, switches cleanly to liquid_glass, and
 
     applyAppearanceToRoot(document.documentElement, { uiTheme: 'liquid_glass' });
     assert.equal(document.documentElement.getAttribute('data-ui-theme'), 'liquid-glass');
+    assert.equal(document.documentElement.getAttribute('data-modern-ui'), 'true');
 
     applyAppearanceToRoot(document.documentElement, { uiTheme: 'liquid_glass', modernUi: false });
     assert.equal(document.documentElement.getAttribute('data-ui-theme'), 'default');
@@ -2047,6 +2049,21 @@ test('Liquid Glass table headers share readable ink and the sticky divider appea
   assert.match(stylesCss, /\[data-ui-theme="liquid-glass"\] \.data-table th\.is-sorted\s*\{\s*color: var\(--lg-accent\);/);
 });
 
+test('Modern UI table draws row dividers and scopes the cell shadow to the default theme', () => {
+  const stylesCss = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+  assert.match(stylesCss, /\[data-modern-ui="true"\] \.data-table th\s*\{[^}]*border-bottom:\s*none;/);
+  assert.doesNotMatch(stylesCss, /\[data-modern-ui="true"\] \.data-table th\s*\{[^}]*box-shadow:/);
+  assert.match(
+    stylesCss,
+    /\[data-modern-ui="true"\]:not\(\[data-ui-theme="liquid-glass"\]\) \.data-table th\s*\{\s*box-shadow:\s*inset 0 -1px 0 var\(--modern-divider\);/
+  );
+  assert.match(
+    stylesCss,
+    /\[data-modern-ui="true"\] \.data-table td\s*\{\s*border-bottom:\s*1px solid var\(--modern-divider\);/
+  );
+  assert.match(stylesCss, /\[data-modern-ui="true"\] \.data-table tbody tr:last-child td\s*\{\s*border-bottom:\s*none;/);
+});
+
 test('Liquid Glass gives the multi-session overlay a stronger tint and flat rows in both mount paths', () => {
   const stylesCss = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
   assert.match(
@@ -2175,6 +2192,16 @@ test('Default Modern UI aligns structural geometry (radii, spacing, settings row
   );
   assert.match(
     stylesCss,
+    /\[data-modern-ui="true"\] \.panel,\s*\[data-modern-ui="true"\] \.session-header\s*\{\s*border:\s*1px solid var\(--modern-divider\);/
+  );
+  assert.match(
+    stylesCss,
+    /\[data-modern-ui="true"\] \.session-header \.select-label\s*\{\s*font-weight:\s*600;\s*letter-spacing:\s*-0\.01em;/
+  );
+  assert.match(stylesCss, /\[data-modern-ui="true"\] \.panel \.panel\s*\{\s*border:\s*none;/);
+  assert.match(stylesCss, /\[data-modern-ui="true"\] \.live-task-card\s*\{\s*border:\s*1px solid var\(--modern-divider\);/);
+  assert.match(
+    stylesCss,
     /\[data-modern-ui="true"\]\s+\.segmented\s*\{[^}]*--seg-pad:\s*3px;[^}]*padding:\s*3px;[^}]*border-radius:\s*var\(--radius-pill\);/
   );
   assert.match(
@@ -2195,7 +2222,7 @@ test('Default Modern UI aligns structural geometry (radii, spacing, settings row
   );
   assert.match(
     stylesCss,
-    /\[data-modern-ui="true"\]\s+\.steps-view-mode-switch\s*\{[^}]*background:\s*var\(--modern-inline-track-bg\);[^}]*border:\s*none;/
+    /\[data-modern-ui="true"\]\s+\.steps-view-mode-switch\s*\{[^}]*background:\s*var\(--modern-inline-track-bg\);[^}]*border:\s*0\.5px solid var\(--modern-divider\);/
   );
   assert.match(
     stylesCss,
@@ -2203,11 +2230,78 @@ test('Default Modern UI aligns structural geometry (radii, spacing, settings row
   );
   assert.match(
     stylesCss,
-    /\[data-modern-ui="true"\]\.wm-popover-panel,[^}]*border-radius:\s*24px;/
+    /\[data-modern-ui="true"\]\.wm-popover-panel,[^{]*:host\(\[data-modern-ui="true"\]\) \.wm-multi-panel\s*\{\s*border:\s*1px solid var\(--modern-divider\);\s*border-radius:\s*24px;/
   );
   assert.match(
     stylesCss,
     /\[data-modern-ui="true"\]\.wm-multi-panel,[^}]*border-radius:\s*22px;/
+  );
+  assert.match(
+    stylesCss,
+    /\[data-modern-ui="true"\]\.wm-multi-panel \.live-task-card,\s*:host\(\[data-modern-ui="true"\]\) \.wm-multi-panel \.live-task-card\s*\{[^}]*border:\s*none;/
+  );
+  assert.match(
+    stylesCss,
+    /\[data-modern-ui="true"\]\.wm-multi-panel \.live-task-card \+ \.live-task-card,\s*:host\(\[data-modern-ui="true"\]\) \.wm-multi-panel \.live-task-card \+ \.live-task-card\s*\{\s*border:\s*none;/
+  );
+});
+
+test('Default Modern UI aligns Consumption typography and model-table dividers with Liquid Glass', () => {
+  const stylesCss = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+
+  assert.match(stylesCss, /\[data-modern-ui="true"\] \.cons-badge\s*\{[^}]*font-weight:\s*600;/);
+  assert.match(
+    stylesCss,
+    /\[data-modern-ui="true"\] \.cons-hero-num,\s*\[data-modern-ui="true"\] \.cons-hero-cost,\s*\[data-modern-ui="true"\] \.cons-hero-cache,\s*\[data-modern-ui="true"\] \.cons-hero-speed\s*\{[^}]*font-weight:\s*600;\s*letter-spacing:\s*-0\.03em;/
+  );
+  assert.match(stylesCss, /\[data-modern-ui="true"\] \.trend-peak-pill\s*\{[^}]*font-weight:\s*500;/);
+  assert.match(
+    stylesCss,
+    /\[data-modern-ui="true"\] \.cons-models-table thead th\s*\{[^}]*border-bottom-color:\s*var\(--modern-divider\);/
+  );
+  assert.match(
+    stylesCss,
+    /\[data-modern-ui="true"\] \.cons-models-table tbody td\s*\{[^}]*border-bottom-color:\s*var\(--modern-divider\);/
+  );
+  assert.match(stylesCss, /\[data-modern-ui="true"\] \.cons-models-table tbody td\.col-model\s*\{[^}]*font-weight:\s*500;/);
+});
+
+test('Default Modern UI outlines secondary and icon buttons, with borderless calendar arrows', () => {
+  const stylesCss = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+
+  assert.match(stylesCss, /\[data-modern-ui="true"\] \.btn-secondary\s*\{[^}]*border:\s*1px solid var\(--modern-divider\);/);
+  assert.match(
+    stylesCss,
+    /\[data-modern-ui="true"\] \.icon-btn,\s*\[data-modern-ui="true"\] \.session-header \.icon-btn\s*\{[^}]*border:\s*1px solid var\(--modern-divider\);/
+  );
+  assert.match(
+    stylesCss,
+    /\[data-modern-ui="true"\] \.icon-btn:hover,\s*\[data-modern-ui="true"\] \.session-header \.icon-btn:hover,\s*\[data-modern-ui="true"\] \.btn-secondary:hover:not\(:disabled\)\s*\{[^}]*border:\s*1px solid var\(--modern-divider\);/
+  );
+  assert.match(
+    stylesCss,
+    /\[data-modern-ui="true"\]:not\(\[data-ui-theme="liquid-glass"\]\) \.dt-popover \.icon-btn,\s*\[data-modern-ui="true"\]:not\(\[data-ui-theme="liquid-glass"\]\) \.dt-popover \.icon-btn:hover\s*\{[^}]*border:\s*none;/
+  );
+});
+
+test('Menus, toasts, and floating tooltips use the border token for each theme', () => {
+  const stylesCss = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+  const modernStart = stylesCss.indexOf('/* --- src/styles/modern-ui.css --- */');
+  const glassStart = stylesCss.indexOf('/* --- src/styles/liquid-glass.css --- */');
+  assert.ok(modernStart >= 0 && glassStart > modernStart, 'Liquid Glass must override Modern UI in the bundle');
+
+  const modernCss = stylesCss.slice(modernStart, glassStart);
+  assert.match(
+    modernCss,
+    /\[data-modern-ui="true"\] \.select-menu,\s*\[data-modern-ui="true"\] \.action-menu-popover,\s*\[data-modern-ui="true"\] \.app-toast,\s*\[data-modern-ui="true"\] \.dt-popover\s*\{[^}]*border:\s*1px solid var\(--modern-divider\);/
+  );
+  assert.match(
+    modernCss,
+    /\[data-modern-ui="true"\] \.trend-tooltip,\s*\[data-modern-ui="true"\] \.turn-prompt-tip,\s*\[data-modern-ui="true"\] \.step-anomaly-tip\s*\{[^}]*border:\s*1px solid var\(--modern-divider\);/
+  );
+  assert.match(
+    stylesCss.slice(glassStart),
+    /\[data-ui-theme="liquid-glass"\] \.select-menu,\s*\[data-ui-theme="liquid-glass"\] \.action-menu-popover,\s*\[data-ui-theme="liquid-glass"\] \.app-toast,\s*\[data-ui-theme="liquid-glass"\] \.dt-popover,\s*\[data-ui-theme="liquid-glass"\] \.trend-tooltip,\s*\[data-ui-theme="liquid-glass"\] \.step-anomaly-tip,\s*\[data-ui-theme="liquid-glass"\] \.turn-prompt-tip\s*\{[^}]*border:\s*1px solid var\(--lg-rim-edge\);/
   );
 });
 

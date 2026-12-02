@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "catalogVersion": "2026.12.01.1",
   "updatedAt": "2026-12-01T20:45:00+08:00",
-  "latestPluginVersion": "1.2.7",
+  "latestPluginVersion": "1.2.8",
   "releaseUrl": "https://github.com/infinitex233/AGY-Monitor/releases/latest",
   "downloadUrl": "https://github.com/infinitex233/AGY-Monitor/releases/latest/download/agy-monitor.zip",
   "archiveFallbackUrl": "https://codeload.github.com/infinitex233/AGY-Monitor/zip/refs/heads/main",
