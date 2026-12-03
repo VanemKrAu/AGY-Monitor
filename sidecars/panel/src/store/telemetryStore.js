@@ -496,6 +496,7 @@ export function isEquivalentTelemetry(prev, next) {
   if ((pSet?.fontScale ?? 'md') !== (nSet?.fontScale ?? 'md')) return false;
   if (resolveSettingsModernUi(pSet) !== resolveSettingsModernUi(nSet)) return false;
   if ((prev.hostPlatform || '') !== (next.hostPlatform || '')) return false;
+  if ((prev.requestOnlyConversationId || '') !== (next.requestOnlyConversationId || '')) return false;
   if (
     (prev.endpoint?.id || LOCAL_ENDPOINT_ID) !== (next.endpoint?.id || LOCAL_ENDPOINT_ID) ||
     Boolean(prev.endpoint?.isRemote) !== Boolean(next.endpoint?.isRemote) ||
@@ -1446,6 +1447,11 @@ export async function selectConversation(
     telemetryStore.setState(statePatch);
   }
 
+  const prevRequestOnlyId = String(prevTelemetry?.requestOnlyConversationId || '').trim().toLowerCase();
+  const leavingRequestOnly = Boolean(
+    prevRequestOnlyId && prevRequestOnlyId !== effectiveConvId.toLowerCase()
+  );
+
   const current = telemetryStore.getState();
   const params = new URLSearchParams();
   if (effectiveConvId) params.set('conversationId', effectiveConvId);
@@ -1456,7 +1462,9 @@ export async function selectConversation(
   }
   params.set('stepDetails', 'display');
   params.set('stepRevision', cachedSteps?.revision || '');
-  params.set('scope', 'conversation');
+  if (!leavingRequestOnly) {
+    params.set('scope', 'conversation');
+  }
 
   const reqEpoch = endpointSwitchEpoch;
   const reqSettingsRev = settingsRevision;

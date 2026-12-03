@@ -171,7 +171,7 @@ test('classifies ACP paths and ACP summary rows as CLI sessions', async (t) => {
     throw new Error('Language Server address unavailable');
   });
   const { conversations } = await enumerateAndSyncConversations({
-    summariesObj: { [summaryId]: { appDataDir: 'antigravity-acp' } },
+    summariesObj: { [summaryId]: { appDataDir: 'antigravity-acp', stepCount: 1 } },
     summariesFromLocalDb: true,
     requestedConvId: cascadeId,
     forceRefresh: true,
