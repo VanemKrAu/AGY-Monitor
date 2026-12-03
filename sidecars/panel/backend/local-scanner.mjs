@@ -12,6 +12,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, s
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { extractShortPromptTitle } from '../shared/prompt-clean.mjs';
+import { decodeWorkspaceFileUriToPath } from '../shared/workspace-uri.mjs';
 import {
   MEASUREMENT_VERSION,
   extractLiveActivity,
@@ -56,6 +57,7 @@ import {
 const CONV_FILE_RE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(db|pb|db-wal)$/i;
 const TRANSCRIPT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ACP_APP_DATA_PATH_RE = /(?:^|[\\/])antigravity-acp(?:[\\/]|$)/i;
+const T3_ANTIGRAVITY_SETUP_RE = /(?:^|\/)t3-antigravity-setup-[^/]+(?:\/|$)/i;
 
 const brainDirListingMemo = new Map();
 const knownExistingTranscriptPaths = new Set();
@@ -93,7 +95,7 @@ function discoverLocalConversationFiles({ force = false } = {}) {
     try {
       const dirSt = statSync(dir);
       const dirMtimeMs = Math.floor(dirSt?.mtimeMs || 0);
-      let cachedListing = dirMtimeMs > 0 ? brainDirListingMemo.get(dir) : null;
+      let cachedListing = !force && dirMtimeMs > 0 ? brainDirListingMemo.get(dir) : null;
       if (!cachedListing || cachedListing.mtimeMs !== dirMtimeMs) {
         const uuidItems = [];
         for (const rawName of readdirSync(dir)) {
@@ -109,12 +111,11 @@ function discoverLocalConversationFiles({ force = false } = {}) {
       }
       for (const { name, cascadeId } of cachedListing.uuidItems) {
         nextBrainUuidSet.add(cascadeId);
-        const transcriptPath = join(dir, name, '.system_generated', 'logs', 'transcript.jsonl');
-        if (!knownExistingTranscriptPaths.has(transcriptPath)) {
-          if (!existsSync(transcriptPath)) continue;
-          if (dirMtimeMs > 0) {
-            knownExistingTranscriptPaths.add(transcriptPath);
-          }
+        const logsDir = join(dir, name, '.system_generated', 'logs');
+        const transcriptPath = resolveTranscriptPathInLogsDir(logsDir);
+        if (!transcriptPath) continue;
+        if (dirMtimeMs > 0 && !knownExistingTranscriptPaths.has(transcriptPath)) {
+          knownExistingTranscriptPaths.add(transcriptPath);
         }
         if (!map.has(cascadeId)) map.set(cascadeId, []);
         map.get(cascadeId).push(transcriptPath);
@@ -1750,7 +1751,8 @@ function extractTrajectorySubagentMeta(trajRes, fallback = {}) {
  * @returns {Promise<{
  *   conversations: object[],
  *   activeConvSummary: object|null,
- *   activeCascadeId: string|null
+ *   activeCascadeId: string|null,
+ *   requestOnlyConversationId: string
  * }>}
  */
 export async function enumerateAndSyncConversations({
@@ -1764,6 +1766,10 @@ export async function enumerateAndSyncConversations({
   const isRemote = Boolean(endpoint && endpoint.isRemote);
   const cacheStore = getEndpointCacheStore(endpoint);
   const getEntry = cacheStore.getCachedTrajectory;
+  const getEntryCaseInsensitive = (cid) =>
+    (typeof cacheStore.getCachedTrajectoryEntryByLower === 'function'
+      ? cacheStore.getCachedTrajectoryEntryByLower(cid)?.entry
+      : null) || getEntry(cid);
   const getHydratedEntry =
     typeof cacheStore.getHydratedTrajectory === 'function'
       ? cacheStore.getHydratedTrajectory
@@ -1939,7 +1945,10 @@ export async function enumerateAndSyncConversations({
     const needFallbackDiskInfo =
       !isRemote &&
       diskFiles.length > 0 &&
-      (!sqliteDbInfo || hasPbFile || Boolean(cached?.offlineTranscriptFallback));
+      (!sqliteDbInfo ||
+        hasPbFile ||
+        Boolean(cached?.offlineTranscriptFallback) ||
+        !(cached?.steps?.length > 0));
     const fallbackDiskInfo = needFallbackDiskInfo ? computeFallbackDiskInfo(diskFiles) : null;
     const fallbackDiskSig = fallbackDiskInfo?.sig || '';
     const lastModifiedTime = item?.lastModifiedTime || item?.createdTime || '';
@@ -2174,18 +2183,22 @@ export async function enumerateAndSyncConversations({
     return `${base}${fbSuffix}`;
   }
 
-  function isFetchInCooldown(conv, sig) {
-    if (forceRefresh) return false;
+  function getCooldownRecord(conv, sig) {
+    if (forceRefresh) return null;
     const key = `${conv.cascadeId.toLowerCase()}::${sig}`;
     const rec = activeCooldownMap.get(key);
-    if (!rec) return false;
+    if (!rec) return null;
     const failedAt = typeof rec === 'number' ? rec : rec.failedAt;
     const cooldownMs = typeof rec === 'number' ? FAILED_RPC_COOLDOWN_MS : rec.cooldownMs;
     if (nowPollMs - failedAt >= cooldownMs) {
       activeCooldownMap.delete(key);
-      return false;
+      return null;
     }
-    return true;
+    return typeof rec === 'number' ? { failedAt, cooldownMs } : rec;
+  }
+
+  function isFetchInCooldown(conv, sig) {
+    return Boolean(getCooldownRecord(conv, sig));
   }
 
   function hasOutdatedMeasurement(cached) {
@@ -2234,6 +2247,20 @@ export async function enumerateAndSyncConversations({
   }
 
   let lazyExternalByLower = null;
+  const getExternalByLower = () => {
+    if (!lazyExternalByLower) {
+      lazyExternalByLower = new Map();
+      for (const ext of loadExternalDeepStatsCache().values()) {
+        const extCid = String(ext?.cascadeId || '').toLowerCase();
+        if (!extCid) continue;
+        const existingExt = lazyExternalByLower.get(extCid);
+        if (!existingExt || (ext.steps?.length || 0) > (existingExt.steps?.length || 0)) {
+          lazyExternalByLower.set(extCid, ext);
+        }
+      }
+    }
+    return lazyExternalByLower;
+  };
   const pollSwarmManifestByCid = new Map();
   const getPollSwarmManifest = (cascadeId) => {
     if (isRemote || !cascadeId) return null;
@@ -2273,6 +2300,7 @@ export async function enumerateAndSyncConversations({
           let hasTailStepInfo = false;
           let sqliteNotReady = false;
           let sqliteProbedEmpty = false;
+          let sqliteReadFailed = false;
           try {
             const cidLower = conv.cascadeId.toLowerCase();
             let trajRes = null;
@@ -2282,9 +2310,11 @@ export async function enumerateAndSyncConversations({
               if (!isSqliteDbReadyForRead(conv.dbPath)) {
                 sqliteNotReady = true;
               } else {
+                const sqliteReadStatus = {};
                 const sqlRes = readLocalSqliteTrajectory(conv.dbPath, {
                   cascadeId: conv.cascadeId,
                   isRunning,
+                  statusOut: sqliteReadStatus,
                 });
                 if (sqlRes && Array.isArray(sqlRes.trajectory?.steps)) {
                   trajRes = sqlRes;
@@ -2295,13 +2325,16 @@ export async function enumerateAndSyncConversations({
                   );
                   transcriptFirstTitle = enriched.firstUserTitle || '';
                 } else {
-                  sqliteProbedEmpty = true;
+                  sqliteProbedEmpty = Boolean(sqliteReadStatus.confirmedEmpty);
+                  sqliteReadFailed = !sqliteProbedEmpty;
                   const diskFilesForEmptyCheck = diskConvMap.get(cidLower) || [];
                   if (
+                    sqliteProbedEmpty &&
                     !isRunning &&
                     Number(conv.rawStepCount || 0) === 0 &&
                     !hasLocalPbFile(diskFilesForEmptyCheck) &&
-                    !findTranscriptPath(cidLower)
+                    !findTranscriptPath(cidLower) &&
+                    !getExternalByLower().has(cidLower)
                   ) {
                     // 已初始化但确实为 0 步（无 .pb 降级文件、摘要 0 步且无 transcript）的空本地会话，直接归档空缓存避免无意义 RPC 超时
                     trajRes = {
@@ -2573,30 +2606,40 @@ export async function enumerateAndSyncConversations({
               !isDeepStrictEqual(prev.steps, cacheEntry.steps);
 
             if (!stepsChanged) cacheEntry.steps = prev.steps;
+            const latestCachedBeforeWrite = getEntryCaseInsensitive(conv.cascadeId);
+            if (
+              cacheEntry.steps.length === 0 &&
+              latestCachedBeforeWrite &&
+              latestCachedBeforeWrite !== prev &&
+              (latestCachedBeforeWrite.steps?.length || 0) > 0
+            ) {
+              conv.stepCount = latestCachedBeforeWrite.steps.length;
+              return;
+            }
             setEntry(conv.cascadeId, cacheEntry);
+            activeCooldownMap.delete(cooldownKey);
             if (stepsChanged) {
               cacheDirty = true;
             }
           } catch (err) {
+            const currentCached = getEntryCaseInsensitive(conv.cascadeId);
+            const concurrentlyUpdatedWithSteps = Boolean(
+              currentCached &&
+                currentCached !== prev &&
+                (currentCached.steps?.length || 0) > 0
+            );
+            if (concurrentlyUpdatedWithSteps) {
+              conv.stepCount = currentCached.steps.length;
+              return;
+            }
             let offlineRecovered = false;
             const cidLower = conv.cascadeId.toLowerCase();
             const diskFiles = isRemote ? [] : diskConvMap.get(cidLower) || [];
-            if (!isRemote && (!prev || prev.offlineTranscriptFallback)) {
-              if (!lazyExternalByLower) {
-                lazyExternalByLower = new Map();
-                for (const ext of loadExternalDeepStatsCache().values()) {
-                  const extCid = String(ext?.cascadeId || '').toLowerCase();
-                  if (!extCid) continue;
-                  const existingExt = lazyExternalByLower.get(extCid);
-                  if (!existingExt || (ext.steps?.length || 0) > (existingExt.steps?.length || 0)) {
-                    lazyExternalByLower.set(extCid, ext);
-                  }
-                }
-              }
+            if (!isRemote && (!prev || prev.offlineTranscriptFallback || !(prev.steps?.length > 0))) {
               const offlineFallback = loadOfflineTranscriptConversation(
                 conv,
                 diskFiles,
-                lazyExternalByLower,
+                getExternalByLower(),
                 localSummaryByLower.get(cidLower) || null,
                 { skipSqlite: sqliteProbedEmpty || sqliteNotReady }
               );
@@ -2606,10 +2649,10 @@ export async function enumerateAndSyncConversations({
                 conv.lastModifiedMs = offlineFallback.lastModifiedMs;
                 conv.stepCount = offlineFallback.steps.length;
                 conv.subagentRefs = offlineFallback.subagentRefs;
-                if (offlineFallback.parentConversationId) {
+                if (!conv.parentConversationId && offlineFallback.parentConversationId) {
                   conv.parentConversationId = offlineFallback.parentConversationId;
                 }
-                if (offlineFallback.rootConversationId) {
+                if (!conv.rootConversationId && offlineFallback.rootConversationId) {
                   conv.rootConversationId = offlineFallback.rootConversationId;
                 }
                 conv.isSubagent =
@@ -2664,12 +2707,15 @@ export async function enumerateAndSyncConversations({
                 }
               }
             }
-            if (
+            const postFallbackCached = getEntryCaseInsensitive(conv.cascadeId);
+            const hasCachedSteps = Boolean(postFallbackCached?.steps?.length > 0);
+            const normalizedEmpty =
               !offlineRecovered &&
               !prev &&
+              !hasCachedSteps &&
               !isRemote &&
-              (sqliteProbedEmpty || (!sqliteNotReady && hasLocalPbFile(diskFiles)))
-            ) {
+              (sqliteProbedEmpty || (!sqliteNotReady && !sqliteReadFailed && hasLocalPbFile(diskFiles)));
+            if (normalizedEmpty) {
               // 本地 .db 为空壳或会话仅落盘加密 .pb、且连 transcript.jsonl 与 RPC 均无法恢复步骤时，避免顶栏继续虚标原始 step_count
               conv.stepCount = 0;
             }
@@ -2700,7 +2746,7 @@ export async function enumerateAndSyncConversations({
                   : isRunning || isReq
                     ? ACTIVE_FAILED_RPC_COOLDOWN_MS
                     : FAILED_RPC_COOLDOWN_MS;
-              activeCooldownMap.set(cooldownKey, { failedAt: Date.now(), cooldownMs });
+              activeCooldownMap.set(cooldownKey, { failedAt: Date.now(), cooldownMs, normalizedEmpty });
             }
             const tailStepsOnErr =
               partialTailSteps.length > 0
@@ -2748,8 +2794,20 @@ export async function enumerateAndSyncConversations({
   }
 
   // 阶段 1：拉取常规新增/变更会话，以及摘要列表中尚未提取 subagentRefs 的会话
-  // 旧缓存只补读当前会话的宿主上限，避免重拉全部历史轨迹。
-  const contextTelemetryCascadeId = reqLower || rawConversations[0]?.cascadeId.toLowerCase();
+  // 先对处于冷却期且已确认无有效步骤的会话归零 stepCount，再选取主焦点会话，避免空壳/不可读会话抢占升级优先级。
+  for (const conv of rawConversations) {
+    if (
+      !(getEntryCaseInsensitive(conv.cascadeId)?.steps?.length > 0) &&
+      getCooldownRecord(conv, buildConvSig(conv))?.normalizedEmpty
+    ) {
+      conv.stepCount = 0;
+    }
+  }
+  const contextTelemetryCascadeId = reqLower || rawConversations.find(
+    (c) =>
+      !c.isSideQuestion &&
+      (c.stepCount > 0 || (c.needsInitialLoad && c.rawStepCount > 0) || c.status === 'CASCADE_RUN_STATUS_RUNNING')
+  )?.cascadeId.toLowerCase();
   const selectedRootId = rawConversations.find(
     (c) => c.cascadeId.toLowerCase() === contextTelemetryCascadeId
   )?.rootConversationId || contextTelemetryCascadeId;
@@ -2806,12 +2864,33 @@ export async function enumerateAndSyncConversations({
 
   let remainingTimingRefreshes = LEGACY_MIGRATION_BATCH_SIZE;
   const toFetch = rawConversations.filter((conv) => {
+    const lowerCid = conv.cascadeId.toLowerCase();
+    let cached = getEntry(conv.cascadeId);
+    const isRunning = conv.status === 'CASCADE_RUN_STATUS_RUNNING';
+    if (
+      summariesFromLocalDb &&
+      !cached &&
+      lowerCid !== reqLower &&
+      !isRunning &&
+      conv.rawStepCount === 0 &&
+      !diskConvMap.has(lowerCid) &&
+      !findTranscriptPath(lowerCid) &&
+      !getExternalByLower().has(lowerCid) &&
+      T3_ANTIGRAVITY_SETUP_RE.test(decodeWorkspaceFileUriToPath(conv.workspaceUri))
+    ) {
+      // A summary-only T3 probe has no local trajectory to recover. Recheck on later polls.
+      return false;
+    }
     const sig = buildConvSig(conv);
     if (isFetchInCooldown(conv, sig)) return false;
-    const isRunning = conv.status === 'CASCADE_RUN_STATUS_RUNNING';
-    let cached = getEntry(conv.cascadeId);
     if (!cached || conv.needsInitialLoad) return true;
-    const lowerCid = conv.cascadeId.toLowerCase();
+    if (
+      !isRemote &&
+      !(cached.steps?.length > 0) &&
+      getExternalByLower().has(lowerCid)
+    ) {
+      return true;
+    }
     const hasLiveBacking = Boolean(
       conv.inSummaries ||
         conv.dbPath ||
@@ -3314,6 +3393,7 @@ export async function enumerateAndSyncConversations({
   // 按最终收敛的 rootConversationId 将所有层级的子代理挂载至对应顶层根会话下；孤儿子代理绝不提升为顶层根会话
   const subagentsByRoot = new Map();
   const conversations = [];
+  let requestOnlyConversationId = '';
 
   for (const conv of rawConversations) {
     const cid = conv.cascadeId.toLowerCase();
@@ -3323,10 +3403,12 @@ export async function enumerateAndSyncConversations({
       if (
         conv.isSideQuestion &&
         Number(conv.stepCount || 0) === 0 &&
-        conv.status !== 'CASCADE_RUN_STATUS_RUNNING' &&
-        cid !== reqLower
+        conv.status !== 'CASCADE_RUN_STATUS_RUNNING'
       ) {
-        continue;
+        if (cid !== reqLower) {
+          continue;
+        }
+        requestOnlyConversationId = reqLower;
       }
       if (
         rootId &&
@@ -3520,7 +3602,23 @@ export async function enumerateAndSyncConversations({
     persistCacheIfNeeded({ hasRunningSessions });
   }
 
-  conversations.sort(
+  const visibleConversations = conversations.filter((conv) => {
+    if (
+      conv.totalStepCount > 0 ||
+      conv.status === 'CASCADE_RUN_STATUS_RUNNING' ||
+      conv.subagents.some((sub) => sub.status === 'CASCADE_RUN_STATUS_RUNNING')
+    ) {
+      return true;
+    }
+    const matchesRequest = reqLower && (
+      conv.cascadeId.toLowerCase() === reqLower ||
+      conv.subagents.some((sub) => sub.cascadeId.toLowerCase() === reqLower)
+    );
+    if (matchesRequest) requestOnlyConversationId = reqLower;
+    return matchesRequest;
+  });
+
+  visibleConversations.sort(
     (a, b) =>
       (b.groupLastModifiedMs || b.lastModifiedMs || 0) -
       (a.groupLastModifiedMs || a.lastModifiedMs || 0)
@@ -3529,19 +3627,20 @@ export async function enumerateAndSyncConversations({
   // 选定当前活跃根会话：若指定了有效 requestedConvId（支持根会话 ID 或子代理 ID）则优先使用，否则取最近修改的根会话
   const activeConvSummary =
     (reqLower &&
-      (conversations.find((c) => c.cascadeId.toLowerCase() === reqLower) ||
-        conversations.find((c) =>
-          (c.subagents || []).some((s) => s.cascadeId.toLowerCase() === reqLower)
+      (visibleConversations.find((c) => c.cascadeId.toLowerCase() === reqLower) ||
+        visibleConversations.find((c) =>
+          c.subagents.some((s) => s.cascadeId.toLowerCase() === reqLower)
         ))) ||
-    conversations[0] ||
+    visibleConversations[0] ||
     null;
   const safeReqId =
     requestedConvId && !/[\\/]|\.\./.test(String(requestedConvId)) ? requestedConvId : null;
   const activeCascadeId = activeConvSummary?.cascadeId || safeReqId || null;
 
   return {
-    conversations,
+    conversations: visibleConversations,
     activeConvSummary,
     activeCascadeId,
+    requestOnlyConversationId,
   };
 }

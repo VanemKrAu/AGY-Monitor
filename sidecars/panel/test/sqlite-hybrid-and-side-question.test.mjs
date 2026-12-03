@@ -1200,6 +1200,10 @@ test('Empty-shell .db + encrypted .pb fallback recovers CLI conversation steps, 
   const p3Cid = '73384c09-50e3-4434-9b39-f8336aee5909';
   const childCid = '1d0dfb7b-2a04-47b6-bcaf-1eb76aa34e34';
   const orphanPbCid = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const probeCid = 'aaaaaaaa-bbbb-4ccc-8ddd-ffffffffffff';
+  const summaryOnlyProbeCid = 'aaaaaaaa-bbbb-4ccc-8ddd-222222222222';
+  const fullTranscriptProbeCid = 'aaaaaaaa-bbbb-4ccc-8ddd-333333333333';
+  const emptyCid = 'aaaaaaaa-bbbb-4ccc-8ddd-111111111111';
   const normalOlderCid = 'bbbbbbbb-1111-4222-8333-cccccccccccc';
 
   const rpcCalls = [];
@@ -1261,7 +1265,14 @@ test('Empty-shell .db + encrypted .pb fallback recovers CLI conversation steps, 
       step_count INTEGER,
       last_modified_time TEXT,
       app_data_dir TEXT,
+      workspace_uris TEXT,
       raw_summary BLOB
+    );
+    CREATE TABLE conversations_fts (
+      conversation_id TEXT,
+      workspace TEXT,
+      last_modified_time TEXT,
+      chunk_index INTEGER
     );
   `);
   const insSum = sumDb.prepare(`
@@ -1272,12 +1283,26 @@ test('Empty-shell .db + encrypted .pb fallback recovers CLI conversation steps, 
   `);
   insSum.run(p3Cid, '', '', 0, 35, '2026-11-24 15:09:34.2531675+00:00');
   insSum.run(childCid, '', p3Cid, 1, 4, '2026-11-24 15:05:00.0000000+00:00');
-  insSum.run(orphanPbCid, 'Legacy Encrypted Only', '', 0, 20, '2026-11-24 14:00:00.0000000+00:00');
+  insSum.run(orphanPbCid, 'Legacy Encrypted Only', '', 0, 20, '2026-11-24 15:09:52.0000000+00:00');
+  insSum.run(probeCid, '', '', 0, 0, '2026-11-24 15:09:55.0000000+00:00');
+  insSum.run(summaryOnlyProbeCid, '', '', 0, 0, '2026-11-24 15:09:56.0000000+00:00');
+  insSum.run(fullTranscriptProbeCid, '', '', 0, 0, '2026-11-24 15:09:30.0000000+00:00');
+  insSum.run(emptyCid, '', '', 0, 0, '2026-11-24 15:09:50.0000000+00:00');
+  const probeWorkspace = 'file:///C:/Users/dev/AppData/Local/Temp/t3-antigravity-setup-LPBHI4';
+  const assignWorkspace = sumDb.prepare('UPDATE conversation_summaries SET workspace_uris = ? WHERE conversation_id = ?');
+  assignWorkspace.run(JSON.stringify([probeWorkspace]), probeCid);
+  assignWorkspace.run(JSON.stringify(['C:\\Temp\\t3-antigravity-setup-SECOND']), summaryOnlyProbeCid);
+  assignWorkspace.run(JSON.stringify(['C:\\Temp\\t3-antigravity-setup-FULL']), fullTranscriptProbeCid);
+  const workspace = 'file:///C:/projects/example';
+  const addWorkspace = sumDb.prepare('INSERT INTO conversations_fts VALUES (?, ?, ?, -1)');
+  addWorkspace.run(orphanPbCid, workspace, '2026-11-24 15:09:52');
+  addWorkspace.run(emptyCid, workspace, '2026-11-24 15:09:50');
+  addWorkspace.run(p3Cid, workspace, '2026-11-24 15:09:34');
   sumDb.close();
 
   // 2. Create empty-shell .db (steps=0, gen_metadata=0) + encrypted .pb for P3 and orphanPbCid
-  for (const emptyCid of [p3Cid, orphanPbCid]) {
-    const emptyDbPath = join(cliConvDir, `${emptyCid}.db`);
+  for (const cid of [p3Cid, orphanPbCid, probeCid, emptyCid]) {
+    const emptyDbPath = join(cliConvDir, `${cid}.db`);
     const emptyDb = new DatabaseSync(emptyDbPath);
     emptyDb.exec(`
       PRAGMA page_size = 32768;
@@ -1288,7 +1313,7 @@ test('Empty-shell .db + encrypted .pb fallback recovers CLI conversation steps, 
       CREATE TABLE trajectory_metadata_blob (id TEXT PRIMARY KEY, data BLOB);
       PRAGMA user_version = 1;
     `);
-    emptyDb.prepare('INSERT INTO trajectory_meta VALUES (?, ?, 0, 0)').run(emptyCid, emptyCid);
+    emptyDb.prepare('INSERT INTO trajectory_meta VALUES (?, ?, 0, 0)').run(cid, cid);
     emptyDb.prepare("INSERT INTO trajectory_metadata_blob VALUES ('main', X'')").run();
     emptyDb.close();
   }
@@ -1321,8 +1346,10 @@ test('Empty-shell .db + encrypted .pb fallback recovers CLI conversation steps, 
     );
   olderDb.close();
   utimesSync(olderDbPath, 1795520002, 1795520002);
-  utimesSync(join(cliConvDir, `${orphanPbCid}.db`), 1795528800, 1795528800);
-  utimesSync(orphanPbPath, 1795528800, 1795528800);
+  utimesSync(join(cliConvDir, `${orphanPbCid}.db`), 1795532992, 1795532992);
+  utimesSync(orphanPbPath, 1795532992, 1795532992);
+  utimesSync(join(cliConvDir, `${probeCid}.db`), 1795532995, 1795532995);
+  utimesSync(join(cliConvDir, `${emptyCid}.db`), 1795532990, 1795532990);
   utimesSync(join(cliConvDir, `${p3Cid}.db`), 1795532499, 1795532499);
   utimesSync(p3PbPath, 1795532974, 1795532974);
 
@@ -1411,21 +1438,119 @@ test('Empty-shell .db + encrypted .pb fallback recovers CLI conversation steps, 
     'utf8'
   );
 
-  // Verify cli-statusline picks P3 (via .pb mtime) and recovers metrics from transcript.jsonl
+  const fullProbeLogDir = join(cliDir, 'brain', fullTranscriptProbeCid, '.system_generated', 'logs');
+  mkdirSync(fullProbeLogDir, { recursive: true });
+  writeFileSync(
+    join(fullProbeLogDir, 'transcript_full.jsonl'),
+    JSON.stringify({
+      step_index: 1,
+      source: 'MODEL',
+      type: 'PLANNER_RESPONSE',
+      status: 'DONE',
+      created_at: '2026-11-24T15:09:30Z',
+      model: 'gemini-4-neon-xhigh',
+      input_tokens: 1200,
+      cache_read_tokens: 0,
+      output_tokens: 300,
+      content: 'Recovered from transcript_full.jsonl',
+    }) + '\n',
+    'utf8'
+  );
+
+  // CLI fallback skips newer empty sessions and still recovers P3 via transcript.jsonl.
   const prevDataDirEnv = process.env.USAGE_MONITOR_DATA_DIR;
   process.env.USAGE_MONITOR_DATA_DIR = dataDir;
   try {
-    const cliMetrics = resolveCliLocalSessionMetrics({
+    const resolveMetrics = (stdinData) => resolveCliLocalSessionMetrics({
       cliRoot: cliDir,
-      stdinData: null,
+      stdinData,
       nowMs: Date.parse('2026-11-24T15:10:00Z'),
     });
+    const cliMetrics = resolveMetrics(null);
     assert.equal(cliMetrics.found, true);
     assert.equal(cliMetrics.cascadeId, p3Cid);
     assert.equal(cliMetrics.stepCount, 2);
     assert.equal(cliMetrics.sessionTokens, 16431 + 2476 + 10611 + 16432 + 54193);
     assert.ok(cliMetrics.sessionCost > 0.9, `expected priced Neon cost, got ${cliMetrics.sessionCost}`);
     assert.match(cliMetrics.latestModelHint, /Neon/i);
+    assert.equal(resolveMetrics({ cwd: workspace }).cascadeId, p3Cid);
+    const prevEnvCid = process.env.ANTIGRAVITY_CONVERSATION_ID;
+    process.env.ANTIGRAVITY_CONVERSATION_ID = '99999999-8888-4777-8666-555555555555';
+    try {
+      assert.equal(
+        resolveMetrics({ cwd: workspace }).cascadeId,
+        p3Cid,
+        'inherited foreign ANTIGRAVITY_CONVERSATION_ID without local .db/.pb falls back to workspace FTS'
+      );
+    } finally {
+      if (prevEnvCid === undefined) delete process.env.ANTIGRAVITY_CONVERSATION_ID;
+      else process.env.ANTIGRAVITY_CONVERSATION_ID = prevEnvCid;
+    }
+    const explicitMissing = resolveMetrics({ session_id: '88888888-7777-4666-8555-444444444444', cwd: workspace });
+    assert.equal(explicitMissing.found, false, 'explicit missing stdin session_id must not leak another session');
+    assert.equal(explicitMissing.cascadeId, '88888888-7777-4666-8555-444444444444');
+    const explicitMissingCascade = resolveMetrics({ cascade_id: '77777777-6666-4555-8444-333333333333', cwd: workspace });
+    assert.equal(explicitMissingCascade.found, false, 'explicit missing stdin cascade_id must not leak another session');
+    assert.equal(explicitMissingCascade.cascadeId, '77777777-6666-4555-8444-333333333333');
+
+    const explicitEmpty = resolveMetrics({ session_id: emptyCid });
+    assert.equal(explicitEmpty.cascadeId, emptyCid);
+    assert.equal(explicitEmpty.found, false);
+
+    // DB-only empty session cached in emptySigs must pick up a newly created transcript.jsonl immediately.
+    const emptyLogDir = join(cliDir, 'brain', emptyCid, '.system_generated', 'logs');
+    mkdirSync(emptyLogDir, { recursive: true });
+    const emptyTrPath = join(emptyLogDir, 'transcript.jsonl');
+    writeFileSync(
+      emptyTrPath,
+      JSON.stringify({
+        step_index: 1,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: '2026-11-24T15:09:51Z',
+        model: 'gemini-4-neon-xhigh',
+        input_tokens: 1000,
+        cache_read_tokens: 0,
+        output_tokens: 200,
+        content: 'Recovered after emptySigs negative cache',
+      }) + '\n',
+      'utf8'
+    );
+    try {
+      const recoveredFromDbOnly = resolveMetrics({ cwd: workspace });
+      assert.equal(recoveredFromDbOnly.found, true);
+      assert.equal(recoveredFromDbOnly.cascadeId, emptyCid);
+      assert.equal(recoveredFromDbOnly.stepCount, 1);
+    } finally {
+      rmSync(join(cliDir, 'brain', emptyCid), { recursive: true, force: true });
+    }
+    const cliSummaryDb = new DatabaseSync(join(cliDir, 'conversation_summaries.db'));
+    try {
+      const updateStatus = cliSummaryDb.prepare('UPDATE conversation_summaries SET status = ? WHERE conversation_id = ?');
+      updateStatus.run('CASCADE_RUN_STATUS_RUNNING', emptyCid);
+      const runningEmpty = resolveMetrics(null);
+      assert.equal(runningEmpty.cascadeId, emptyCid);
+      assert.equal(runningEmpty.found, false);
+      assert.equal(runningEmpty.targetIsRunning, true);
+      updateStatus.run('CASCADE_RUN_STATUS_IDLE', emptyCid);
+      assert.equal(resolveMetrics(null).cascadeId, p3Cid);
+
+      const updateParent = cliSummaryDb.prepare('UPDATE conversation_summaries SET parent_conversation_id = ? WHERE conversation_id = ?');
+      updateParent.run(emptyCid, childCid);
+      assert.equal(resolveMetrics(null).cascadeId, emptyCid, 'CLI keeps a root with model steps in its child');
+      updateParent.run(p3Cid, childCid);
+      updateParent.run(emptyCid, probeCid);
+      updateStatus.run('CASCADE_RUN_STATUS_RUNNING', probeCid);
+      const runningChild = resolveMetrics(null);
+      assert.equal(runningChild.cascadeId, emptyCid);
+      assert.equal(runningChild.targetIsRunning, true);
+      assert.equal(runningChild.runningSubCount, 1);
+      updateStatus.run('CASCADE_RUN_STATUS_IDLE', probeCid);
+      updateParent.run('', probeCid);
+    } finally {
+      cliSummaryDb.close();
+    }
   } finally {
     if (prevDataDirEnv === undefined) delete process.env.USAGE_MONITOR_DATA_DIR;
     else process.env.USAGE_MONITOR_DATA_DIR = prevDataDirEnv;
@@ -1440,9 +1565,9 @@ test('Empty-shell .db + encrypted .pb fallback recovers CLI conversation steps, 
     import { buildTelemetryPayload } from ${JSON.stringify(builderUrl)};
     import { getCachedTrajectory } from ${JSON.stringify(configUrl)};
 
-    const p1 = await buildTelemetryPayload(${JSON.stringify(p3Cid)}, false, { range: 'all' });
+    const p1 = await buildTelemetryPayload('', false, { range: 'all' });
     const cachedP3 = getCachedTrajectory(${JSON.stringify(p3Cid)});
-    const p2 = await buildTelemetryPayload(${JSON.stringify(p3Cid)}, false, { range: 'all' });
+    const p2 = await buildTelemetryPayload('', false, { range: 'all' });
 
     // Append a new step to P3 transcript.jsonl + touch .pb while empty .db remains untouched
     appendFileSync(
@@ -1464,9 +1589,15 @@ test('Empty-shell .db + encrypted .pb fallback recovers CLI conversation steps, 
     utimesSync(${JSON.stringify(p3PbPath)}, 1795532985, 1795532985);
     const p3 = await buildTelemetryPayload(${JSON.stringify(p3Cid)}, false, { range: 'all' });
 
+    const orphan = await buildTelemetryPayload(${JSON.stringify(orphanPbCid)}, false, { scope: 'conversation' });
+    const probe = await buildTelemetryPayload(${JSON.stringify(summaryOnlyProbeCid)}, false, { scope: 'conversation' });
     const convEntry1 = p1.conversations.find((c) => c.cascadeId === ${JSON.stringify(p3Cid)});
-    const orphanEntry = p1.conversations.find((c) => c.cascadeId === ${JSON.stringify(orphanPbCid)});
+    const orphanEntry = orphan.conversations.find((c) => c.cascadeId === ${JSON.stringify(orphanPbCid)});
     console.log(JSON.stringify({
+      active1: p1.activeConversation?.cascadeId,
+      active2: p2.activeConversation?.cascadeId,
+      list1: p1.conversations.map((c) => c.cascadeId),
+      list2: p2.conversations.map((c) => c.cascadeId),
       title: p1.activeConversation?.title,
       cachedCtxGrpVer: cachedP3?.contextGroupsTelemetry || 0,
       mainSteps1: p1.activeConversation?.agents?.[0]?.stepCount,
@@ -1478,7 +1609,10 @@ test('Empty-shell .db + encrypted .pb fallback recovers CLI conversation steps, 
       mainIn1: p1.activeConversation?.agents?.[0]?.inputTokens,
       mainCache1: p1.activeConversation?.agents?.[0]?.cacheReadTokens,
       mainOut1: p1.activeConversation?.agents?.[0]?.outputTokens,
+      orphanActive: orphan.activeConversation?.cascadeId,
       orphanStepCount: orphanEntry?.stepCount,
+      probeActive: probe.activeConversation?.cascadeId,
+      probeStepCount: probe.activeConversation?.stepCount,
       mainSteps2: p2.activeConversation?.agents?.[0]?.stepCount,
       mainSteps3: p3.activeConversation?.agents?.[0]?.stepCount,
     }));
@@ -1503,6 +1637,19 @@ test('Empty-shell .db + encrypted .pb fallback recovers CLI conversation steps, 
 
   assert.equal(stderr.trim(), '', `expected no noisy stderr on expected CLI 404 fallback, got: ${stderr}`);
   const res = JSON.parse(stdout.trim().split('\n').pop());
+  assert.equal(res.active1, p3Cid);
+  assert.equal(res.active2, p3Cid);
+  assert.ok(res.list1.includes(fullTranscriptProbeCid), 'T3 probe with transcript_full.jsonl is recovered instead of skipped');
+  for (const cid of [orphanPbCid, probeCid, summaryOnlyProbeCid, emptyCid]) {
+    assert.ok(!res.list1.includes(cid), `${cid} is hidden from the default session list`);
+    assert.ok(!res.list2.includes(cid), `${cid} stays hidden on the next poll`);
+  }
+  assert.equal(rpcCalls.some((c) => [probeCid, emptyCid].includes(c.cascadeId)), false,
+    'confirmed empty SQLite sessions skip trajectory RPCs');
+  assert.equal(rpcCalls.filter((c) => c.cascadeId === summaryOnlyProbeCid).length, 1,
+    'a summary-only T3 probe skips background RPCs and is fetched when explicitly opened');
+  assert.equal(res.probeActive, summaryOnlyProbeCid);
+  assert.equal(res.probeStepCount, 0);
   assert.equal(res.title, 'Polyglot P3 八道题离线求解');
   assert.equal(res.cachedCtxGrpVer, 3, 'offline recovered entry keeps contextGroupsTelemetry=3');
   assert.equal(res.mainSteps1, 2);
@@ -1514,7 +1661,8 @@ test('Empty-shell .db + encrypted .pb fallback recovers CLI conversation steps, 
   assert.equal(res.mainIn1, 16431 + 10611);
   assert.equal(res.mainCache1, 16432);
   assert.equal(res.mainOut1, 2476 + 54193);
-  assert.equal(res.orphanStepCount, 0, 'unreadable .pb without transcript normalizes stepCount to 0 instead of raw 20');
+  assert.equal(res.orphanActive, orphanPbCid);
+  assert.equal(res.orphanStepCount, 0, 'explicitly opened unreadable .pb stays normalized during RPC cooldown');
   assert.equal(res.mainSteps2, 2);
   assert.equal(res.mainSteps3, 3, 'growing transcript.jsonl + .pb advances signature even when empty .db is frozen');
 

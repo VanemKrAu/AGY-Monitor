@@ -181,6 +181,122 @@ test('groups subagents under root conversation and computes both per-agent and a
   assert.equal(p.consumption.session.totalTokens,1850);
 });
 
+test('session selection ignores newer idle empty roots and still resolves explicit requests', async () => {
+  const empty = { trajectory: { steps: [] } };
+  const idle = { stepCount: 0, status: 'CASCADE_RUN_STATUS_IDLE' };
+  const h = backendHarness({
+    trajectories: { real: raw, probe: empty, acp: empty, cli: empty, desktop: empty },
+    summaries: {
+      real: { ...idle, stepCount: 1, lastModifiedTime: '2026-01-01T00:00:10Z' },
+      probe: {
+        ...idle,
+        workspaceUri: 'file:///C:/Users/dev/AppData/Local/Temp/t3-antigravity-setup-LPBHI4',
+        appDataDir: 'antigravity-acp',
+        lastModifiedTime: '2026-01-01T00:00:50Z',
+      },
+      acp: { ...idle, appDataDir: 'antigravity-acp', lastModifiedTime: '2026-01-01T00:00:40Z' },
+      cli: { ...idle, appDataDir: 'antigravity-cli', lastModifiedTime: '2026-01-01T00:00:30Z' },
+      desktop: { ...idle, appDataDir: 'antigravity', lastModifiedTime: '2026-01-01T00:00:20Z' },
+    },
+  });
+  const read = async (data = {}) => JSON.parse((await h.executeTelemetryAction(data)).body);
+  const automatic = await read();
+  assert.equal(automatic.activeConversation.cascadeId, 'real');
+  assert.deepEqual(automatic.conversations.map((c) => c.cascadeId), ['real']);
+
+  for (const id of ['probe', 'desktop']) {
+    const selected = await read({ scope: 'conversation', conversationId: id.toUpperCase() });
+    assert.equal(selected.activeConversation.cascadeId, id);
+    assert.equal(selected.activeConversation.stepCount, 0);
+    assert.ok(selected.conversations.some((c) => c.cascadeId === id));
+
+    const callsBeforeFastRead = h.state.calls.length;
+    const fast = await read({ scope: 'conversation', conversationId: id });
+    assert.equal(fast.scope, 'conversation');
+    assert.equal(fast.activeConversation.cascadeId, id);
+    assert.equal(fast.activeConversation.stepCount, 0);
+    assert.equal(h.state.calls.length, callsBeforeFastRead);
+
+    const resumed = await read({ scope: 'conversation' });
+    assert.equal(resumed.activeConversation.cascadeId, 'real');
+    assert.deepEqual(resumed.conversations.map((c) => c.cascadeId), ['real']);
+  }
+
+  h.state.summaries.real.stepCount = 0;
+  h.state.trajectories.real = empty;
+  const noActivity = await read();
+  assert.deepEqual(noActivity.conversations, []);
+  assert.equal(noActivity.activeConversation.cascadeId, null);
+});
+
+test('follow latest retains zero-step roots with live or recorded family activity', async () => {
+  const empty = { trajectory: { steps: [] } };
+  const idle = { stepCount: 0, status: 'CASCADE_RUN_STATUS_IDLE' };
+  const running = { ...idle, status: 'CASCADE_RUN_STATUS_RUNNING' };
+  const child = (root) => ({ parentConversationId: root, rootConversationId: root });
+  const h = backendHarness({
+    trajectories: {
+      liveRoot: empty, liveFamily: empty, liveChild: empty,
+      completedFamily: empty, completedChild: raw, emptyFamily: empty, idleChild: empty,
+    },
+    summaries: {
+      liveRoot: {
+        ...running,
+        workspaceUri: '/tmp/t3-antigravity-setup-RUNNING',
+        lastModifiedTime: '2026-01-01T00:00:50Z',
+      },
+      liveFamily: { ...idle, lastModifiedTime: '2026-01-01T00:00:10Z' },
+      liveChild: { ...running, lastModifiedTime: '2026-01-01T00:00:40Z', trajectoryMetadata: child('liveFamily') },
+      completedFamily: { ...idle, lastModifiedTime: '2026-01-01T00:00:10Z' },
+      completedChild: { ...idle, stepCount: 1, lastModifiedTime: '2026-01-01T00:00:30Z', trajectoryMetadata: child('completedFamily') },
+      emptyFamily: { ...idle, lastModifiedTime: '2026-01-01T00:00:55Z' },
+      idleChild: { ...idle, lastModifiedTime: '2026-01-01T00:00:55Z', trajectoryMetadata: child('emptyFamily') },
+    },
+  });
+  const initial = await h.buildTelemetryPayloadInternal('');
+  assert.equal(initial.activeConversation.cascadeId, 'liveRoot');
+  assert.equal(initial.activeConversation.stepCount, 0);
+  assert.equal(initial.activeConversation.isRunning, true);
+  assert.deepEqual(Array.from(initial.conversations, (c) => [c.cascadeId, c.stepCount, c.totalStepCount, c.isRunning]), [
+    ['liveRoot', 0, 0, true],
+    ['liveFamily', 0, 0, true],
+    ['completedFamily', 0, 1, false],
+  ]);
+  h.state.summaries.liveRoot.status = idle.status;
+  const childRunning = await h.buildTelemetryPayloadInternal('');
+  assert.equal(childRunning.activeConversation.cascadeId, 'liveFamily');
+  assert.equal(childRunning.activeConversation.aggregated.isRunning, true);
+  h.state.summaries.liveChild.status = idle.status;
+  const completed = await h.buildTelemetryPayloadInternal('');
+  assert.equal(completed.activeConversation.cascadeId, 'completedFamily');
+  assert.equal(completed.activeConversation.aggregated.stepCount, 1);
+  const selectedChild = await h.buildTelemetryPayloadInternal('idleChild');
+  assert.equal(selectedChild.activeConversation.cascadeId, 'emptyFamily');
+  assert.equal(selectedChild.activeConversation.subagentCount, 1);
+
+  // Request-only empty side question under a nonempty parent must not linger after switching back to the parent.
+  const hSide = backendHarness({
+    trajectories: { parentMain: raw, emptySide: empty },
+    summaries: {
+      parentMain: { ...idle, stepCount: 1, lastModifiedTime: '2026-01-01T00:00:20Z' },
+      emptySide: {
+        ...idle,
+        isSideQuestion: true,
+        forkParentConversationId: 'parentMain',
+        lastModifiedTime: '2026-01-01T00:00:25Z',
+      },
+    },
+  });
+  const readSide = async (data = {}) => JSON.parse((await hSide.executeTelemetryAction(data)).body);
+  const openSide = await readSide({ scope: 'conversation', conversationId: 'emptySide' });
+  assert.equal(openSide.activeConversation.cascadeId, 'parentMain');
+  assert.equal(openSide.activeConversation.sideQuestionCount, 1);
+  const backToParent = await readSide({ scope: 'conversation', conversationId: 'parentMain' });
+  assert.equal(backToParent.activeConversation.cascadeId, 'parentMain');
+  assert.equal(backToParent.activeConversation.sideQuestionCount, 0);
+  assert.equal(backToParent.activeConversation.agents.length, 1);
+});
+
 test('discovers and links subagents from parent invokeSubagent steps after Antigravity restart when omitted from trajectorySummaries',async()=>{
   const rootWithInvoke={
     trajectory:{
@@ -2420,6 +2536,12 @@ test('CLI context percentage uses only the target session when falling back to a
   assert.equal(contextPct({ stdinData: { session_id: 'session-a' } }), 81);
   assert.equal(contextPct({}), 81);
   assert.equal(contextPct({ nowMs: nowMs + 3_600_000 }), null);
+  const emptySnapshot = { ...snapshot, activeConversation: { ...snapshot.activeConversation, stepCount: 0 } };
+  assert.equal(contextPct({ snapshot: emptySnapshot }), null);
+  assert.equal(contextPct({ snapshot: emptySnapshot, stdinData: { session_id: 'session-a' } }), 81);
+  assert.equal(contextPct({
+    snapshot: { ...emptySnapshot, activeConversation: { ...emptySnapshot.activeConversation, isRunning: true } },
+  }), 81);
 
   const localMetrics = { cascadeId: 'session-a', usedPct: 32 };
   const stdinData = { context_window: { used_percentage: 0 } };

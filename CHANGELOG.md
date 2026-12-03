@@ -2,6 +2,24 @@
 
 All notable changes to **AGY Monitor** are documented in this file.
 
+## [1.2.9] - 2026-12
+
+### 更新内容
+
+- 过滤下拉列表与「跟随最新会话」中无意义的 0 步空闲会话（含 T3 Code 临时探测 `t3-antigravity-setup-*`、未发起首轮调用的 `antigravity-acp` / `antigravity-cli` / 桌面端空会话及不可读空壳 `.pb`），同时保留正在运行中的 0 步会话、子代理已有步骤或运行中的会话族，以及用户显式打开的空会话。
+- 为仅在摘要中存在的 `t3-antigravity-setup-*` 临时探测会话跳过无效的后台轨迹 RPC，并在离开临时打开的空会话或空旁路提问时自动刷新下拉列表与会话计数。
+- 对齐 CLI 状态栏（`cli-statusline.mjs`）逻辑：自动匹配工作区与本地最新文件时跳过 0 步空闲会话，显式 stdin 会话 ID（`session_id` / `conversation_id` / `cascade_id`）保持隔离不串用其他会话，继承外部 `ANTIGRAVITY_CONVERSATION_ID` 在本地缺失时正常回退工作区；同时为已确认读空的本地 `.db` 增加带上限的签名缓存以避免重复打开 SQLite。
+- 将 `agy-monitor.zip` 解压至 `~/.gemini/config/plugins/` 以得到 `agy-monitor/` 目录，或在应用内更新，然后重启宿主。构建、自动化测试（284 项）和发布包打包均已通过。
+
+### What's Changed
+
+- Filtered idle 0-step root conversations (including temporary `t3-antigravity-setup-*` probe sessions, unused `antigravity-acp` / `antigravity-cli` / Desktop draft sessions, and unreadable empty `.pb` shells) from the session dropdown and Follow Latest, while retaining running 0-step sessions, families with running or non-empty subagents, and explicitly requested empty sessions.
+- Skipped unnecessary background trajectory RPCs for summary-only `t3-antigravity-setup-*` probes, and refreshed the dropdown automatically when switching away from an explicitly opened empty session or empty side question.
+- Updated the CLI statusline (`cli-statusline.mjs`) to skip idle 0-step sessions during automatic workspace and latest-file selection, keep explicit stdin IDs (`session_id` / `conversation_id` / `cascade_id`) scoped without leaking another session, fall back cleanly when an inherited `ANTIGRAVITY_CONVERSATION_ID` is absent locally, and cache confirmed-empty SQLite signatures to avoid repeated DB opens.
+- Extract `agy-monitor.zip` into `~/.gemini/config/plugins/` to create the `agy-monitor/` directory, or update in the app, then restart the host. The build, automated tests (284 passing), and release packaging passed.
+
+[Full Changelog](https://github.com/infinitex233/AGY-Monitor/compare/v1.2.8...v1.2.9)
+
 ## [1.2.8] - 2026-12
 
 ### 更新内容

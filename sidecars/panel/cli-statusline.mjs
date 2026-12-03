@@ -136,38 +136,50 @@ function normalizePathForMatch(rawPath) {
   return normalizePathForWorkspaceMatch(rawPath);
 }
 
-function extractConversationIdFromStdin(stdinData) {
-  if (!stdinData || typeof stdinData !== 'object') return '';
+const UUID_STRICT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+function extractConversationIdSourceFromStdin(stdinData) {
+  if (!stdinData || typeof stdinData !== 'object') {
+    return { cid: '', explicit: false };
+  }
   const direct = String(
-    stdinData.conversation_id ||
+    stdinData.cascade_id ||
+      stdinData.cascadeId ||
+      stdinData.conversation_id ||
       stdinData.conversationId ||
       stdinData.session_id ||
       stdinData.sessionId ||
-      process.env.ANTIGRAVITY_CONVERSATION_ID ||
       ''
   )
     .trim()
     .toLowerCase();
-  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(direct)) {
-    return direct;
+  if (UUID_STRICT_RE.test(direct)) {
+    return { cid: direct, explicit: true };
   }
   const transcriptPath = String(stdinData.transcript_path || stdinData.transcriptPath || '');
   const m = transcriptPath.match(
     /[\\/]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})[\\/]/i
   );
-  return m ? m[1].toLowerCase() : '';
+  if (m) {
+    return { cid: m[1].toLowerCase(), explicit: true };
+  }
+  const envCid = String(process.env.ANTIGRAVITY_CONVERSATION_ID || '').trim().toLowerCase();
+  if (UUID_STRICT_RE.test(envCid)) {
+    return { cid: envCid, explicit: false };
+  }
+  return { cid: '', explicit: false };
 }
 
-function findConversationIdByWorkspaceFts(cliRoot, cwd) {
-  if (!cwd) return '';
+function findConversationIdsByWorkspaceFts(cliRoot, cwd) {
+  if (!cwd) return [];
   const summariesDbPath = join(cliRoot, 'conversation_summaries.db');
-  if (!existsSync(summariesDbPath)) return '';
+  if (!existsSync(summariesDbPath)) return [];
 
   const normCwd = normalizePathForMatch(cwd);
-  if (!normCwd) return '';
+  if (!normCwd) return [];
 
   try {
-    const matched = withReadOnlySqliteDb(summariesDbPath, (db) => {
+    return withReadOnlySqliteDb(summariesDbPath, (db) => {
       const rows = db
         .prepare(
           `SELECT conversation_id, workspace, last_modified_time
@@ -177,25 +189,101 @@ function findConversationIdByWorkspaceFts(cliRoot, cwd) {
             LIMIT 40`
         )
         .all();
-      for (const row of rows || []) {
-        const ws = normalizePathForMatch(row?.workspace);
-        const cid = String(row?.conversation_id || '').trim().toLowerCase();
-        if (cid && ws && ws === normCwd) {
-          return cid;
-        }
-      }
-      return '';
-    });
-    return matched || '';
+      return rows
+        .filter((row) => normalizePathForMatch(row.workspace) === normCwd)
+        .map((row) => String(row.conversation_id || '').trim().toLowerCase())
+        .filter(Boolean);
+    }) || [];
   } catch {
     // 忽略不存在 conversations_fts 表或读取失败
-    return '';
+    return [];
   }
 }
 
 function resolveCliTranscriptPath(cliRoot, cid) {
   if (!cliRoot || !cid) return '';
   return resolveTranscriptPathInLogsDir(join(cliRoot, 'brain', cid, '.system_generated', 'logs'));
+}
+
+function readCliTranscript(cliRoot, cid) {
+  const path = resolveCliTranscriptPath(cliRoot, cid);
+  return path ? buildTranscriptFallbackTrajectory(path, cid) : null;
+}
+
+function getCliSummaryRootId(cid, summary) {
+  const rootCid = summary?.rootConversationId;
+  return (rootCid && rootCid !== cid ? rootCid : summary?.parentConversationId) || cid;
+}
+
+function listCliConversationCandidates(convDir, summariesMap) {
+  const byCid = new Map();
+  for (const name of readdirSync(convDir)) {
+    const isDb = name.endsWith('.db');
+    if (!isDb && !name.endsWith('.pb')) continue;
+    const cid = name.slice(0, -3).toLowerCase();
+    const full = join(convDir, name);
+    let mtimeMs = 0;
+    try {
+      mtimeMs = statSync(full).mtimeMs || 0;
+    } catch {
+      // Ignore unreadable files when ordering candidates.
+    }
+    const entry = byCid.get(cid) || {
+      cid,
+      mtimeMs: 0,
+      isSubagent: getCliSummaryRootId(cid, summariesMap.get(cid)) !== cid,
+    };
+    if (isDb) entry.dbPath = full;
+    else entry.pbPath = full;
+    entry.mtimeMs = Math.max(entry.mtimeMs, mtimeMs);
+    byCid.set(cid, entry);
+  }
+  return [...byCid.values()].sort((a, b) => a.isSubagent - b.isSubagent || b.mtimeMs - a.mtimeMs);
+}
+
+const MAX_CLI_EMPTY_SIG_MEMO = 64;
+
+function computeCliTargetFileSig(cliRoot, cid, dbPath, pbPath) {
+  const walInfo = dbPath ? computeSqliteWalSig(dbPath) : { exists: false, mtimeMs: 0, sig: '' };
+  let fallbackMtimeMs = 0;
+  const fbParts = [];
+  if (pbPath && (!walInfo.exists || existsSync(pbPath))) {
+    try {
+      const pbSt = statSync(pbPath, { throwIfNoEntry: false });
+      if (pbSt) {
+        fallbackMtimeMs = Math.max(fallbackMtimeMs, Number(pbSt.mtimeMs || 0));
+        fbParts.push(`p:${Math.floor(Number(pbSt.mtimeMs || 0))}:${Number(pbSt.size || 0)}`);
+      }
+    } catch {
+      // 忽略 stat 异常
+    }
+  }
+  const trPath = resolveCliTranscriptPath(cliRoot, cid);
+  if (trPath) {
+    try {
+      const trSt = statSync(trPath, { throwIfNoEntry: false });
+      if (trSt) {
+        fallbackMtimeMs = Math.max(fallbackMtimeMs, Number(trSt.mtimeMs || 0));
+        fbParts.push(`t:${Math.floor(Number(trSt.mtimeMs || 0))}:${Number(trSt.size || 0)}`);
+      }
+    } catch {
+      // 忽略 stat 异常
+    }
+  }
+  const fallbackSigPart = fbParts.join(',');
+  const dbMtimeMs = Math.max(walInfo.mtimeMs || 0, fallbackMtimeMs);
+  const combinedSig = [walInfo.sig, fallbackSigPart].filter(Boolean).join('~');
+  return { walInfo, dbMtimeMs, combinedSig };
+}
+
+function trimEmptySigMemo(mapObj) {
+  const keys = Object.keys(mapObj);
+  if (keys.length <= MAX_CLI_EMPTY_SIG_MEMO) return mapObj;
+  const trimmed = {};
+  for (const key of keys.slice(keys.length - MAX_CLI_EMPTY_SIG_MEMO)) {
+    trimmed[key] = mapObj[key];
+  }
+  return trimmed;
 }
 
 /**
@@ -214,163 +302,236 @@ export function resolveCliLocalSessionMetrics({
   let runningRootCount = 0;
   let runningSubCount = 0;
   const freshRunningRootIds = [];
-  for (const [cidKey, summary] of summariesMap.entries()) {
+  const runningFamilyIds = new Set();
+  const subagentsByRoot = new Map();
+  for (const [cid, summary] of summariesMap.entries()) {
+    const rootId = getCliSummaryRootId(cid, summary);
+    if (rootId !== cid) {
+      if (!subagentsByRoot.has(rootId)) subagentsByRoot.set(rootId, []);
+      subagentsByRoot.get(rootId).push(cid);
+    }
     const isFreshRunning =
       summary.status === 'CASCADE_RUN_STATUS_RUNNING' &&
       summary.lastModifiedMs > 0 &&
       nowMs - summary.lastModifiedMs <= CLI_RUNNING_STALE_MS;
     if (!isFreshRunning) continue;
-    if (summary.parentConversationId) runningSubCount += 1;
+    runningFamilyIds.add(rootId);
+    if (rootId !== cid) runningSubCount += 1;
     else {
       runningRootCount += 1;
-      freshRunningRootIds.push(String(cidKey || '').toLowerCase());
+      freshRunningRootIds.push(cid);
     }
   }
 
-  if (!existsSync(convDir)) {
-    return {
-      found: false,
-      runningRootCount,
-      runningSubCount,
-    };
+  const { cid: requestedCid, explicit: explicitRequestedCid } =
+    extractConversationIdSourceFromStdin(stdinData);
+  const requestedRootId = requestedCid
+    ? getCliSummaryRootId(requestedCid, summariesMap.get(requestedCid))
+    : '';
+  const emptyMetrics = {
+    found: false,
+    runningRootCount,
+    runningSubCount,
+    ...(explicitRequestedCid && requestedCid
+      ? { cascadeId: requestedCid, targetIsRunning: runningFamilyIds.has(requestedRootId) }
+      : {}),
+  };
+  if (!existsSync(convDir)) return emptyMetrics;
+
+  const effectiveDataDir = String(process.env.USAGE_MONITOR_DATA_DIR || '').trim() || DATA_DIR;
+  const cliTrajMemoFile = join(effectiveDataDir, 'cli-statusline-traj-memo.json');
+  const prevMemo = loadJson(cliTrajMemoFile, null);
+  const emptySigState = {
+    prev:
+      prevMemo && typeof prevMemo.emptySigs === 'object' && prevMemo.emptySigs !== null
+        ? prevMemo.emptySigs
+        : {},
+    next:
+      prevMemo && typeof prevMemo.emptySigs === 'object' && prevMemo.emptySigs !== null
+        ? { ...prevMemo.emptySigs }
+        : {},
+    dirty: false,
+  };
+  const readCandidate = ({ cid, dbPath, pbPath }, automatic) => readCliTargetMetrics({
+    cliRoot,
+    convDir,
+    summariesMap,
+    targetCid: cid,
+    dbPath: dbPath || join(convDir, `${cid}.db`),
+    pbPath: pbPath || join(convDir, `${cid}.pb`),
+    nowMs,
+    runningRootCount,
+    runningSubCount,
+    freshRunningRootIds,
+    runningFamilyIds,
+    subagentsByRoot,
+    cliTrajMemoFile,
+    prevMemo,
+    emptySigState,
+    automatic,
+  });
+  if (requestedCid) {
+    const explicitMetrics = readCandidate({ cid: requestedCid }, false);
+    if (explicitMetrics) return explicitMetrics;
+    if (explicitRequestedCid) return emptyMetrics;
   }
 
-  let targetCid = extractConversationIdFromStdin(stdinData);
   const effectiveCwd =
     stdinData?.cwd ||
     stdinData?.workspace?.current_dir ||
     stdinData?.workspace?.project_dir ||
     '';
-  if (!targetCid && effectiveCwd) {
-    const ftsCid = findConversationIdByWorkspaceFts(cliRoot, effectiveCwd);
-    if (
-      ftsCid &&
-      (existsSync(join(convDir, `${ftsCid}.db`)) || existsSync(join(convDir, `${ftsCid}.pb`)))
-    ) {
-      targetCid = ftsCid;
-    }
+  const workspaceIds = new Set(findConversationIdsByWorkspaceFts(cliRoot, effectiveCwd));
+  for (const cid of workspaceIds) {
+    const metrics = readCandidate({ cid }, true);
+    if (metrics) return metrics;
   }
-
-  let dbPath = targetCid ? join(convDir, `${targetCid}.db`) : '';
-  let pbPath = targetCid ? join(convDir, `${targetCid}.pb`) : '';
-  if (!targetCid || (!existsSync(dbPath) && !existsSync(pbPath))) {
-    let candidates = [];
-    try {
-      const byCid = new Map();
-      for (const name of readdirSync(convDir)) {
-        const isDb = name.endsWith('.db');
-        const isPb = !isDb && name.endsWith('.pb');
-        if (!isDb && !isPb) continue;
-        const cid = name.slice(0, -3).toLowerCase();
-        const full = join(convDir, name);
-        let mtimeMs = 0;
-        try {
-          mtimeMs = statSync(full).mtimeMs || 0;
-        } catch {
-          // 忽略单文件 stat 异常
-        }
-        const existing = byCid.get(cid);
-        if (!existing) {
-          const summary = summariesMap.get(cid);
-          byCid.set(cid, {
-            cid,
-            dbFull: isDb ? full : '',
-            pbFull: isPb ? full : '',
-            mtimeMs,
-            isSubagent: Boolean(summary?.parentConversationId),
-          });
-        } else {
-          if (isDb) existing.dbFull = full;
-          if (isPb) existing.pbFull = full;
-          if (mtimeMs > existing.mtimeMs) existing.mtimeMs = mtimeMs;
-        }
-      }
-      candidates = Array.from(byCid.values()).sort((a, b) => b.mtimeMs - a.mtimeMs);
-    } catch {
-      candidates = [];
-    }
-
-    const picked = candidates.find((c) => !c.isSubagent) || candidates[0];
-    if (picked) {
-      targetCid = picked.cid;
-      dbPath = picked.dbFull || join(convDir, `${picked.cid}.db`);
-      pbPath = picked.pbFull || join(convDir, `${picked.cid}.pb`);
-    }
+  let candidates = [];
+  try {
+    candidates = listCliConversationCandidates(convDir, summariesMap);
+  } catch {
+    // The conversation directory may disappear between existsSync and readdirSync.
   }
+  for (const candidate of candidates) {
+    if (workspaceIds.has(candidate.cid)) continue;
+    const metrics = readCandidate(candidate, true);
+    if (metrics) return metrics;
+  }
+  if (emptySigState.dirty) {
+    saveJson(cliTrajMemoFile, {
+      ...(prevMemo && typeof prevMemo === 'object' ? prevMemo : {}),
+      emptySigs: trimEmptySigMemo(emptySigState.next),
+    });
+  }
+  return emptyMetrics;
+}
 
+function readCliTargetMetrics({
+  cliRoot,
+  convDir,
+  summariesMap,
+  targetCid,
+  dbPath,
+  pbPath,
+  nowMs,
+  runningRootCount,
+  runningSubCount,
+  freshRunningRootIds,
+  runningFamilyIds,
+  subagentsByRoot,
+  cliTrajMemoFile,
+  prevMemo,
+  emptySigState,
+  automatic,
+}) {
   const hasDbFile = Boolean(dbPath && existsSync(dbPath));
   const hasPbFile = Boolean(pbPath && existsSync(pbPath));
-  if (!hasDbFile && !hasPbFile) {
-    return {
-      found: false,
-      runningRootCount,
-      runningSubCount,
-    };
+  if (!hasDbFile && !hasPbFile) return null;
+
+  const origCid = targetCid;
+  const initialFileSig = computeCliTargetFileSig(cliRoot, origCid, dbPath, pbPath);
+  const summaryRootId = getCliSummaryRootId(origCid, summariesMap.get(origCid));
+  if (
+    automatic &&
+    summaryRootId === origCid &&
+    !runningFamilyIds.has(origCid) &&
+    !subagentsByRoot.has(origCid) &&
+    initialFileSig.combinedSig &&
+    emptySigState.prev[origCid] === initialFileSig.combinedSig
+  ) {
+    return null;
   }
 
-  if (hasDbFile) {
-    const parentLink = readLocalSqliteParentLink(dbPath);
-    if (parentLink?.parentConversationId || parentLink?.rootConversationId) {
-      const candidateRootId = parentLink.rootConversationId || parentLink.parentConversationId;
-      const rootDb = join(convDir, `${candidateRootId}.db`);
-      const rootPb = join(convDir, `${candidateRootId}.pb`);
-      if (candidateRootId && (existsSync(rootDb) || existsSync(rootPb))) {
-        targetCid = candidateRootId;
+  const parentLink = hasDbFile ? readLocalSqliteParentLink(dbPath) : null;
+  const linkedRootId = getCliSummaryRootId(targetCid, parentLink);
+  const rootId = linkedRootId !== targetCid ? linkedRootId : summaryRootId;
+  let fileSig = initialFileSig;
+  if (rootId !== targetCid) {
+    const rootDb = join(convDir, `${rootId}.db`);
+    const rootPb = join(convDir, `${rootId}.pb`);
+    if (existsSync(rootDb) || existsSync(rootPb)) {
+      targetCid = rootId;
+      dbPath = rootDb;
+      pbPath = rootPb;
+      fileSig = computeCliTargetFileSig(cliRoot, targetCid, dbPath, pbPath);
+    }
+  }
+
+  let { walInfo, dbMtimeMs, combinedSig } = fileSig;
+  let targetMemoKey = combinedSig ? `v2::${targetCid}::${combinedSig}` : '';
+  let memoMetrics = targetMemoKey && prevMemo?.targetKey === targetMemoKey ? prevMemo.metrics : null;
+  let traj = null;
+  let steps = [];
+  let sqliteConfirmedEmptyOrReadable = !walInfo.exists;
+  if (!memoMetrics) {
+    const sqliteReadStatus = {};
+    traj = walInfo.exists
+      ? readLocalSqliteTrajectory(dbPath, {
+          cascadeId: targetCid,
+          isRunning: runningFamilyIds.has(targetCid),
+          statusOut: sqliteReadStatus,
+        })
+      : null;
+    if (walInfo.exists) {
+      sqliteConfirmedEmptyOrReadable = Boolean(traj || sqliteReadStatus.confirmedEmpty);
+    }
+    const rootCid = traj?.parentConversationId && (traj.rootConversationId || traj.parentConversationId);
+    if (rootCid && rootCid !== targetCid) {
+      const rootDb = join(convDir, `${rootCid}.db`);
+      const rootPb = join(convDir, `${rootCid}.pb`);
+      const rootReadStatus = {};
+      const rootTraj = existsSync(rootDb)
+        ? readLocalSqliteTrajectory(rootDb, { isRunning: true, statusOut: rootReadStatus })
+        : null;
+      if (rootTraj || existsSync(rootPb) || resolveCliTranscriptPath(cliRoot, rootCid)) {
+        targetCid = rootCid;
         dbPath = rootDb;
         pbPath = rootPb;
+        traj = rootTraj;
+        ({ walInfo, dbMtimeMs, combinedSig } = computeCliTargetFileSig(
+          cliRoot,
+          targetCid,
+          dbPath,
+          pbPath
+        ));
+        sqliteConfirmedEmptyOrReadable = !walInfo.exists || Boolean(rootTraj || rootReadStatus.confirmedEmpty);
+        targetMemoKey = combinedSig ? `v2::${targetCid}::${combinedSig}` : '';
+        memoMetrics =
+          targetMemoKey && prevMemo?.targetKey === targetMemoKey ? prevMemo.metrics : null;
       }
     }
-  } else {
-    const summaryParent = summariesMap.get(targetCid)?.parentConversationId || '';
-    if (summaryParent) {
-      const rootDb = join(convDir, `${summaryParent}.db`);
-      const rootPb = join(convDir, `${summaryParent}.pb`);
-      if (existsSync(rootDb) || existsSync(rootPb)) {
-        targetCid = summaryParent;
-        dbPath = rootDb;
-        pbPath = rootPb;
-      }
+    if (!memoMetrics) {
+      if (!traj?.steps?.length) traj = readCliTranscript(cliRoot, targetCid);
+      if (traj) steps = extractModelSteps(traj.steps, traj.generatorMetadata || []);
     }
   }
 
-  const walInfo = dbPath ? computeSqliteWalSig(dbPath) : { exists: false, mtimeMs: 0, sig: '' };
-  let fallbackMtimeMs = 0;
-  let fallbackSigPart = '';
-  if (!walInfo.exists || (pbPath && existsSync(pbPath))) {
-    const fbParts = [];
-    if (pbPath) {
-      try {
-        const pbSt = statSync(pbPath, { throwIfNoEntry: false });
-        if (pbSt) {
-          fallbackMtimeMs = Math.max(fallbackMtimeMs, Number(pbSt.mtimeMs || 0));
-          fbParts.push(`p:${Math.floor(Number(pbSt.mtimeMs || 0))}:${Number(pbSt.size || 0)}`);
-        }
-      } catch {
-        // 忽略 stat 异常
+  const targetIsRunning = runningFamilyIds.has(targetCid);
+  if (automatic && !targetIsRunning && !memoMetrics?.found && steps.length === 0) {
+    const childHasSteps = subagentsByRoot.get(targetCid)?.some((cid) => {
+      const sqliteTraj = readLocalSqliteTrajectory(join(convDir, `${cid}.db`), { cascadeId: cid });
+      const childTraj = sqliteTraj?.steps?.length ? sqliteTraj : readCliTranscript(cliRoot, cid);
+      return childTraj && extractModelSteps(childTraj.steps, childTraj.generatorMetadata || []).length > 0;
+    });
+    if (!childHasSteps) {
+      if (
+        sqliteConfirmedEmptyOrReadable &&
+        targetCid === origCid &&
+        !subagentsByRoot.has(origCid) &&
+        initialFileSig.combinedSig &&
+        emptySigState.next[origCid] !== initialFileSig.combinedSig
+      ) {
+        emptySigState.next[origCid] = initialFileSig.combinedSig;
+        emptySigState.dirty = true;
       }
+      return null;
     }
-    const trPath = resolveCliTranscriptPath(cliRoot, targetCid);
-    if (trPath) {
-      try {
-        const trSt = statSync(trPath, { throwIfNoEntry: false });
-        if (trSt) {
-          fallbackMtimeMs = Math.max(fallbackMtimeMs, Number(trSt.mtimeMs || 0));
-          fbParts.push(`t:${Math.floor(Number(trSt.mtimeMs || 0))}:${Number(trSt.size || 0)}`);
-        }
-      } catch {
-        // 忽略 stat 异常
-      }
-    }
-    fallbackSigPart = fbParts.join(',');
   }
-  const dbMtimeMs = Math.max(walInfo.mtimeMs || 0, fallbackMtimeMs);
-  const targetLower = String(targetCid || '').toLowerCase();
-  const targetIsRunning = freshRunningRootIds.includes(targetLower);
+  if (Object.prototype.hasOwnProperty.call(emptySigState.next, targetCid)) {
+    delete emptySigState.next[targetCid];
+    emptySigState.dirty = true;
+  }
 
-  const effectiveDataDir = String(process.env.USAGE_MONITOR_DATA_DIR || '').trim() || DATA_DIR;
-  const cliTrajMemoFile = join(effectiveDataDir, 'cli-statusline-traj-memo.json');
-  const combinedSig = [walInfo.sig, fallbackSigPart].filter(Boolean).join('~');
-  const prevMemo = combinedSig ? loadJson(cliTrajMemoFile, null) : null;
   const prevOtherCache =
     prevMemo && typeof prevMemo.otherWaiting === 'object' && prevMemo.otherWaiting !== null
       ? prevMemo.otherWaiting
@@ -381,7 +542,7 @@ export function resolveCliLocalSessionMetrics({
   let otherLocalWaiting = false;
   let checkedOthers = 0;
   for (const runCid of freshRunningRootIds) {
-    if (!runCid || runCid === targetLower) continue;
+    if (!runCid || runCid === targetCid) continue;
     if (checkedOthers >= 3) break;
     const otherDb = join(convDir, `${runCid}.db`);
     const otherWal = computeSqliteWalSig(otherDb);
@@ -414,21 +575,16 @@ export function resolveCliLocalSessionMetrics({
     }
   }
 
-  const targetMemoKey = combinedSig ? `v2::${targetCid}::${combinedSig}` : '';
-  if (
-    targetMemoKey &&
-    prevMemo?.targetKey === targetMemoKey &&
-    prevMemo?.metrics &&
-    typeof prevMemo.metrics === 'object'
-  ) {
-    if (memoDirty) {
+  if (memoMetrics) {
+    if (memoDirty || emptySigState.dirty) {
       saveJson(cliTrajMemoFile, {
         targetKey: targetMemoKey,
-        metrics: prevMemo.metrics,
+        metrics: memoMetrics,
         otherWaiting: { ...prevOtherCache, ...nextOtherCache },
+        emptySigs: trimEmptySigMemo(emptySigState.next),
       });
     }
-    const m = prevMemo.metrics;
+    const m = memoMetrics;
     if (!m.found) {
       return {
         found: false,
@@ -473,67 +629,7 @@ export function resolveCliLocalSessionMetrics({
     };
   }
 
-  let traj = walInfo.exists
-    ? readLocalSqliteTrajectory(dbPath, {
-        cascadeId: targetCid,
-        isRunning: targetIsRunning,
-      })
-    : null;
-  if (traj?.parentConversationId) {
-    const rootCid = traj.rootConversationId || traj.parentConversationId;
-    const rootDb = join(convDir, `${rootCid}.db`);
-    const rootPb = join(convDir, `${rootCid}.pb`);
-    if (rootCid && rootCid !== targetCid) {
-      if (existsSync(rootDb)) {
-        const rootTraj = readLocalSqliteTrajectory(rootDb, { isRunning: true });
-        if (rootTraj) {
-          targetCid = rootCid;
-          dbPath = rootDb;
-          pbPath = rootPb;
-          traj = rootTraj;
-        } else if (existsSync(rootPb) || resolveCliTranscriptPath(cliRoot, rootCid)) {
-          targetCid = rootCid;
-          dbPath = rootDb;
-          pbPath = rootPb;
-          traj = null;
-        }
-      } else if (existsSync(rootPb) || resolveCliTranscriptPath(cliRoot, rootCid)) {
-        targetCid = rootCid;
-        dbPath = rootDb;
-        pbPath = rootPb;
-        traj = null;
-      }
-    }
-  }
-  if (!traj || !Array.isArray(traj.steps) || traj.steps.length === 0) {
-    const fallbackTranscriptPath = resolveCliTranscriptPath(cliRoot, targetCid);
-    traj = fallbackTranscriptPath
-      ? buildTranscriptFallbackTrajectory(fallbackTranscriptPath, targetCid)
-      : null;
-  }
-
-  if (!traj || !Array.isArray(traj.steps) || traj.steps.length === 0) {
-    if (targetMemoKey) {
-      saveJson(cliTrajMemoFile, {
-        targetKey: targetMemoKey,
-        metrics: { found: false, targetIsWaiting: false, waitingApproval: false },
-        otherWaiting: { ...prevOtherCache, ...nextOtherCache },
-      });
-    }
-    return {
-      found: false,
-      cascadeId: targetCid,
-      dbMtimeMs,
-      runningRootCount,
-      runningSubCount,
-      targetIsRunning: freshRunningRootIds.includes(String(targetCid || '').toLowerCase()),
-      targetIsWaiting: false,
-      targetWaitingApprovalFresh: false,
-      otherLocalWaiting,
-    };
-  }
-
-  const targetLiveAct = extractLiveActivity(traj.steps, true);
+  const targetLiveAct = traj?.steps?.length ? extractLiveActivity(traj.steps, true) : null;
   const targetIsWaiting = Boolean(
     targetLiveAct?.phase === 'waiting' || targetLiveAct?.waitingApproval
   );
@@ -544,13 +640,13 @@ export function resolveCliLocalSessionMetrics({
       nowMs - dbMtimeMs <= CLI_RUNNING_STALE_MS
   );
 
-  const steps = extractModelSteps(traj.steps, traj.generatorMetadata || []);
   if (steps.length === 0) {
-    if (targetMemoKey) {
+    if (targetMemoKey && sqliteConfirmedEmptyOrReadable) {
       saveJson(cliTrajMemoFile, {
         targetKey: targetMemoKey,
         metrics: { found: false, targetIsWaiting, waitingApproval },
         otherWaiting: { ...prevOtherCache, ...nextOtherCache },
+        emptySigs: trimEmptySigMemo(emptySigState.next),
       });
     }
     return {
@@ -683,6 +779,7 @@ export function resolveCliLocalSessionMetrics({
       targetKey: targetMemoKey,
       metrics: computedMetrics,
       otherWaiting: { ...prevOtherCache, ...nextOtherCache },
+      emptySigs: trimEmptySigMemo(emptySigState.next),
     });
   }
 
@@ -903,7 +1000,9 @@ export function buildMergedCliCapsuleContext({
   const snapActive =
     snapLiveFresh &&
     activeConversation &&
-    (!targetCid || String(activeConversation.cascadeId || '').toLowerCase() === targetCid)
+    (targetCid
+      ? String(activeConversation.cascadeId || '').toLowerCase() === targetCid
+      : activeConversation.stepCount !== 0 || activeConversation.isRunning)
       ? activeConversation
       : null;
   const stdinUsedPct = stdinData?.context_window?.used_percentage;

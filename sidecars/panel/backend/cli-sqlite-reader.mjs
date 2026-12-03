@@ -2255,6 +2255,9 @@ export function readLocalSqliteTrajectory(dbFilePath, options = {}) {
       }
 
       if (steps.length === 0 && generatorMetadata.length === 0 && !isSideQuestion) {
+        if (options?.statusOut && typeof options.statusOut === 'object') {
+          options.statusOut.confirmedEmpty = true;
+        }
         return null;
       }
 

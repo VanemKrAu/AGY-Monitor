@@ -1568,11 +1568,8 @@ export async function buildTelemetryPayloadInternal(
   }
   // 仅读取静态模型配置列表用于占位符名称映射（绝不提取用户身份或订阅配额信息）
   const clientConfigs = userStatus?.cascadeModelConfigData?.clientModelConfigs || [];
-  const { conversations, activeConvSummary, activeCascadeId } = await getTelemetrySources(
-    requestedConvId,
-    forceRefresh,
-    endpoint
-  );
+  const sessions = await getTelemetrySources(requestedConvId, forceRefresh, endpoint);
+  const { conversations, activeConvSummary, activeCascadeId } = sessions;
   const dynamicModelMap = buildDynamicModelMap(clientConfigs);
 
   const resolveStepModel = createStepModelResolver(dynamicModelMap);
@@ -1951,6 +1948,9 @@ export async function buildTelemetryPayloadInternal(
     cliStatusLine: getCliStatusLineRuntimeStatus({ maxAgeMs: forceRefresh ? 0 : 30_000 }),
     settings,
     cloudStatus: getCloudStatus(),
+    ...(sessions.requestOnlyConversationId
+      ? { requestOnlyConversationId: sessions.requestOnlyConversationId }
+      : {}),
     totalConversations: conversations.length,
     runningConversations,
     conversations: conversations.map((c, idx) => {
@@ -2036,9 +2036,7 @@ export async function buildTelemetryPayloadInternal(
     catalogRevision: modelInputs.catalogRevision,
     phaseEpoch: modelInputs.phaseEpoch,
     basePayload: finalPayload,
-    sessions: {
-      conversations,
-    },
+    sessions,
     knownUpstreamByModelKey,
     aggContext: {
       activeCascadeId,
@@ -2101,6 +2099,9 @@ function tryBuildFastConversationPayload(requestedConvId, filterOpts = {}) {
 
   const convList = snap.sessions.conversations;
   const reqLower = String(requestedConvId || '').trim().toLowerCase();
+  const { requestOnlyConversationId } = snap.sessions;
+  // A conversation slice preserves the current dropdown, so refresh it when leaving an empty session.
+  if (requestOnlyConversationId && requestOnlyConversationId !== reqLower) return null;
   const activeConvSummary = reqLower
     ? convList.find((c) => String(c?.cascadeId || '').toLowerCase() === reqLower) ||
       convList.find((c) =>
