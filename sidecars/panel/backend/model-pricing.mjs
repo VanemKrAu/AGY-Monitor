@@ -38,6 +38,7 @@ function inferFamilyFromProviderOrKey(
     combined.includes('ANTHROPIC') ||
     combined.includes('CLAUDE') ||
     combined.includes('FABLE') ||
+    combined.includes('MYTHOS') ||
     combined.includes('SONNET') ||
     combined.includes('OPUS') ||
     combined.includes('HAIKU')
@@ -179,7 +180,7 @@ export function isCarbonModelIdentifier(...parts) {
     /\bhydrogen\b|\bgemini-flash-worker-agy\b|MODEL_PLACEHOLDER_M(?:669|52[5678])\b/i.test(text) ||
     /\bneon\b|gemini-(?:4-)?neon|MODEL_PLACEHOLDER_M53[57]\b/i.test(text) ||
     /\bargon\b|MODEL_PLACEHOLDER_M(?:41[789]|681)\b/i.test(text) ||
-    /\b(?:claude|anthropic|opus|sonnet|haiku|fable|gpt|openai)\b/i.test(text) ||
+    /\b(?:claude|anthropic|opus|sonnet|haiku|fable|mythos|gpt|openai)\b/i.test(text) ||
     /\bOrchestrator\s+Worker\b|-worker-agy\b/i.test(text)
   ) {
     return false;
@@ -234,6 +235,11 @@ export function formatGenericModelSlug(slug = '') {
   if (/^gemini-3-flash-(?:[abd]|agent)$/i.test(s)) return 'Gemini 3.5 Flash';
   if (/^gemini-3-flash-c$/i.test(s)) return 'Gemini 3 Flash';
   if (/^gemini-pro-(?:default|agent|b)$/i.test(s)) return 'Gemini 3.1 Pro';
+  const nanoBananaMatch = s.match(/^gemini-nano-banana-(\d+(?:\.\d+)?)(?:-(preview))?$/i);
+  if (nanoBananaMatch) {
+    const prev = nanoBananaMatch[2] ? ' (Preview)' : '';
+    return `Gemini Nano Banana ${nanoBananaMatch[1]}${prev}`;
+  }
   const imgMatch = s.match(
     /^gemini-(\d+(?:\.\d+)?)-(pro|flash)(?:-(lite))?-image(?:-(preview))?$/i
   );

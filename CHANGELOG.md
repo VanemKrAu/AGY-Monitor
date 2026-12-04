@@ -2,6 +2,32 @@
 
 All notable changes to **AGY Monitor** are documented in this file.
 
+## [1.2.10] - 2026-12
+
+### 更新内容
+
+- 同步 2026 年 12 月最新官方模型定价目录（`pricing-catalog.json`）：
+  - **OpenAI / GPT**：新增 `gpt-6.2-astra`（`$8 / $0.40 / $40`）、`gpt-6.2-sol`（`$2 / $0.10 / $10`）及其 Law / Healthcare 配置，补齐 `gpt-6-cyber`、`gpt-5.6-cyber`、`gpt-5.5-cyber-preview`、Rosalind 系列以及无缓存折扣的 Pro 系列（`gpt-5.5-pro` / `gpt-5.4-pro` / `gpt-5.2-pro` / `gpt-5-pro` / `o3-pro`，`cache = input`）；将 `gpt-5.6` / `gpt-5.6-sol` 校准为现行标准价 `$5 / $0.50 / $30` 并保留 `2026-08-21` 至 `2026-11-30` 的 `$4 / $0.40 / $20` 优惠分段。
+  - **Anthropic / Claude**：新增 `claude-mythos-5-2` / `5-1` / `5` 及其 effort 档位，补齐 `claude-fable-5-2`、`claude-opus-5-5`、`claude-sonnet-5-5`、`claude-haiku-5-5` 与 `5-1` 系列缺失的 `xhigh` 等 effort 档位，并为 `claude-sonnet-5-5*` 补齐 `2026-10-07` 缓存读取降价分段（`$0.20` → `$0.10`）。
+  - **Google / Gemini**：为弃用自动重定向模型 `gemini-2.5-pro`（`2026-12-01` 起路由至 `gemini-3.8-flash`）与 `gemini-3.5-flash*`（`2026-10-08` 起路由至 `gemini-3.6-flash`）补齐三段式历史与未来计费边界；新增 `gemini-nano-banana-2.1` 与 `gemini-3.1-flash-lite-image`（图像输出 `$30/M`），并将所有官方不支持 Context Caching 的 Gemini 图像模型统一设为 `cache = input` 以避免虚增缓存节省额。
+- 优化图像生成计费与模型家族识别：
+  - `trajectory-metrics.mjs` 优先读取显式 `imageSize` 并按总像素面积归类分辨率档位，修复 Nano Banana 2.1 `1:8` 超宽全景图（如 `3072×384` `1K`）被误判为 `4K` 档的问题，同时补齐 `gemini-nano-banana-2.1`（4K = 3,780 tokens）与 `gemini-3.1-flash-lite-image`（1K = 1,120 tokens）输出估算规则。
+  - `model-pricing.mjs`、`formatters.js` 与 `overlayHostAnchors.js` 补充 `gemini-nano-banana-2.1` 展示名格式化及 `mythos` / `fable` 家族识别与 Orchestrator 保护。
+- 将 `agy-monitor.zip` 解压至 `~/.gemini/config/plugins/` 以得到 `agy-monitor/` 目录，或在应用内更新，然后重启宿主。构建、自动化测试（285 项）和发布包打包均已通过。
+
+### What's Changed
+
+- Synced `pricing-catalog.json` with December 2026 official API pricing:
+  - **OpenAI / GPT**: Added `gpt-6.2-astra` (`$8 / $0.40 / $40`), `gpt-6.2-sol` (`$2 / $0.10 / $10`) and their Law/Healthcare configurations, `gpt-6-cyber`, `gpt-5.6-cyber`, `gpt-5.5-cyber-preview`, Rosalind models, and no-cache-discount Pro models (`gpt-5.5-pro`, `gpt-5.4-pro`, `gpt-5.2-pro`, `gpt-5-pro`, `o3-pro` with `cache = input`); updated `gpt-5.6` / `gpt-5.6-sol` to standard `$5 / $0.50 / $30` with phased `$4 / $0.40 / $20` promotional pricing from `2026-08-21` until `2026-11-30`.
+  - **Anthropic / Claude**: Added `claude-mythos-5-2` / `5-1` / `5` and effort variants, completed missing `xhigh` and full effort variants for `claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, and `5-1` tiers, and added the `2026-10-07` cache-read reduction (`$0.20` → `$0.10`) phase for `claude-sonnet-5-5*`.
+  - **Google / Gemini**: Added three-phase redirect pricing for `gemini-2.5-pro` (auto-routed to `gemini-3.8-flash` on `2026-12-01`) and `gemini-3.5-flash*` (auto-routed to `gemini-3.6-flash` on `2026-10-08`); added `gemini-nano-banana-2.1` and `gemini-3.1-flash-lite-image` (`$30/M` image output), and set `cache = input` across Gemini image models where context caching is unsupported.
+- Refined image-generation token estimation and model identity helpers:
+  - Updated `trajectory-metrics.mjs` to prioritize explicit `imageSize` and classify dimension fallbacks by pixel area, fixing panoramic `1K` outputs (e.g., `3072×384`) from being misbilled as `4K`, and added output token tables for `gemini-nano-banana-2.1` (4K = 3,780) and `gemini-3.1-flash-lite-image` (1K = 1,120).
+  - Updated `model-pricing.mjs`, `formatters.js`, and `overlayHostAnchors.js` to format `gemini-nano-banana-2.1` labels and recognize `mythos` / `fable` family identifiers safely.
+- Extract `agy-monitor.zip` into `~/.gemini/config/plugins/` to create the `agy-monitor/` directory, or update in the app, then restart the host. The build, automated tests (285 passing), and release packaging passed.
+
+[Full Changelog](https://github.com/infinitex233/AGY-Monitor/compare/v1.2.9...v1.2.10)
+
 ## [1.2.9] - 2026-12
 
 ### 更新内容

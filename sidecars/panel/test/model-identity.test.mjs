@@ -924,10 +924,10 @@ test('historical placeholders (M15/M16/M47/M84/M132/M133/M264/M330) and verified
   const { resolveModelInfo } = backendHarness({ clock: () => PROMO_CLOCK_MS });
 
   const expectedPlaceholders = [
-    ['MODEL_PLACEHOLDER_M84', 'flash-3.5-high', 1.5, 9.0],
-    ['MODEL_PLACEHOLDER_M15', 'flash-3.5-high', 1.5, 9.0],
-    ['MODEL_PLACEHOLDER_M132', 'flash-3.5-high', 1.5, 9.0],
-    ['MODEL_PLACEHOLDER_M133', 'flash-3.5', 1.5, 9.0],
+    ['MODEL_PLACEHOLDER_M84', 'flash-3.5-high', 0.75, 3.75],
+    ['MODEL_PLACEHOLDER_M15', 'flash-3.5-high', 0.75, 3.75],
+    ['MODEL_PLACEHOLDER_M132', 'flash-3.5-high', 0.75, 3.75],
+    ['MODEL_PLACEHOLDER_M133', 'flash-3.5', 0.75, 3.75],
     ['MODEL_PLACEHOLDER_M47', 'flash-3', 0.5, 3.0],
     ['MODEL_PLACEHOLDER_M16', 'pro-3.1-high', 2.0, 12.0],
     ['MODEL_PLACEHOLDER_M264', 'flash-3.6-high', 0.75, 3.75],
@@ -941,12 +941,19 @@ test('historical placeholders (M15/M16/M47/M84/M132/M133/M264/M330) and verified
     assert.equal(info.pricing.output, outputPrice, `${ph} output price`);
   }
 
+  // Historical pre-Oct-8 timestamps for Gemini 3.5 Flash retain original $1.50/$9.00 pricing
+  for (const ph of ['MODEL_PLACEHOLDER_M84', 'MODEL_PLACEHOLDER_M133', 'gemini-3-flash-a']) {
+    const preRedirect = resolveModelInfo(ph, new Map(), '', '', '', '2026-10-01T00:00:00Z');
+    assert.equal(preRedirect.pricing.input, 1.5, `${ph} pre-Oct-8 input price`);
+    assert.equal(preRedirect.pricing.output, 9.0, `${ph} pre-Oct-8 output price`);
+  }
+
   const expectedSlugs = [
-    ['gemini-3-flash-a', 'flash-3.5', 1.5, 9.0],
-    ['gemini-3-flash-b', 'flash-3.5', 1.5, 9.0],
+    ['gemini-3-flash-a', 'flash-3.5', 0.75, 3.75],
+    ['gemini-3-flash-b', 'flash-3.5', 0.75, 3.75],
     ['gemini-3-flash-c', 'flash-3', 0.5, 3.0],
-    ['gemini-3-flash-d', 'flash-3.5', 1.5, 9.0],
-    ['gemini-3-flash-agent', 'flash-3.5', 1.5, 9.0],
+    ['gemini-3-flash-d', 'flash-3.5', 0.75, 3.75],
+    ['gemini-3-flash-agent', 'flash-3.5', 0.75, 3.75],
     ['gemini-pro-default', 'pro-3.1', 2.0, 12.0],
     ['gemini-pro-agent', 'pro-3.1', 2.0, 12.0],
     ['gemini-pro-b', 'pro-3.1', 2.0, 12.0],
@@ -1056,12 +1063,12 @@ test('deep_stats session-display mislabeling is ignored when step-intrinsic mode
   assert.equal(formatUsd(sessionFlash25.costUsd, { precise: true }), '<$0.001');
   assert.equal(formatUsd(flash25Rows[0].costUsd, { precise: true }), '$0.002');
 
-  // Standalone session:gemini-3-flash-a entry preserves responseModel & prices cleanly
+  // Standalone session:gemini-3-flash-a entry preserves responseModel & prices cleanly (~$6.13 in Oct-Dec promo, ~$12.26 from Jan 2027)
   const flash35Row = consumptionModels.find((m) => m.label === 'Gemini 3.5 Flash');
   assert.ok(flash35Row);
   assert.equal(flash35Row.upstreamName, 'gemini-3-flash-a');
   assert.equal(flash35Row.unpricedCalls, 0);
-  assert.ok(flash35Row.costUsd > 12);
+  assert.ok(flash35Row.costUsd > 6);
 });
 
 test('mergeModelsByDisplayName collapses distinct backend buckets that share the same rendered display text', () => {
@@ -1598,4 +1605,169 @@ test('image-generator subagent surfaces generate_image step, isolates text TPS/T
   assert.equal(imgBreakdown.calls, 1);
   assert.equal(imgBreakdown.outputTokens, 1120);
   assert.equal(imgBreakdown.unpricedCalls, 0);
+});
+
+test('latest December 2026 catalog models resolve official pricing, phases, effort tiers, and image token scales', () => {
+  const dec4Ms = Date.parse('2026-12-04T04:00:00Z');
+  const h = backendHarness({ clock: () => dec4Ms });
+
+  // OpenAI GPT-6.2, specialized configs, Cyber, Rosalind, and Pro (no cached discount)
+  const expectedRates = [
+    ['gpt-6.2-astra', 'GPT', 'gpt-6.2-astra', 8.0, 0.4, 40.0],
+    ['gpt-6.2-astra-law', 'GPT', 'gpt-6.2-astra-law', 8.0, 0.4, 40.0],
+    ['gpt-6.2-astra-healthcare', 'GPT', 'gpt-6.2-astra-hc', 8.0, 0.4, 40.0],
+    ['gpt-6.2-sol', 'GPT', 'gpt-6.2-sol', 2.0, 0.1, 10.0],
+    ['gpt-6.2-sol-healthcare', 'GPT', 'gpt-6.2-sol-hc', 2.0, 0.1, 10.0],
+    ['gpt-6-cyber', 'GPT', 'gpt-6-cyber', 20.0, 2.0, 100.0],
+    ['gpt-6-rosalind', 'GPT', 'gpt-6-rosalind', 10.0, 1.0, 50.0],
+    ['gpt-5.6', 'GPT', 'gpt-5.6', 5.0, 0.5, 30.0],
+    ['gpt-5.6-sol', 'GPT', 'gpt-5.6-sol', 5.0, 0.5, 30.0],
+    ['gpt-5.6-cyber', 'GPT', 'gpt-5.6-cyber', 12.5, 1.25, 75.0],
+    ['gpt-5.5-cyber-preview', 'GPT', 'gpt-5.5-cyber', 12.5, 1.25, 75.0],
+    ['gpt-5.5-pro', 'GPT', 'gpt-5.5-pro', 30.0, 30.0, 180.0],
+    ['gpt-5.4-pro', 'GPT', 'gpt-5.4-pro', 30.0, 30.0, 180.0],
+    ['gpt-5.2-pro', 'GPT', 'gpt-5.2-pro', 21.0, 21.0, 168.0],
+    ['gpt-5-pro', 'GPT', 'gpt-5-pro', 15.0, 15.0, 120.0],
+    ['o3-pro', 'GPT', 'o3-pro', 20.0, 20.0, 80.0],
+    // Anthropic Claude Mythos 5.x and xhigh/max effort tiers
+    ['claude-fable-5-2-xhigh', 'Claude', 'fable-5.2-xhigh', 8.0, 0.2, 40.0],
+    ['claude-mythos-5-2', 'Claude', 'mythos-5.2', 8.0, 0.2, 40.0],
+    ['claude-mythos-5-2-xhigh', 'Claude', 'mythos-5.2-xhigh', 8.0, 0.2, 40.0],
+    ['claude-mythos-5-1', 'Claude', 'mythos-5.1', 10.0, 0.25, 50.0],
+    ['claude-mythos-5-1-xhigh', 'Claude', 'mythos-5.1-xhigh', 10.0, 0.25, 50.0],
+    ['claude-mythos-5', 'Claude', 'mythos-5', 10.0, 1.0, 50.0],
+    ['claude-opus-5-5-xhigh', 'Claude', 'opus-5.5-xhigh', 4.0, 0.2, 20.0],
+    ['claude-sonnet-5-5-xhigh', 'Claude', 'sonnet-5.5-xhigh', 2.0, 0.1, 10.0],
+    ['claude-haiku-5-5-max', 'Claude', 'haiku-5.5-max', 0.1, 0.01, 0.5],
+    ['claude-haiku-5-5-xhigh', 'Claude', 'haiku-5.5-xhigh', 0.1, 0.01, 0.5],
+  ];
+  for (const [id, family, shortName, input, cache, output] of expectedRates) {
+    const info = h.resolveModelInfo(id, new Map(), '', '', '', dec4Ms);
+    assert.equal(info.family, family, `${id} family`);
+    assert.equal(info.shortName, shortName, `${id} shortName`);
+    assert.equal(info.pricing?.input, input, `${id} input`);
+    assert.equal(info.pricing?.cache, cache, `${id} cache`);
+    assert.equal(info.pricing?.output, output, `${id} output`);
+  }
+
+  // Historical & scheduled phased pricing transitions
+  // 1) Gemini 2.5 Pro -> redirects to Gemini 3.8 Flash on Dec 1, 2026 ($0.75/$3.75 -> $1.50/$7.50 Jan 1, 2027)
+  const pro25Pre = h.resolveModelInfo('gemini-2.5-pro', new Map(), '', '', '', '2026-11-30T23:59:59Z');
+  const pro25Dec = h.resolveModelInfo('gemini-2.5-pro', new Map(), '', '', '', '2026-12-01T00:00:00Z');
+  const pro25Jan = h.resolveModelInfo('gemini-2.5-pro', new Map(), '', '', '', '2027-01-01T00:00:00Z');
+  assert.deepEqual([pro25Pre.pricing?.input, pro25Pre.pricing?.cache, pro25Pre.pricing?.output], [1.25, 0.125, 10.0]);
+  assert.deepEqual([pro25Dec.pricing?.input, pro25Dec.pricing?.cache, pro25Dec.pricing?.output], [0.75, 0.075, 3.75]);
+  assert.deepEqual([pro25Jan.pricing?.input, pro25Jan.pricing?.cache, pro25Jan.pricing?.output], [1.5, 0.15, 7.5]);
+
+  // 2) Gemini 3.5 Flash -> redirects to Gemini 3.6 Flash on Oct 8, 2026
+  const f35Pre = h.resolveModelInfo('gemini-3.5-flash', new Map(), '', '', '', '2026-10-07T23:59:59Z');
+  const f35Oct = h.resolveModelInfo('gemini-3.5-flash', new Map(), '', '', '', '2026-10-08T00:00:00Z');
+  const f35Jan = h.resolveModelInfo('gemini-3.5-flash', new Map(), '', '', '', '2027-01-01T00:00:00Z');
+  assert.deepEqual([f35Pre.pricing?.input, f35Pre.pricing?.cache, f35Pre.pricing?.output], [1.5, 0.15, 9.0]);
+  assert.deepEqual([f35Oct.pricing?.input, f35Oct.pricing?.cache, f35Oct.pricing?.output], [0.75, 0.075, 3.75]);
+  assert.deepEqual([f35Jan.pricing?.input, f35Jan.pricing?.cache, f35Jan.pricing?.output], [1.5, 0.15, 7.5]);
+
+  // 3) Claude Sonnet 5.5 -> cache read lowered from $0.20 to $0.10 on Oct 7, 2026
+  const s55Pre = h.resolveModelInfo('claude-sonnet-5-5', new Map(), '', '', '', '2026-10-06T23:59:59Z');
+  const s55Post = h.resolveModelInfo('claude-sonnet-5-5', new Map(), '', '', '', '2026-10-07T00:00:00Z');
+  assert.equal(s55Pre.pricing?.cache, 0.2);
+  assert.equal(s55Post.pricing?.cache, 0.1);
+
+  // 4) GPT-5.6 / GPT-5.6 Sol -> $4/$0.40/$20 promo Aug 21 – Nov 29, 2026; standard $5/$0.50/$30 starting Nov 30, 2026 (OpenAI Nov 4 email)
+  const g56Pre = h.resolveModelInfo('gpt-5.6-sol', new Map(), '', '', '', '2026-08-20T23:59:59Z');
+  const g56PromoNov25 = h.resolveModelInfo('gpt-5.6', new Map(), '', '', '', '2026-11-25T12:00:00Z');
+  const g56PromoEnd = h.resolveModelInfo('gpt-5.6-sol', new Map(), '', '', '', '2026-11-29T23:59:59Z');
+  const g56Post = h.resolveModelInfo('gpt-5.6-sol', new Map(), '', '', '', '2026-11-30T00:00:00Z');
+  assert.deepEqual([g56Pre.pricing?.input, g56Pre.pricing?.cache, g56Pre.pricing?.output], [5.0, 0.5, 30.0]);
+  assert.deepEqual([g56PromoNov25.pricing?.input, g56PromoNov25.pricing?.cache, g56PromoNov25.pricing?.output], [4.0, 0.4, 20.0]);
+  assert.deepEqual([g56PromoEnd.pricing?.input, g56PromoEnd.pricing?.cache, g56PromoEnd.pricing?.output], [4.0, 0.4, 20.0]);
+  assert.deepEqual([g56Post.pricing?.input, g56Post.pricing?.cache, g56Post.pricing?.output], [5.0, 0.5, 30.0]);
+
+  // Gemini image models have no official context-caching discount (cache === input)
+  for (const imgId of [
+    'gemini-nano-banana-2.1',
+    'gemini-3.1-flash-image',
+    'gemini-3.1-flash-lite-image',
+    'gemini-3-pro-image',
+    'gemini-2.5-flash-image',
+  ]) {
+    const info = h.resolveModelInfo(imgId);
+    assert.equal(info.pricing?.cache, info.pricing?.input, `${imgId} cache equals input (no unsupported discount)`);
+  }
+
+  // Gemini Nano Banana 2.1 (1K=1120, 2K=1680, 4K=3780 @ $30/M image output, including panoramic 1:8 3072×384 = 1K)
+  const nb21 = h.resolveModelInfo('gemini-nano-banana-2.1');
+  assert.equal(nb21.family, 'Gemini');
+  assert.equal(nb21.label, 'Gemini Nano Banana 2.1');
+  assert.equal(nb21.shortName, 'nano-banana-2.1');
+  assert.equal(nb21.pricing?.input, 1.5);
+  assert.equal(nb21.pricing?.output, 7.5);
+  assert.equal(nb21.pricing?.imageOutput, 30);
+  const nb21_1k = estimateImageGenStepUsage({
+    generateImage: { modelName: 'gemini-nano-banana-2.1', prompt: 'hero', imageDimensions: { width: 1024, height: 1024 } },
+  });
+  const nb21_pano_explicit = estimateImageGenStepUsage({
+    generateImage: {
+      modelName: 'gemini-nano-banana-2.1',
+      prompt: 'panoramic banner',
+      imageSize: '1K',
+      imageDimensions: { width: 3072, height: 384 },
+    },
+  });
+  const nb21_pano_dims_only = estimateImageGenStepUsage({
+    generateImage: {
+      modelName: 'gemini-nano-banana-2.1',
+      prompt: 'panoramic banner',
+      imageDimensions: { width: 3072, height: 384 },
+    },
+  });
+  const nb21_2k = estimateImageGenStepUsage({
+    generateImage: { modelName: 'gemini-nano-banana-2.1', prompt: 'hero', imageDimensions: { width: 2048, height: 2048 } },
+  });
+  const nb21_4k = estimateImageGenStepUsage({
+    generateImage: { modelName: 'gemini-nano-banana-2.1', prompt: 'hero', imageDimensions: { width: 4096, height: 4096 } },
+  });
+  assert.equal(nb21_1k.outputTokens, 1120);
+  assert.equal(nb21_pano_explicit.resolutionTier, '1K');
+  assert.equal(nb21_pano_explicit.outputTokens, 1120);
+  assert.equal(nb21_pano_dims_only.resolutionTier, '1K');
+  assert.equal(nb21_pano_dims_only.outputTokens, 1120);
+  assert.equal(nb21_2k.outputTokens, 1680);
+  assert.equal(nb21_4k.outputTokens, 3780);
+  assert.ok(
+    Math.abs(
+      h.computeStepCost({ isImageGenStep: true, inputTokens: 0, cacheReadTokens: 0, outputTokens: 1120 }, nb21.pricing) -
+        0.0336
+    ) < 1e-9
+  );
+  assert.ok(
+    Math.abs(
+      h.computeStepCost({ isImageGenStep: true, inputTokens: 0, cacheReadTokens: 0, outputTokens: 3780 }, nb21.pricing) -
+        0.1134
+    ) < 1e-9
+  );
+
+  // Gemini 3.1 Flash Lite Image (documented 1K=1120 @ $30/M image output = $0.0336)
+  const fli = h.resolveModelInfo('gemini-3.1-flash-lite-image');
+  assert.equal(fli.family, 'Gemini');
+  assert.equal(fli.label, 'Gemini 3.1 Flash Lite Image');
+  assert.equal(fli.shortName, 'flash-3.1-lite-img');
+  assert.equal(fli.pricing?.input, 0.25);
+  assert.equal(fli.pricing?.output, 1.5);
+  assert.equal(fli.pricing?.imageOutput, 30);
+  const fliUsage = estimateImageGenStepUsage({
+    generateImage: { modelName: 'gemini-3.1-flash-lite-image', prompt: 'icon', imageDimensions: { width: 1024, height: 1024 } },
+  });
+  assert.equal(fliUsage.resolutionTier, '1K');
+  assert.equal(fliUsage.outputTokens, 1120);
+  assert.ok(
+    Math.abs(
+      h.computeStepCost({ isImageGenStep: true, inputTokens: 0, cacheReadTokens: 0, outputTokens: 1120 }, fli.pricing) -
+        0.0336
+    ) < 1e-9
+  );
+
+  // Mythos family inference (without 'claude-' prefix to exercise MYTHOS branch) & Carbon orchestrator guard
+  assert.equal(h.inferFamilyFromProviderOrKey('mythos-5-2'), 'Claude');
+  assert.equal(h.isCarbonModelIdentifier('orchestrator-mythos-5-2', '', 'Orchestrator (Mythos 5.2)', 'gemini-pro-orchestrator'), false);
 });

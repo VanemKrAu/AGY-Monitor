@@ -124,8 +124,8 @@ test('time-phased promotional pricing resolves exact rates across Carbon/Argon (
     makeTimedStep(6, 'MODEL_PLACEHOLDER_M318', '2027-01-01T00:00:00.000Z'),
     // Step 7: Gemini 3.8 Flash (Low) in Jan 2027 (flat, no doubling!) -> $0.30 + $0.03 + $2.50 = $2.83
     makeTimedStep(7, 'MODEL_PLACEHOLDER_M320', '2027-01-15T00:00:00.000Z'),
-    // Step 8: Gemini 3.5 Flash in Nov 2026 (no half-price promo!) -> $1.50 + $0.15 + $9.00 = $10.65
-    makeTimedStep(8, 'MODEL_PLACEHOLDER_M149', '2026-11-17T00:00:00.000Z'),
+    // Step 8: Gemini 3.5 Flash before Oct 8 redirect -> $1.50 + $0.15 + $9.00 = $10.65
+    makeTimedStep(8, 'MODEL_PLACEHOLDER_M149', '2026-10-01T00:00:00.000Z'),
     // Step 9: Gemini 3.6 Flash in Jan 2027 -> $1.50 + $0.15 + $7.50 = $9.15
     makeTimedStep(9, 'MODEL_PLACEHOLDER_M71', '2027-01-02T00:00:00.000Z'),
     // Step 10: Gemini 3.7 Flash in Nov 2026 -> $0.75 + $0.075 + $3.75 = $4.575
@@ -198,10 +198,10 @@ test('time-phased promotional pricing resolves exact rates across Carbon/Argon (
   assert.equal(p.activeConversation.sessionCostUsd, 113.53);
   assert.equal(p.consumption.account.costUsd, 113.53);
 
-  // Verify getPricingPhaseEpoch advances across boundaries (0 -> 1 -> 2) and invalidates cached snapshots for timestamp-less steps
-  assert.equal(h.getPricingPhaseEpoch(Date.parse('2026-11-30T23:59:59Z')), 0);
-  assert.equal(h.getPricingPhaseEpoch(Date.parse('2026-12-15T00:00:00Z')), 1);
-  assert.equal(h.getPricingPhaseEpoch(Date.parse('2027-01-01T00:00:00Z')), 2);
+  // Verify getPricingPhaseEpoch advances across Dec 1 and Jan 1 boundaries and invalidates cached snapshots for timestamp-less steps
+  const epochBeforeDec1 = h.getPricingPhaseEpoch(Date.parse('2026-11-30T23:59:59Z'));
+  assert.equal(h.getPricingPhaseEpoch(Date.parse('2026-12-15T00:00:00Z')), epochBeforeDec1 + 1);
+  assert.equal(h.getPricingPhaseEpoch(Date.parse('2027-01-01T00:00:00Z')), epochBeforeDec1 + 2);
 
   let dynamicClock = Date.parse('2026-11-30T23:59:59Z');
   const hBoundary = backendHarness({
