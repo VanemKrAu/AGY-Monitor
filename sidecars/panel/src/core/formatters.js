@@ -766,9 +766,10 @@ export function resolveModelDisplayInfo(target, settings = {}, options = {}) {
             ? cleanUpstream
             : `${cleanUpstream} (${dynamicOrchVariant})`;
       } else {
-        const isNonGeminiOrch = /\b(?:claude|anthropic|opus|sonnet|haiku|fable|gpt|openai)\b/i.test(
-          `${combined} ${dynamicOrchVariant}`
-        );
+        const isNonGeminiOrch =
+          /\b(?:claude|anthropic|opus|sonnet|haiku|fable|mythos|gpt|openai)\b/i.test(
+            `${combined} ${dynamicOrchVariant}`
+          );
         fullId = isNonGeminiOrch
           ? `orchestrator-${dynamicOrchVariant}`
           : `gemini-pro-orchestrator-${dynamicOrchVariant}`;

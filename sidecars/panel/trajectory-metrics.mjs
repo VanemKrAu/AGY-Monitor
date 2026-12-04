@@ -959,22 +959,31 @@ function estimatePromptTextTokens(text) {
 }
 
 function resolveImageGenResolutionTier(gi = {}, args = {}) {
-  const w = Number(gi?.width || gi?.imageDimensions?.width) || 0;
-  const h = Number(gi?.height || gi?.imageDimensions?.height) || 0;
-  const maxDim = Math.max(w, h);
-  const pixels = w > 0 && h > 0 ? w * h : 0;
-  if (maxDim > 0) {
-    if (maxDim <= 640 && (pixels === 0 || pixels <= 360_000)) return '0.5K';
-    if (maxDim <= 1536 && (pixels === 0 || pixels <= 1_650_000)) return '1K';
-    if (maxDim <= 2816 && (pixels === 0 || pixels <= 6_000_000)) return '2K';
-    return '4K';
-  }
   const rawSize = String(gi?.imageSize || args?.ImageSize || args?.imageSize || '')
     .trim()
     .toUpperCase();
   if (rawSize === '0.5K' || rawSize === '512' || rawSize === '512PX') return '0.5K';
+  if (rawSize === '1K' || rawSize === '1024' || rawSize === '1024PX') return '1K';
   if (rawSize === '2K' || rawSize === '2048' || rawSize === '2048PX') return '2K';
   if (rawSize === '4K' || rawSize === '4096' || rawSize === '4096PX') return '4K';
+
+  const w = Number(gi?.width || gi?.imageDimensions?.width) || 0;
+  const h = Number(gi?.height || gi?.imageDimensions?.height) || 0;
+  const pixels = w > 0 && h > 0 ? w * h : 0;
+  if (pixels > 0) {
+    // 按总像素面积归类，避免 1:4 / 1:8 超宽全景图（如 3072×384 = 1.18MP 的 1K 档）因单边超长被误判为 4K
+    if (pixels <= 400_000) return '0.5K';
+    if (pixels <= 1_800_000) return '1K';
+    if (pixels <= 7_000_000) return '2K';
+    return '4K';
+  }
+  const maxDim = Math.max(w, h);
+  if (maxDim > 0) {
+    if (maxDim <= 640) return '0.5K';
+    if (maxDim <= 1536) return '1K';
+    if (maxDim <= 2816) return '2K';
+    return '4K';
+  }
   return '1K';
 }
 
@@ -982,6 +991,14 @@ function resolveImageGenOutputTokens(modelId, resTier) {
   const m = String(modelId || '').toLowerCase();
   if (/2[._-]5[-_]flash[-_]image/.test(m)) {
     return 1290;
+  }
+  if (/nano[-_]banana[-_]2[._-]1/.test(m)) {
+    if (resTier === '2K') return 1680;
+    if (resTier === '4K') return 3780;
+    return 1120;
+  }
+  if (/3[._-]1[-_]flash[-_]lite[-_]image/.test(m)) {
+    return 1120;
   }
   if (/3(?:[._-]\d+)?[-_]pro[-_]image/.test(m)) {
     return resTier === '4K' ? 2000 : 1120;
