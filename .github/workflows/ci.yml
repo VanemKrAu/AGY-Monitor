@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build & Test (Node 22)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build bundle and verify no drift
+        working-directory: sidecars/panel
+        run: |
+          npm run build
+          if ! git diff --exit-code -- app.js styles.css; then
+            echo "::error::Generated bundles (app.js / styles.css) are out of sync with src/. Run 'npm --prefix sidecars/panel run build' and commit the updated files."
+            exit 1
+          fi
+
+      - name: Run test suite
+        working-directory: sidecars/panel
+        run: npm test
