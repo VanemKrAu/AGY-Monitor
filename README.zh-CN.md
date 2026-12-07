@@ -9,6 +9,7 @@
 支持默认 / 液态玻璃双主题热切换 · 2×2 四维点阵/曲线趋势 · 纯吐字 TPS · 零外部依赖 · 零账号凭证触碰
 
 [![Release](https://img.shields.io/github/v/release/infinitex233/AGY-Monitor?style=flat-square&color=007aff&label=release)](https://github.com/infinitex233/AGY-Monitor/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/infinitex233/AGY-Monitor/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/infinitex233/AGY-Monitor/actions/workflows/ci.yml)
 [![Downloads](https://img.shields.io/github/downloads/infinitex233/AGY-Monitor/total?style=flat-square&color=0ea5e9)](https://github.com/infinitex233/AGY-Monitor/releases)
 [![Stars](https://img.shields.io/github/stars/infinitex233/AGY-Monitor?style=flat-square&color=f59e0b)](https://github.com/infinitex233/AGY-Monitor/stargazers)
 [![License](https://img.shields.io/github/license/infinitex233/AGY-Monitor?style=flat-square&color=3b82f6)](LICENSE)
