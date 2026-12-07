@@ -35,6 +35,7 @@ import {
   normalizeModelDisplayMode,
   normalizeModernUi,
   normalizePluginUpdateMode,
+  DEFAULT_WINDOW_MOUNT_MODE,
   normalizeWindowMountMode,
   pluginUpdateState,
   saveJson,
@@ -313,7 +314,7 @@ export function executeSettingsAction(data) {
       ? normalizeWindowMountMode(payload.windowMountMode)
       : typeof payload.enableWindowOverlay === 'boolean'
         ? payload.enableWindowOverlay
-          ? prevMountMode === 'sidebar' ? 'dual' : prevMountMode
+          ? prevMountMode === 'sidebar' ? DEFAULT_WINDOW_MOUNT_MODE : prevMountMode
           : 'sidebar'
         : prevMountMode;
   const nextModelDisplayMode =

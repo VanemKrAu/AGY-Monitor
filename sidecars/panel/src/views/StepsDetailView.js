@@ -7,15 +7,10 @@ import { resolveSettingsModernUi } from '../core/appearance.js';
 import { defineComponent } from '../core/component.js';
 import { h, patchAttr, patchClasses, patchText } from '../core/domPatch.js';
 import {
-  formatAnomalyKindLabel,
   normalizeModelDisplayMode,
   normalizeOrchestratorIdDisplayMode,
   resolveModelDisplayInfo,
 } from '../core/formatters.js';
-import {
-  computeStepQuickChipCounts,
-  filterStepsBySearchAndChip,
-} from '../core/stepInspector.js';
 import {
   buildStepsExportBaseName,
   buildStepsMarkdownReport,
@@ -40,7 +35,6 @@ import {
 import { getVisibleMonitorView, setStepsViewMode, uiStore } from '../store/uiStore.js';
 import { CustomScrollbar } from '../components/ui/CustomScrollbar.js';
 import { CustomSelect } from '../components/ui/CustomSelect.js';
-import { createSearchInput } from '../components/ui/SearchInput.js';
 import { StepTrendChart } from '../components/charts/StepTrendChart.js';
 import { StepTableWidget } from '../components/widgets/StepTableWidget.js';
 import { sortStepsByColumn } from '../registries/stepColumnRegistry.js';
@@ -278,10 +272,6 @@ export const StepsDetailView = defineComponent({
     let selectedAgentScopes = [uiStore.getState().selectedAgentScope || 'all'];
     let lastSyncedUiScope = uiStore.getState().selectedAgentScope || 'all';
     let selectedTableModels = ['__all__'];
-    let onlyAnomalies = false;
-    let anomalyKindFilter = '';
-    let stepSearchQuery = '';
-    let stepQuickChip = '';
     let currentTableSteps = [];
     let currentAllConvSteps = [];
     let currentDisplaySettings = {};
@@ -358,8 +348,12 @@ export const StepsDetailView = defineComponent({
     // --- 单步明细表（委托给可复用的 `StepTableWidget` 解耦组件） ---
     let stepsScroll = null;
     const stepTableWidget = StepTableWidget({
+      scrollViewport: isEmbedded ? props.scrollViewport : null,
       onSelectAgentScopes: applyAgentScopesSelection,
-      onVirtualHeightChange: () => stepsScroll?.refresh(),
+      onVirtualHeightChange: () => {
+        stepsScroll?.refresh();
+        onLayoutChange?.();
+      },
       onSortChange: (nextKey, nextDir) => {
         sortKey = nextKey || '';
         sortDir = nextDir || '';
@@ -380,101 +374,14 @@ export const StepsDetailView = defineComponent({
       renderStepTable,
       refreshViewport: refreshStepTableViewport,
     } = stepTableWidget.refs;
-    stepsScroll = CustomScrollbar({
-      contentEl: stepsTablePane,
-      className: 'table-scroll-host',
-    });
-
-    const anomalyFilterLabelEl = h('span', { className: 'steps-anomaly-filter-label text-mono' });
-    const anomalyFilterClearBtn = h('button', {
-      type: 'button',
-      className: 'btn-ghost-sm steps-anomaly-filter-clear',
-      text: t('steps.anomalyFilterAll'),
-      onclick: () => {
-        onlyAnomalies = false;
-        anomalyKindFilter = '';
-        if (stepQuickChip === 'anomaly') stepQuickChip = '';
-        if (latestSlice) renderStepsData(latestSlice);
-      },
-    });
-    const anomalyFilterBarEl = h(
-      'div',
-      { className: 'steps-anomaly-filterbar', hidden: true },
-      [anomalyFilterLabelEl, anomalyFilterClearBtn]
-    );
-
-    // --- 步骤搜索栏及快捷诊断芯片 ---
-    const stepSearchBox = createSearchInput({
-      wrapClassName: 'steps-search-wrap',
-      iconClassName: 'steps-search-icon',
-      inputClassName: 'steps-search-input',
-      clearClassName: 'steps-search-clear',
-      placeholder: t('steps.searchPlaceholder'),
-      ariaLabel: t('steps.searchPlaceholder'),
-      clearAriaLabel: t('steps.searchClearAria'),
-      closeIconSize: 11,
-      onInput: (val) => {
-        stepSearchQuery = String(val ?? '');
-        if (latestSlice) renderStepsData(latestSlice);
-      },
-      onClear: () => {
-        stepSearchQuery = '';
-        if (latestSlice) renderStepsData(latestSlice);
-        stepSearchInput.focus?.();
-      },
-      onKeydown: (e) => {
-        if (e?.key === 'Escape') {
-          e.stopPropagation?.();
-          if (stepSearchQuery) {
-            stepSearchQuery = '';
-            stepSearchBox.setValue('');
-            if (latestSlice) renderStepsData(latestSlice);
-          } else {
-            stepSearchInput.blur?.();
-          }
-        }
-      },
-    });
-    const stepSearchWrapEl = stepSearchBox.el;
-    const stepSearchInput = stepSearchBox.inputEl;
-    const stepSearchClearBtn = stepSearchBox.clearBtnEl;
-
-    const QUICK_CHIP_DEFS = [
-      { key: 'anomaly', i18nKey: 'steps.chipAnomaly', tone: 'is-warn' },
-      { key: 'compaction', i18nKey: 'steps.chipCompaction', tone: 'is-info' },
-      { key: 'low_cache', i18nKey: 'steps.chipLowCache', tipKey: 'steps.chipLowCacheTip', tone: 'is-warn' },
-      { key: 'slow_ttft', i18nKey: 'steps.chipSlowTtft', tipKey: 'steps.chipSlowTtftTip', tone: 'is-danger' },
-    ];
-    const quickChipBtns = QUICK_CHIP_DEFS.map((def) => {
-      const btn = h('button', {
-        type: 'button',
-        className: `steps-chip-btn ${def.tone}`,
-        'data-chip': def.key,
-        hidden: true,
-        onclick: () => {
-          if (def.key === 'anomaly') {
-            const nextOn = !(onlyAnomalies || stepQuickChip === 'anomaly');
-            onlyAnomalies = nextOn;
-            anomalyKindFilter = '';
-            stepQuickChip = nextOn ? 'anomaly' : '';
-          } else {
-            const nextKey = stepQuickChip === def.key ? '' : def.key;
-            stepQuickChip = nextKey;
-            if (nextKey) {
-              onlyAnomalies = false;
-              anomalyKindFilter = '';
-            }
-          }
-          if (latestSlice) renderStepsData(latestSlice);
-        },
+    if (!isEmbedded) {
+      stepsScroll = CustomScrollbar({
+        contentEl: stepsTablePane,
+        className: 'table-scroll-host',
       });
-      return { def, btn };
-    });
-    const stepQuickChipsEl = h(
-      'div',
-      { className: 'steps-quick-chips', hidden: true },
-      quickChipBtns.map((c) => c.btn)
-    );
+    }
+    const tableContentEl = stepsScroll?.el || stepsTablePane;
+
     const stepsExportMenu = ActionMenu({
       ariaLabel: t('steps.exportMenuAria'),
       className: 'steps-export-menu',
@@ -519,11 +426,6 @@ export const StepsDetailView = defineComponent({
       ],
     });
     stepsExportMenu.refs.setHidden(true);
-    const stepsFilterToolbarEl = h(
-      'div',
-      { className: 'steps-filter-toolbar', hidden: true },
-      [stepSearchWrapEl, stepQuickChipsEl]
-    );
 
     const headerFiltersEl = h('div', { className: 'steps-header-filters', hidden: true }, [
       inlineScopeSelect.el,
@@ -582,10 +484,10 @@ export const StepsDetailView = defineComponent({
       }
       const isTable = resolved === 'table';
       patchAttr(stepTrendChart.el, 'hidden', isTable);
-      patchAttr(stepsScroll.el, 'hidden', !isTable);
+      patchAttr(tableContentEl, 'hidden', !isTable);
       if (isTable) {
         stepTrendChart.refs.hideTooltip();
-        stepsScroll.refresh();
+        stepsScroll?.refresh();
         refreshStepTableViewport?.();
       } else {
         hideTurnTip();
@@ -622,10 +524,8 @@ export const StepsDetailView = defineComponent({
             ]),
           ]),
         ]),
-        stepsFilterToolbarEl,
-        anomalyFilterBarEl,
         stepTrendChart.el,
-        stepsScroll.el,
+        tableContentEl,
         turnTipEl,
         anomalyTipEl,
       ]
@@ -648,10 +548,6 @@ export const StepsDetailView = defineComponent({
     }
 
     function refreshStaticLocaleLabels() {
-      patchText(anomalyFilterClearBtn, t('steps.anomalyFilterAll'));
-      patchAttr(stepSearchInput, 'placeholder', t('steps.searchPlaceholder'));
-      patchAttr(stepSearchInput, 'aria-label', t('steps.searchPlaceholder'));
-      patchAttr(stepSearchClearBtn, 'aria-label', t('steps.searchClearAria'));
       stepsExportMenu.refs.setAriaLabel(t('steps.exportMenuAria'));
       stepsExportMenu.refs.updateItemLabels({
         xlsx: { label: t('steps.exportXlsx'), title: t('steps.exportXlsxTip') },
@@ -678,12 +574,6 @@ export const StepsDetailView = defineComponent({
           selectedAgentScopes = [uiSt.selectedAgentScope || 'all'];
           lastSyncedUiScope = uiSt.selectedAgentScope || 'all';
           selectedTableModels = ['__all__'];
-          onlyAnomalies = false;
-          anomalyKindFilter = '';
-          stepSearchQuery = '';
-          stepSearchInput.value = '';
-          patchAttr(stepSearchClearBtn, 'hidden', true);
-          stepQuickChip = '';
           sortKey = '';
           sortDir = '';
         }
@@ -723,6 +613,7 @@ export const StepsDetailView = defineComponent({
             value: 'all',
             label: t('steps.allAgents'),
             meta: t('header.convMetaSteps', { count: aggregated?.stepCount ?? 0 }),
+            dividerAfter: true,
           },
           {
             value: 'main',
@@ -834,6 +725,7 @@ export const StepsDetailView = defineComponent({
           value: '__all__',
           label: t('steps.allModels'),
           meta: t('header.convMetaSteps', { count: steps.length }),
+          dividerAfter: true,
         },
         ...perModelOptions,
       ];
@@ -865,63 +757,20 @@ export const StepsDetailView = defineComponent({
         ? steps.filter((st) => tableModelFilterSet.has(getStepModelGroupKey(st)))
         : steps;
 
-      const filterToolbarEnabled = slice.showStepFilterToolbar === true;
-      if (!filterToolbarEnabled) {
-        if (stepSearchQuery) {
-          stepSearchQuery = '';
-          stepSearchInput.value = '';
-          patchAttr(stepSearchClearBtn, 'hidden', true);
-        }
-        if (stepQuickChip && stepQuickChip !== 'anomaly') {
-          stepQuickChip = '';
-        }
-      }
-      const chipCounts = computeStepQuickChipCounts(modelFilteredSteps);
-      const effectiveQuickChip = onlyAnomalies
-        ? 'anomaly'
-        : filterToolbarEnabled
-          ? stepQuickChip
-          : '';
-      const showFilterToolbar = filterToolbarEnabled && steps.length > 0;
-      patchAttr(stepsFilterToolbarEl, 'hidden', !showFilterToolbar);
       stepsExportMenu.refs.setHidden(steps.length === 0);
-      if (showFilterToolbar) {
-        let visibleChipsCount = 0;
-        for (const { def, btn } of quickChipBtns) {
-          const cnt = chipCounts[def.key] || 0;
-          const isActive = effectiveQuickChip === def.key;
-          const showChip = cnt > 0 || isActive;
-          patchAttr(btn, 'hidden', !showChip);
-          if (showChip) {
-            visibleChipsCount += 1;
-            patchText(btn, t(def.i18nKey, { count: cnt }));
-            if (def.tipKey) patchAttr(btn, 'title', t(def.tipKey));
-            patchClasses(btn, { 'is-active': isActive });
-            patchAttr(btn, 'aria-pressed', isActive ? 'true' : 'false');
-          }
-        }
-        patchAttr(stepQuickChipsEl, 'hidden', visibleChipsCount === 0);
-      }
-
-      const filteredTableSteps = filterStepsBySearchAndChip(modelFilteredSteps, {
-        query: filterToolbarEnabled ? stepSearchQuery : '',
-        quickChip: effectiveQuickChip,
-        anomalyKindFilter: onlyAnomalies ? anomalyKindFilter : '',
-        displaySettings,
-      });
 
       const normTokenFmt = normalizeClientStepTokenComboFormat(slice.stepTokenComboFormat);
       const sortSig = `${sortKey}:${sortDir}:${normTokenFmt}:${displaySettings.modelDisplayMode}:${displaySettings.showUpstreamModel ? 1 : 0}:${displaySettings.orchestratorIdMode}`;
-      let tableSteps = filteredTableSteps;
+      let tableSteps = modelFilteredSteps;
       if (sortKey && sortDir) {
-        if (cachedSortSrc === filteredTableSteps && cachedSortSig === sortSig) {
+        if (cachedSortSrc === modelFilteredSteps && cachedSortSig === sortSig) {
           tableSteps = cachedSortedOut;
         } else {
-          tableSteps = sortStepsByColumn(filteredTableSteps, sortKey, sortDir, {
+          tableSteps = sortStepsByColumn(modelFilteredSteps, sortKey, sortDir, {
             stepTokenComboFormat: normTokenFmt,
             displaySettings,
           });
-          cachedSortSrc = filteredTableSteps;
+          cachedSortSrc = modelFilteredSteps;
           cachedSortSig = sortSig;
           cachedSortedOut = tableSteps;
         }
@@ -929,16 +778,6 @@ export const StepsDetailView = defineComponent({
         cachedSortSrc = null;
         cachedSortSig = '';
         cachedSortedOut = [];
-      }
-
-      const showAnomalyFilterBar = onlyAnomalies;
-      patchAttr(anomalyFilterBarEl, 'hidden', !showAnomalyFilterBar);
-      if (showAnomalyFilterBar) {
-        const baseLabel = t('steps.anomalyFilterLabel', { count: tableSteps.length });
-        const kindSuffix = anomalyKindFilter
-          ? ` · ${formatAnomalyKindLabel(anomalyKindFilter)}`
-          : '';
-        patchText(anomalyFilterLabelEl, `${baseLabel}${kindSuffix}`);
       }
 
       const allConversationSteps = hasSubagents
@@ -970,7 +809,7 @@ export const StepsDetailView = defineComponent({
           immediate: !allowNewRowFade,
         });
       }
-      stepsScroll.refresh();
+      stepsScroll?.refresh();
       onLayoutChange?.();
     }
 
@@ -991,7 +830,6 @@ export const StepsDetailView = defineComponent({
         showStepTurnRail: st.telemetry?.settings?.showStepTurnRail === true,
         showStepAgentBadge: st.telemetry?.settings?.showStepAgentBadge !== false,
         showStepSpeedColor: st.telemetry?.settings?.showStepSpeedColor === true,
-        showStepFilterToolbar: st.telemetry?.settings?.showStepFilterToolbar === true,
         stepTokenComboFormat: normalizeClientStepTokenComboFormat(
           st.telemetry?.settings?.stepTokenComboFormat
         ),
@@ -1072,7 +910,7 @@ export const StepsDetailView = defineComponent({
       stepTableWidget.destroy();
       inlineScopeSelect.destroy();
       stepsModelSelect.destroy();
-      stepsScroll.destroy();
+      stepsScroll?.destroy();
     });
 
     return {
@@ -1083,10 +921,6 @@ export const StepsDetailView = defineComponent({
         stepsTbody,
         turnTipEl,
         anomalyTipEl,
-        anomalyFilterBarEl,
-        stepsFilterToolbarEl,
-        stepSearchInput,
-        stepQuickChipsEl,
         stepsExportMenu,
         viewModeSwitchEl,
         stepTrendChart,

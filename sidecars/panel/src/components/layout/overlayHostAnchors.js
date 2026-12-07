@@ -814,8 +814,26 @@ export function resolveActiveDockTarget(options = undefined) {
   if (!titlebar) return null;
   let targetContainer = titlebar;
   try {
-    const rightGroup = titlebar.querySelector(':scope > div.shrink-0') || titlebar.lastElementChild;
-    if (rightGroup && rightGroup !== titlebar.firstElementChild) {
+    const isOwnOverlayNode = (el) =>
+      !el ||
+      el === options?.capsuleNode ||
+      el === options?.portalNode ||
+      el.id === CAPSULE_HOST_ID ||
+      el.id === PORTAL_HOST_ID;
+    let rightGroup = titlebar.querySelector(':scope > div.shrink-0');
+    if (isOwnOverlayNode(rightGroup)) {
+      rightGroup = null;
+      const kids = Array.from(titlebar.children || []);
+      for (let i = kids.length - 1; i >= 0; i -= 1) {
+        if (!isOwnOverlayNode(kids[i])) {
+          rightGroup = kids[i];
+          break;
+        }
+      }
+    }
+    const firstHostChild =
+      Array.from(titlebar.children || []).find((el) => !isOwnOverlayNode(el)) || null;
+    if (rightGroup && rightGroup !== firstHostChild) {
       targetContainer = rightGroup;
     }
   } catch {
@@ -864,7 +882,7 @@ export function getLeftSidebarRightEdge(vw) {
       const navEl = document.querySelector('div[role="navigation"]');
       if (navEl?.getBoundingClientRect) {
         const nr = navEl.getBoundingClientRect();
-        if (nr.width > 0 && nr.left <= 8 && nr.right > 0 && nr.right < vw - 280) {
+        if (nr.width > 0 && nr.left <= 8 && nr.right > 0 && nr.right < vw - 380) {
           return Math.ceil(nr.right);
         }
       }

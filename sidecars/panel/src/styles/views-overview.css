@@ -819,6 +819,12 @@
   }
 }
 
+@container agy-panel (max-width: 390px) {
+  .telemetry-matrix:not([data-cols="1"]):not([data-cols="2"]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 /* 上下文窗口头部主次分明排版：加粗百分比 + 括号弱化数值 */
 .ctx-summary-meta {
   display: inline-flex;

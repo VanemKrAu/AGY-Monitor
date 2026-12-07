@@ -1019,12 +1019,8 @@ test('Feature 9: workspace/project cost aggregation (full + fast paths) and Proj
   assert.equal(view.el.querySelector('.cons-ranking-panel'), null);
 });
 
-test('Feature 10: StepsDetailView live search, dynamic diagnostic chips, and click-to-inspect step drawer', async (t) => {
-  const {
-    computeStepQuickChipCounts,
-    computeStepTimingWaterfall,
-    filterStepsBySearchAndChip,
-  } = await import('../src/core/stepInspector.js');
+test('Feature 10: step timing waterfall math and streamlined StepsDetailView without filter toolbar', async (t) => {
+  const { computeStepTimingWaterfall } = await import('../src/core/stepInspector.js');
 
   const steps = [
     {
@@ -1084,43 +1080,12 @@ test('Feature 10: StepsDetailView live search, dynamic diagnostic chips, and cli
     },
   ];
 
-  // 1. Pure O(N) chip counts, filtering, waterfall math, and diagnostic Markdown
-  const counts = computeStepQuickChipCounts(steps);
-  assert.deepEqual(counts, { anomaly: 1, compaction: 1, low_cache: 1, slow_ttft: 1 });
-  assert.deepEqual(
-    filterStepsBySearchAndChip(steps, { query: 'sqlite neon' }).map((s) => s.stepIndex),
-    [4]
-  );
-  assert.deepEqual(
-    filterStepsBySearchAndChip(steps, { quickChip: 'compaction' }).map((s) => s.stepIndex),
-    [3]
-  );
-  assert.deepEqual(
-    filterStepsBySearchAndChip(steps, { quickChip: 'low_cache' }).map((s) => s.stepIndex),
-    [4]
-  );
-  assert.deepEqual(
-    filterStepsBySearchAndChip(steps, { quickChip: 'slow_ttft' }).map((s) => s.stepIndex),
-    [4]
-  );
-
   const wf = computeStepTimingWaterfall(steps[0]);
   assert.equal(wf.totalSec, 38);
   assert.equal(wf.ttftSec, 32.4);
   assert.equal(wf.streamSec, 4.6);
   assert.equal(wf.otherSec, 1);
 
-  // Aligns slow_ttft strictly with danger TTFT tier (>= 30s), avoiding false positives on 10-29.9s steps
-  assert.deepEqual(
-    computeStepQuickChipCounts([
-      { stepIndex: 10, ttftSec: 12.4 },
-      { stepIndex: 11, ttftSec: 29.9 },
-      { stepIndex: 12, ttftSec: 30.0 },
-    ]).slow_ttft,
-    1
-  );
-
-  // 2. Full StepsDetailView DOM integration: search input, diagnostic chips, row click -> drawer, keyboard Escape
   const prevDoc = globalThis.document;
   const prevWin = globalThis.window;
   const prevUi = { ...uiStore.getState() };
@@ -1166,69 +1131,19 @@ test('Feature 10: StepsDetailView live search, dynamic diagnostic chips, and cli
   view = StepsDetailView();
   document.body.appendChild(view.el);
 
-  // Filter toolbar is OFF by default, while compact export ActionMenu stays accessible in header
-  assert.equal(view.refs.stepsFilterToolbarEl.hasAttribute('hidden'), true);
+  // Legacy filter toolbar and anomaly filterbar are completely absent, while compact export ActionMenu stays accessible
+  assert.equal(view.refs.stepsFilterToolbarEl, undefined);
+  assert.equal(view.refs.anomalyFilterBarEl, undefined);
+  assert.equal(view.el.querySelector('.steps-filter-toolbar'), null);
+  assert.equal(view.el.querySelector('.steps-anomaly-filterbar'), null);
   assert.equal(view.refs.stepsExportMenu.el.hasAttribute('hidden'), false);
   assert.ok(
     view.el.querySelector('.steps-panel-header .steps-export-menu .action-menu-trigger'),
-    'Compact 3-dot export menu stays accessible in Steps header even when filter bar is off'
+    'Compact 3-dot export menu stays accessible in Steps header'
   );
 
-  // Enabling showStepFilterToolbar in settings reveals search bar + all 4 diagnostic chips
-  telemetryStore.setState(
-    {
-      telemetry: {
-        ...telemetryStore.getState().telemetry,
-        settings: {
-          stepTableColumns: ['step', 'model', 'tps', 'cost'],
-          showStepFilterToolbar: true,
-        },
-      },
-    },
-    { sync: true }
-  );
-  assert.equal(view.refs.stepsFilterToolbarEl.hasAttribute('hidden'), false);
-  const chipBtns = view.refs.stepQuickChipsEl.querySelectorAll('.steps-chip-btn');
-  assert.equal(chipBtns.length, 4);
-  assert.equal(chipBtns.every((b) => !b.hasAttribute('hidden')), true);
-
-  // Click Low Cache chip -> narrows table to step #4
-  chipBtns[2].dispatchEvent({ type: 'click' });
-  let rows = view.el.querySelectorAll('tbody tr');
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].children[0].textContent, '#4');
-
-  // Toggle chip off -> restores all 3 rows
-  chipBtns[2].dispatchEvent({ type: 'click' });
-  rows = view.el.querySelectorAll('tbody tr');
+  const rows = view.el.querySelectorAll('tbody tr');
   assert.equal(rows.length, 3);
-
-  // Type search query "quota" -> narrows to step #2
-  view.refs.stepSearchInput.value = 'quota';
-  view.refs.stepSearchInput.dispatchEvent({ type: 'input', target: view.refs.stepSearchInput });
-  rows = view.el.querySelectorAll('tbody tr');
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].children[0].textContent, '#2');
-
-  // Turning showStepFilterToolbar back off clears active search and restores all 3 rows
-  telemetryStore.setState(
-    {
-      telemetry: {
-        ...telemetryStore.getState().telemetry,
-        settings: {
-          stepTableColumns: ['step', 'model', 'tps', 'cost'],
-          showStepFilterToolbar: false,
-        },
-      },
-    },
-    { sync: true }
-  );
-  assert.equal(view.refs.stepsFilterToolbarEl.hasAttribute('hidden'), true);
-  assert.equal(view.refs.stepSearchInput.value, '');
-  rows = view.el.querySelectorAll('tbody tr');
-  assert.equal(rows.length, 3);
-
-  // Step rows do not expose row-click diagnostic drawer or selection handlers
   assert.equal(view.el.querySelector('.step-inspector-drawer'), null);
   assert.equal(Boolean(rows[0].onclick), false);
   assert.equal(rows[0].classList.contains('is-selectable'), false);
@@ -1935,7 +1850,6 @@ test('P0 regression: V4 display-projected steps open inspector, preserve waterfa
   const {
     getStepSelectionKey,
     computeStepTimingWaterfall,
-    filterStepsBySearchAndChip,
   } = await import('../src/core/stepInspector.js');
   const {
     buildStepTimingDiagnostic,
@@ -2066,22 +1980,6 @@ test('P0 regression: V4 display-projected steps open inspector, preserve waterfa
     turnPrompt: extracted.turnPrompt,
   };
 
-  // B-04: Anomaly event message, modelKey, and modelUpstream search
-  assert.equal(
-    filterStepsBySearchAndChip([projectedLikeStep], { query: 'UniqueQuotaToken777' }).length,
-    1
-  );
-  assert.equal(
-    filterStepsBySearchAndChip([projectedLikeStep], { query: 'MODEL_PLACEHOLDER_M37' }).length,
-    1
-  );
-  assert.equal(
-    filterStepsBySearchAndChip([projectedLikeStep], {
-      query: 'gemini-3.1-pro-high-upstream-id',
-    }).length,
-    1
-  );
-
   // B-02 & B-03: Waterfall, XLSX H2 duration cell, and timing diagnostic parity
   const wf = computeStepTimingWaterfall(projectedLikeStep);
   assert.equal(wf.totalSec, 10.05);
@@ -2096,9 +1994,9 @@ test('P0 regression: V4 display-projected steps open inspector, preserve waterfa
 
   setI18nLanguage('zh-CN');
   const diag = buildStepTimingDiagnostic(projectedLikeStep);
-  assert.equal(diag.rows.length, 3);
+  assert.equal(diag.rows.length, 2);
+  assert.match(diag.rows[0].text, /首字等待/);
   assert.match(diag.rows[1].text, /流式返回/);
-  assert.match(diag.rows[2].text, /原生思考计时/);
   assert.doesNotMatch(diag.hint, /重叠/);
   assert.match(diag.hint, /含 1 次异常 · 退避 2\.5s/);
 
@@ -2620,7 +2518,7 @@ test('P2 regressions: bundler regex-after-paren lexer, shared URI/prompt/atomic 
 
   let latestQuery = '';
   const sBox = createSearchInput({
-    wrapClassName: 'steps-search-wrap',
+    wrapClassName: 'test-search-wrap',
     placeholder: 'Search',
     onInput: (v) => {
       latestQuery = v;

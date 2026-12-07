@@ -1079,12 +1079,17 @@ test('modelBreakdown exposes avgTtftSec, cacheHitPct, and subagent scoped breakd
 test('floating mount mode and its alias survive persisted settings and legacy overlay toggles', () => {
   assert.equal(normalizeWindowMountMode('floating'), 'floating');
   assert.equal(normalizeWindowMountMode(' FLOAT '), 'floating');
+  assert.equal(normalizeWindowMountMode(undefined, undefined), 'composer');
+  assert.equal(normalizeWindowMountMode(undefined, true), 'dual');
+  assert.equal(normalizeWindowMountMode(undefined, false), 'sidebar');
+  const legacyDual = backendHarness({ settings: { enableWindowOverlay: true } });
+  assert.equal(legacyDual.loadSettings().windowMountMode, 'dual');
   const h = backendHarness({ settings: { windowMountMode: 'float' } });
   assert.equal(h.loadSettings().windowMountMode, 'floating');
   assert.equal(h.loadSettings().enableWindowOverlay, true);
   assert.equal(h.executeSettingsAction({ enableWindowOverlay: true }).updated.windowMountMode, 'floating');
   assert.equal(h.executeSettingsAction({ enableWindowOverlay: false }).updated.windowMountMode, 'sidebar');
-  assert.equal(h.executeSettingsAction({ enableWindowOverlay: true }).updated.windowMountMode, 'dual');
+  assert.equal(h.executeSettingsAction({ enableWindowOverlay: true }).updated.windowMountMode, 'composer');
   assert.equal(h.executeSettingsAction({ windowMountMode: 'float' }).updated.windowMountMode, 'floating');
   assert.equal(h.loadSettings().windowMountMode, 'floating');
 });
@@ -1173,7 +1178,7 @@ test('preferences schema defaults match pre-refactor UI, migrate legacy none slo
   assert.equal(optOutRes.updated.modernUi, false);
   assert.equal(hFrom152.loadSettings().modernUi, false);
   assert.equal(def.pluginUpdateMode, 'manual');
-  assert.equal(def.windowMountMode, 'dual');
+  assert.equal(def.windowMountMode, 'composer');
   assert.equal(def.enableWindowOverlay, true);
   assert.equal(def.showTopbarMultiSession, true);
   assert.equal(def.contextAgentMode, 'main');
@@ -1191,7 +1196,7 @@ test('preferences schema defaults match pre-refactor UI, migrate legacy none slo
   assert.equal(def.showStepTurnRail, false);
   assert.equal(def.showStepAgentBadge, true);
   assert.equal(def.showStepSpeedColor, false);
-  assert.equal(def.showStepFilterToolbar, false);
+  assert.equal(def.showStepFilterToolbar, undefined);
   assert.deepEqual([...def.stepTableColumns], ['time', 'model', 'tps', 'ttft', 'cache', 'cost']);
 
   // 2. Legacy 3-slot ['context', 'none', 'quota_auto'] strips removed quota & none slots to ['context']
@@ -1222,6 +1227,7 @@ test('preferences schema defaults match pre-refactor UI, migrate legacy none slo
     contextWindowRiskAccepted: true,
     contextWindowMainEnabled: false,
     contextWindowSwarmEnabled: true,
+    showStepFilterToolbar: true,
   };
   const saveRes = hDefault.executeSettingsAction({
     ...legacyOverrides,
@@ -1237,7 +1243,6 @@ test('preferences schema defaults match pre-refactor UI, migrate legacy none slo
     showStepTurnRail: true,
     showStepAgentBadge: false,
     showStepSpeedColor: true,
-    showStepFilterToolbar: true,
     stepTableColumns: ['step', 'time', 'model', 'duration', 'input_tokens', 'output_tokens', 'cost'],
   });
   assert.equal(saveRes.ok, true);
@@ -1253,7 +1258,6 @@ test('preferences schema defaults match pre-refactor UI, migrate legacy none slo
   assert.equal(saveRes.updated.showStepTurnRail, true);
   assert.equal(saveRes.updated.showStepAgentBadge, false);
   assert.equal(saveRes.updated.showStepSpeedColor, true);
-  assert.equal(saveRes.updated.showStepFilterToolbar, true);
 
   const hWithSteps = backendHarness({
     settings: { ...legacyOverrides, contextAgentMode: 'auto' },
@@ -1290,7 +1294,7 @@ test('preferences schema defaults match pre-refactor UI, migrate legacy none slo
   assert.equal(resetRes.updated.showStepTurnRail, false);
   assert.equal(resetRes.updated.showStepAgentBadge, true);
   assert.equal(resetRes.updated.showStepSpeedColor, false);
-  assert.equal(resetRes.updated.showStepFilterToolbar, false);
+  assert.equal(Object.hasOwn(resetRes.updated, 'showStepFilterToolbar'), false);
   assert.deepEqual([...resetRes.updated.topbarCapsuleSlots], ['tps', 'ttft', 'context']);
 });
 
@@ -3192,7 +3196,7 @@ test('scope=consumption and scope=consumption-presets bypass matchesConv, >30s i
   );
 
   // Changing windowMountMode DOES invalidate snapshot and trigger fresh full build
-  h.executeSettingsAction({ windowMountMode: 'composer' });
+  h.executeSettingsAction({ windowMountMode: 'dual' });
   await h.executeTelemetryAction({
     conversationId: 'conv-recent',
     range: '7d',

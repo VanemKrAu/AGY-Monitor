@@ -10,6 +10,7 @@ import {
 } from '../backend/settings-schema.mjs';
 import {
   applyAppearanceToRoot,
+  attachLiquidGlassSheen,
   detectHostColorScheme,
   normalizeClientModernUi,
   parseCssColorLuminance,
@@ -39,6 +40,7 @@ import {
 import { uiStore } from '../src/store/uiStore.js';
 import { i18nStore, setI18nLanguage } from '../src/i18n/index.js';
 import { ConsumptionView } from '../src/views/ConsumptionView.js';
+import { LiveOverviewView } from '../src/views/LiveOverviewView.js';
 import { StepsDetailView } from '../src/views/StepsDetailView.js';
 
 test('modernUi schema normalization defaults to true, upgrades 1.5.2 settings without modernUi key to true, and respects explicit false', () => {
@@ -1506,25 +1508,94 @@ test('Capsule odometer digit rolling (0.15s) and color transition (0.1s) stay st
   assert.equal(capSlots[1].textSpan.hasAttribute('data-od-active'), false);
 });
 
-test('uiTheme setting defaults to default, switches cleanly to liquid_glass, and scopes liquid-glass.css strictly', () => {
+test('uiTheme setting defaults to liquid_glass, switches cleanly to classic (default), and scopes liquid-glass.css strictly', () => {
   const prevDoc = globalThis.document;
   const { document } = createMockDom();
   globalThis.document = document;
   try {
     applyAppearanceToRoot(document.documentElement, {});
-    assert.equal(document.documentElement.getAttribute('data-ui-theme'), 'default');
-
-    applyAppearanceToRoot(document.documentElement, { uiTheme: 'liquid_glass' });
     assert.equal(document.documentElement.getAttribute('data-ui-theme'), 'liquid-glass');
     assert.equal(document.documentElement.getAttribute('data-modern-ui'), 'true');
 
+    applyAppearanceToRoot(document.documentElement, { uiTheme: 'default' });
+    assert.equal(document.documentElement.getAttribute('data-ui-theme'), 'default');
+
     applyAppearanceToRoot(document.documentElement, { uiTheme: 'liquid_glass', modernUi: false });
     assert.equal(document.documentElement.getAttribute('data-ui-theme'), 'default');
+
+    // Legacy persisted { modernUi: false } without uiTheme stays classic instead of claiming Liquid Glass
+    assert.equal(normalizeFullSettings({ modernUi: false }).uiTheme, 'default');
+    assert.equal(normalizeFullSettings({}).uiTheme, 'liquid_glass');
 
     const builtStyles = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
     assert.match(builtStyles, /\[data-ui-theme="liquid-glass"\]\s+\.panel/);
   } finally {
     globalThis.document = prevDoc;
+  }
+});
+
+test('SettingsView displays Classic when legacy modernUi is false and upgrades modernUi to true when selecting Liquid Glass', async () => {
+  const { SettingsView } = await import('../src/views/SettingsView.js');
+  const { telemetryStore } = await import('../src/store/telemetryStore.js');
+  const { uiStore } = await import('../src/store/uiStore.js');
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevTelemetry = telemetryStore.getState().telemetry;
+  const prevUi = {
+    activeView: uiStore.getState().activeView,
+    monitorVisible: uiStore.getState().monitorVisible,
+  };
+  const { document, body } = createMockDom();
+  const sentPatches = [];
+  globalThis.document = document;
+  globalThis.window = {
+    document,
+    sidecar: {
+      fetch: async (url, init = {}) => {
+        if (String(url).includes('/api/settings') && String(init.method || '').toUpperCase() === 'POST') {
+          const patch = JSON.parse(init.body || '{}');
+          sentPatches.push(patch);
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              settings: normalizeFullSettings({ modernUi: false, ...patch }),
+            }),
+          };
+        }
+        return { ok: true, status: 200, json: async () => ({}) };
+      },
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  let view = null;
+  try {
+    uiStore.setState({ activeView: 'settings', monitorVisible: true });
+    telemetryStore.setState({
+      telemetry: {
+        settings: { modernUi: false, uiTheme: 'liquid_glass', language: 'zh-CN' },
+      },
+    });
+    view = SettingsView();
+    body.appendChild(view.el);
+    const uiThemeBtns = view.el.querySelectorAll('.segmented')[1].querySelectorAll('.seg-btn');
+    assert.equal(uiThemeBtns[0].classList.contains('is-active'), false, 'Liquid Glass is not active while modernUi is false');
+    assert.equal(uiThemeBtns[1].classList.contains('is-active'), true, 'Classic matches the rendered fallback');
+    uiThemeBtns[0].dispatchEvent({ type: 'click', stopPropagation() {} });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(sentPatches.at(-1), {
+      uiTheme: 'liquid_glass',
+      modernUi: true,
+      experimentalModernUi: true,
+    });
+  } finally {
+    view?.destroy?.();
+    uiStore.setState(prevUi);
+    telemetryStore.setState({ telemetry: prevTelemetry });
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
   }
 });
 
@@ -1626,6 +1697,302 @@ test('StepTableWidget syncs the clip offset after row height calibration adjusts
   assert.equal(body.style.getPropertyValue('--step-scroll-top'), `${pane.scrollTop}px`);
 });
 
+test('LiveOverviewView owns vertical scrolling and windows rows past its overview cards', async (t) => {
+  const { document } = createMockDom();
+  const originalUi = { ...uiStore.getState() };
+  const originalTelemetry = { ...telemetryStore.getState() };
+  const originalGlobals = {
+    document: globalThis.document,
+    requestAnimationFrame: globalThis.requestAnimationFrame,
+    cancelAnimationFrame: globalThis.cancelAnimationFrame,
+    ResizeObserver: globalThis.ResizeObserver,
+  };
+  const frames = new Map();
+  let frameId = 0;
+  const observers = [];
+  Object.assign(globalThis, {
+    document,
+    requestAnimationFrame(fn) {
+      frames.set(++frameId, fn);
+      return frameId;
+    },
+    cancelAnimationFrame(id) {
+      frames.delete(id);
+    },
+    ResizeObserver: class {
+      observed = new Set();
+      constructor(callback) {
+        this.callback = callback;
+        observers.push(this);
+      }
+      observe(el) { this.observed.add(el); }
+      disconnect() { this.observed.clear(); }
+    },
+  });
+  const flushFrame = () => {
+    for (const [id, fn] of [...frames]) {
+      if (frames.delete(id)) fn();
+    }
+  };
+  let overview;
+  t.after(() => {
+    overview?.destroy();
+    telemetryStore.setState(originalTelemetry, { sync: true });
+    uiStore.setState(originalUi, { sync: true });
+    Object.assign(globalThis, originalGlobals);
+  });
+
+  uiStore.setState({ activeView: 'overview', monitorVisible: true, stepsViewMode: 'table' }, { sync: true });
+  telemetryStore.setState({ telemetry: null }, { sync: true });
+  overview = LiveOverviewView();
+  document.body.appendChild(overview.el);
+  const { viewScrollbar, stepsView } = overview.refs;
+  const { contentEl: viewport, thumbEl } = viewScrollbar.refs;
+  const { stepsTableEl: table, stepsTbody: body, anomalyTipEl: tip, stepTrendChart } = stepsView.refs;
+  const pane = table.parentNode;
+  const modules = overview.el.querySelector('.overview-modules-host');
+  const modulesObserver = observers.find(({ observed }) => observed.has(modules));
+  const tableObserver = observers.find(({ observed }) => observed.has(pane));
+  assert.ok(tableObserver.observed.has(viewport));
+  assert.equal(stepsView.el.parentNode, viewport);
+  assert.equal(pane.parentNode, stepsView.el);
+  assert.equal(overview.el.querySelectorAll('.scrollbar-rail').length, 1);
+  assert.equal(stepsView.el.querySelector('.table-scroll-host'), null);
+  assert.equal(pane.classList.contains('custom-scroll-content'), false);
+
+  const builtCss = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(builtCss, /\.steps-embedded-panel\s*>\s*\.table-scroll-host/);
+  const embeddedPaneCss = builtCss.match(/\.steps-embedded-panel\s*>\s*\.table-viewport\s*\{([^}]+)\}/)[1];
+  assert.match(embeddedPaneCss, /flex:\s*0 0 auto/);
+  assert.match(embeddedPaneCss, /overflow-y:\s*hidden/);
+  assert.doesNotMatch(embeddedPaneCss, /max-height|margin-right/);
+  assert.match(builtCss, /\.table-viewport\.is-step-table\s*\{[^}]*overflow-x:\s*auto/);
+  assert.match(builtCss, /\.steps-embedded-panel\s+\.data-table th\s*\{[^}]*position:\s*static/);
+  assert.match(builtCss, /\[data-ui-theme="liquid-glass"\] \.steps-embedded-panel \.data-table thead\s*\{[^}]*position:\s*relative/);
+
+  let bodyOffset = 840;
+  Object.assign(viewport, { scrollTop: 0, clientHeight: 280, scrollHeight: 12040 });
+  viewport.setRect({ top: 100, bottom: 380, left: 0, right: 500, width: 500, height: 280 });
+  Object.assign(pane, { scrollTop: 0, clientHeight: 11200, clientWidth: 480 });
+  body.getBoundingClientRect = () => ({ top: 100 + bodyOffset - viewport.scrollTop });
+  stepsView.el.getBoundingClientRect = () => {
+    const top = 900 - viewport.scrollTop;
+    return { top, bottom: top + 11300, left: 0, right: 500, width: 500, height: 11300 };
+  };
+  const rows = Array.from({ length: 400 }, (_, i) => ({
+    stepIndex: i + 1, modelShort: 'gemini', tokPerSec: 80, ttftSec: 3,
+    isCompactionStep: i === 40,
+  }));
+  telemetryStore.setState({
+    telemetry: {
+      settings: { stepTableColumns: ['step', 'model'] },
+      activeConversation: { cascadeId: 'embedded-scroll', recentSteps: rows, modelBreakdown: [] },
+    },
+  }, { sync: true });
+
+  const realRows = () => body.children.filter((row) =>
+    !row.classList.contains('step-vsizer') && !row.classList.contains('step-vspacer'));
+  const renderedSteps = () => realRows().map((row) => row.children[0].textContent);
+  const scrollTo = (top) => {
+    viewport.scrollTop = top;
+    viewport.dispatchEvent({ type: 'scroll' });
+  };
+  assert.equal(table.classList.contains('is-virtualized'), true);
+  assert.deepEqual(renderedSteps(), Array.from({ length: 17 }, (_, i) => `#${i + 1}`));
+  for (const [i, row] of realRows().entries()) {
+    row.setRect({ top: i * 28, bottom: (i + 1) * 28, height: 28 });
+  }
+  flushFrame();
+
+  scrollTo(840 + 50 * 28);
+  scrollTo(840 + 60 * 28);
+  assert.equal(renderedSteps()[0], '#1', 'scroll events wait for an animation frame');
+  flushFrame();
+  assert.equal(renderedSteps()[0], '#45');
+  assert.equal(renderedSteps().at(-1), '#87');
+  assert.equal(pane.scrollTop, 0);
+  assert.equal(pane.classList.contains('is-scrolled'), false);
+  assert.equal(body.style.getPropertyValue('--step-scroll-top') || '', '');
+
+  bodyOffset += 20 * 28;
+  viewport.scrollHeight += 20 * 28;
+  modulesObserver.callback();
+  assert.equal(renderedSteps()[0], '#25', 'resizing the overview cards recalculates the table offset');
+  assert.equal(renderedSteps().at(-1), '#67');
+
+  viewport.clientHeight = 840;
+  tableObserver.callback();
+  await Promise.resolve();
+  assert.equal(renderedSteps().at(-1), '#87', 'resizing the viewport updates the visible range');
+  assert.ok(Number.parseInt(thumbEl.style.getPropertyValue('--thumb-h'), 10) > 24);
+
+  // The table fills a tall card, but only its intersection with the viewport is visible.
+  Object.assign(tip, { offsetHeight: 60, offsetWidth: 240 });
+  viewport.clientHeight = 280;
+  const hoverRow = realRows().find((row) => row.children[0].textContent === '#41');
+  const setHoverRect = (rect) => {
+    hoverRow.setRect(rect);
+    hoverRow.children[0].setRect(rect);
+  };
+  const panelTop = stepsView.el.getBoundingClientRect().top;
+  const tipTop = () => panelTop + Number.parseFloat(tip.style.top);
+  setHoverRect({ top: 350, bottom: 374, left: 60 });
+  hoverRow.onmouseenter();
+  assert.equal(tip.hasAttribute('hidden'), false);
+  assert.equal(tipTop() + tip.offsetHeight, 345, 'tip flips above a row near the viewport bottom');
+  pane.dispatchEvent({ type: 'scroll' });
+  assert.equal(tip.hasAttribute('hidden'), true, 'horizontal table scrolling clears the tip');
+  setHoverRect({ top: 106, bottom: 130, left: 60 });
+  hoverRow.onmouseenter();
+  assert.equal(tipTop(), 135, 'tip stays below a row near the viewport top');
+
+  // Returning from either chart mode refreshes the slice at the current outer position.
+  scrollTo(bodyOffset + 90 * 28);
+  assert.equal(tip.hasAttribute('hidden'), true, 'outer scrolling clears the tip');
+  uiStore.setState({ stepsViewMode: 'dots' }, { sync: true });
+  assert.equal(pane.hasAttribute('hidden'), true);
+  assert.equal(stepTrendChart.el.hasAttribute('hidden'), false);
+  flushFrame();
+  assert.equal(renderedSteps()[0], '#25', 'queued scrolling leaves the hidden table alone');
+  uiStore.setState({ stepsViewMode: 'curve' }, { sync: true });
+  assert.equal(pane.hasAttribute('hidden'), true);
+  uiStore.setState({ stepsViewMode: 'table' }, { sync: true });
+  assert.equal(pane.hasAttribute('hidden'), false);
+  assert.equal(stepTrendChart.el.hasAttribute('hidden'), true);
+  assert.equal(renderedSteps()[0], '#75');
+
+  // Collapsing to 0x0 or queuing a scroll frame before an ancestor tab hides leaves the slice intact.
+  const rowsBeforeHide = renderedSteps();
+  const savedClientH = viewport.clientHeight;
+  const savedBodyRectFn = body.getBoundingClientRect;
+  scrollTo(bodyOffset + 100 * 28);
+  overview.el.setAttribute('hidden', '');
+  viewport.clientHeight = 0;
+  viewport.setRect({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 });
+  body.getBoundingClientRect = () => ({ top: 0 });
+  flushFrame();
+  tableObserver.callback([{ contentRect: { width: 0, height: 0 } }]);
+  modulesObserver.callback([{ contentRect: { width: 0, height: 0 } }]);
+  assert.deepEqual(
+    renderedSteps(),
+    rowsBeforeHide,
+    'queued scroll and 0x0 collapse while overview ancestor is hidden do not reset virtual slice'
+  );
+  overview.el.removeAttribute('hidden');
+  viewport.clientHeight = savedClientH;
+  viewport.setRect({ top: 100, bottom: 380, left: 0, right: 500, width: 500, height: 280 });
+  body.getBoundingClientRect = savedBodyRectFn;
+
+  // Shrinking a deeply scrolled virtualized list clamps viewTop to the new end immediately.
+  viewport.clientHeight = 600;
+  scrollTo(bodyOffset + 350 * 28);
+  flushFrame();
+  telemetryStore.setState({
+    telemetry: {
+      settings: { stepTableColumns: ['step', 'model'] },
+      activeConversation: {
+        cascadeId: 'embedded-scroll',
+        recentSteps: rows.slice(0, 100),
+        modelBreakdown: [],
+      },
+    },
+  }, { sync: true });
+  assert.equal(renderedSteps().at(-1), '#100');
+  assert.ok(
+    Number.parseInt(renderedSteps()[0].slice(1), 10) <= 79,
+    'clamping viewTop covers the full bottom viewport after dataset shrink without a blank top gap'
+  );
+  viewport.clientHeight = 280;
+
+  scrollTo(bodyOffset + 120 * 28);
+  const lastRows = renderedSteps();
+  overview.destroy();
+  overview = null;
+  flushFrame();
+  scrollTo(bodyOffset + 150 * 28);
+  pane.dispatchEvent({ type: 'scroll' });
+  flushFrame();
+  assert.deepEqual(renderedSteps(), lastRows);
+  assert.equal(modulesObserver.observed.size, 0);
+  assert.equal(tableObserver.observed.size, 0);
+});
+
+test('Embedded row calibration adjusts the outer scroll only while its viewport starts in the rendered rows', (t) => {
+  const prevDoc = globalThis.document;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const { document } = createMockDom();
+  const frames = [];
+  globalThis.document = document;
+  globalThis.requestAnimationFrame = (callback) => frames.push(callback);
+  t.after(() => {
+    globalThis.document = prevDoc;
+    globalThis.requestAnimationFrame = prevRaf;
+  });
+
+  const rows = Array.from({ length: 300 }, (_, i) => ({ stepIndex: i + 1 }));
+  const bodyOffset = 840;
+  const startingTop = bodyOffset + 50 * 28;
+  // Include a fast scroll (bodyOffset + 2400) that moves past the estimated slice end (77*28=2156)
+  // while still landing inside the taller actual 40px mounted rows (34*28 + 43*40 = 2672).
+  for (const scrollBeforeCalibration of [startingTop, bodyOffset + 2400, 400]) {
+    const viewport = document.createElement('div');
+    Object.assign(viewport, { scrollTop: startingTop, clientHeight: 280 });
+    viewport.setRect({ top: 100 });
+    const onVirtualHeightChange = t.mock.fn();
+    const widget = StepTableWidget({ scrollViewport: viewport, onVirtualHeightChange });
+    t.after(() => widget.destroy());
+    const { stepsTablePane: pane, stepsTbody: body, renderStepTable } = widget.refs;
+    Object.assign(pane, { scrollTop: 0, clientHeight: 9000, clientWidth: 480 });
+    body.getBoundingClientRect = () => ({ top: 100 + bodyOffset - viewport.scrollTop });
+    renderStepTable(rows, 'embedded-calibration', ['step'], 'en-US');
+    assert.equal(body.children[2].children[0].textContent, '#35');
+    for (const [i, row] of body.children.slice(2, -1).entries()) {
+      row.setRect({ top: i * 40, bottom: (i + 1) * 40, height: 40 });
+    }
+    viewport.scrollTop = scrollBeforeCalibration;
+    frames.shift()();
+    const expectedTop = scrollBeforeCalibration === 400
+      ? 400
+      : scrollBeforeCalibration + 34 * (40 - 28);
+    assert.equal(viewport.scrollTop, expectedTop);
+    assert.equal(pane.scrollTop, 0);
+    assert.equal(onVirtualHeightChange.mock.callCount(), 1);
+    assert.equal(body.style.getPropertyValue('--step-scroll-top') || '', '');
+  }
+
+  // Scaled transform (e.g. Liquid Glass popover opening at scale 0.965) must not drift deep slices or calibration.
+  const scale = 0.965;
+  const deepRows = Array.from({ length: 3000 }, (_, i) => ({ stepIndex: i + 1 }));
+  const scaledViewport = document.createElement('div');
+  const deepScrollTop = bodyOffset + 2500 * 28;
+  Object.assign(scaledViewport, { scrollTop: deepScrollTop, clientHeight: 420, offsetHeight: 420 });
+  scaledViewport.setRect({ top: 100, bottom: 100 + 420 * scale, height: 420 * scale, width: 500 * scale });
+  const scaledWidget = StepTableWidget({ scrollViewport: scaledViewport });
+  t.after(() => scaledWidget.destroy());
+  const { stepsTablePane: scaledPane, stepsTbody: scaledBody, renderStepTable: renderScaled } = scaledWidget.refs;
+  Object.assign(scaledPane, { scrollTop: 0, clientHeight: 84000, clientWidth: 480, offsetWidth: 480 });
+  scaledBody.getBoundingClientRect = () => ({
+    top: 100 + (bodyOffset - scaledViewport.scrollTop) * scale,
+  });
+  renderScaled(deepRows, 'embedded-scaled', ['step'], 'en-US');
+  const scaledRendered = scaledBody.children
+    .filter((r) => !r.classList.contains('step-vsizer') && !r.classList.contains('step-vspacer'))
+    .map((r) => r.children[0].textContent);
+  assert.ok(scaledRendered.includes('#2501'), 'deep slice under scale(0.965) still covers row #2501');
+  assert.ok(scaledRendered.includes('#2515'), 'deep slice under scale(0.965) still covers row #2515');
+  for (const [i, row] of scaledBody.children.slice(2, -1).entries()) {
+    row.setRect({ top: i * 40 * scale, bottom: (i + 1) * 40 * scale, height: 40 * scale });
+  }
+  frames.shift()();
+  const topSpacerH = Number.parseFloat(scaledBody.children[1].children[0].style.height);
+  const firstMountedIdx = Number.parseInt(scaledBody.children[2].children[0].textContent.slice(1), 10) - 1;
+  assert.equal(
+    Math.round(topSpacerH),
+    firstMountedIdx * 40,
+    'calibration divides transformed row heights by scaleY so unscaled 40px stride is preserved'
+  );
+});
+
 test('StepTrendChart computes robust 4-metric scales and StepsDetailView switches dots/curve/table cleanly', async (t) => {
   const { computeStepTrendScales } = await import('../src/components/charts/StepTrendChart.js');
   const { setStepsViewMode } = await import('../src/store/uiStore.js');
@@ -1676,7 +2043,7 @@ test('StepTrendChart computes robust 4-metric scales and StepsDetailView switche
   setI18nLanguage('zh-CN');
   setStepsViewMode(undefined);
   assert.equal(uiStore.getState().stepsViewMode, 'table', 'Default stepsViewMode resolves to table');
-  uiStore.setState({ activeView: 'overview', monitorVisible: true }, { sync: true });
+  uiStore.setState({ activeView: 'steps', monitorVisible: true }, { sync: true });
   telemetryStore.setState(
     {
       telemetry: {
@@ -1696,8 +2063,9 @@ test('StepTrendChart computes robust 4-metric scales and StepsDetailView switche
     { sync: true }
   );
 
-  view = StepsDetailView({ embedded: true });
+  view = StepsDetailView();
   document.body.appendChild(view.el);
+  assert.ok(view.refs.stepsScroll.el.querySelector('.scrollbar-rail'), 'Non-embedded table retains its own rail');
 
   const modeBtns = view.refs.viewModeSwitchEl.querySelectorAll('.steps-view-mode-btn');
   assert.deepEqual(
@@ -2030,19 +2398,21 @@ test('Liquid Glass uses a stronger fill for hovered controls and keeps the subtl
   assert.match(stylesCss, /--modern-surface-subtle:\s*var\(--lg-seg-bg\);\s*--modern-surface-hover:\s*var\(--lg-row-hover\);/);
   assert.match(
     stylesCss,
-    /\[data-ui-theme="liquid-glass"\] \.steps-chip-btn:not\(\.is-active\):hover,\s*\[data-ui-theme="liquid-glass"\] \.btn-ghost-sm:hover:not\(:disabled\),\s*\[data-ui-theme="liquid-glass"\] \.theme-host-chip:not\(\.is-active\):hover\s*\{\s*background: var\(--lg-control-hover\);/
+    /\[data-ui-theme="liquid-glass"\] \.btn-ghost-sm:hover:not\(:disabled\),\s*\[data-ui-theme="liquid-glass"\] \.theme-host-chip:not\(\.is-active\):hover\s*\{\s*background: var\(--lg-control-hover\);/
   );
+  assert.doesNotMatch(stylesCss, /\.steps-filter-toolbar|\.steps-chip-btn|\.steps-anomaly-filterbar|\.steps-search-wrap/);
 });
 
 test('Liquid Glass table headers share readable ink and the sticky divider appears only at rest', () => {
   const stylesCss = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(stylesCss, /\[data-ui-theme="liquid-glass"\] .*\.data-table thead::before/);
   assert.match(
     stylesCss,
-    /\[data-ui-theme="liquid-glass"\] \.data-table thead::before\s*\{[^}]*box-shadow: inset 0 -1px 0 var\(--lg-divider\);/
+    /\[data-ui-theme="liquid-glass"\] \.data-table thead::after\s*\{[^}]*box-shadow: inset 0 -1px 0 var\(--lg-divider\);/
   );
   assert.match(
     stylesCss,
-    /\[data-ui-theme="liquid-glass"\] \.table-viewport\.is-scrolled \.data-table thead::before\s*\{[^}]*border-radius: 9px;\s*box-shadow: none;/
+    /\[data-ui-theme="liquid-glass"\] \.table-viewport\.is-scrolled \.data-table thead::after\s*\{[^}]*border-radius: 9px;\s*box-shadow: none;/
   );
   assert.match(stylesCss, /\[data-ui-theme="liquid-glass"\] \.data-table th\s*\{[^}]*color: var\(--lg-ink-2\);/);
   assert.match(stylesCss, /\[data-ui-theme="liquid-glass"\] \.cons-models-table thead th\s*\{[^}]*color: var\(--lg-ink-2\);/);
@@ -2064,6 +2434,205 @@ test('Modern UI table draws row dividers and scopes the cell shadow to the defau
   assert.match(stylesCss, /\[data-modern-ui="true"\] \.data-table tbody tr:last-child td\s*\{\s*border-bottom:\s*none;/);
 });
 
+test('Liquid Glass floating overlay tokens improve contrast in light and dark', () => {
+  const stylesCss = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+  const cardGradient = /^linear-gradient\(\s*160deg,\s*rgba\(255, 255, 255, ([\d.]+)\) 0%,\s*rgba\(255, 255, 255, ([\d.]+)\) 52%,\s*rgba\(255, 255, 255, ([\d.]+)\) 100%\s*\)$/;
+  const schemes = [
+    {
+      name: 'light',
+      block: /^:root,\s*:host\s*\{([^}]+)\}/m,
+      ink: 'rgba(17, 17, 19, 0.62)',
+      wash: 'rgba(246, 248, 252, 0.38)',
+      cardOpacity: [0.60, 0.44, 0.52],
+      sheen: 'rgba(255, 255, 255, 0.18)',
+      sheenRim: 'rgba(255, 255, 255, 0.98)',
+    },
+    {
+      name: 'dark',
+      block: /^:root\[data-color-scheme="dark"\],\s*:host\(\[data-color-scheme="dark"\]\),\s*\[data-color-scheme="dark"\]\s*\{([^}]+)\}/m,
+      ink: 'rgba(255, 255, 255, 0.62)',
+      wash: 'rgba(20, 22, 28, 0.44)',
+      cardOpacity: [0.11, 0.06, 0.08],
+      sheen: 'rgba(255, 255, 255, 0.10)',
+      sheenRim: 'rgba(255, 255, 255, 0.72)',
+    },
+  ];
+  for (const { name, block, ink, wash, cardOpacity, sheen, sheenRim } of schemes) {
+    const match = stylesCss.match(block);
+    assert.ok(match, `${name} token block ships in the bundle`);
+    const tokens = Object.fromEntries(
+      [...match[1].matchAll(/(--lg-[\w-]+):\s*([^;]+);/g)].map(([, key, value]) => [key, value])
+    );
+    assert.equal(tokens['--lg-ink-3'], ink, `${name} tertiary ink`);
+    assert.equal(tokens['--lg-wash-overlay'], wash, `${name} overlay wash`);
+    assert.equal(tokens['--lg-sheen'], sheen, `${name} whisper-thin top sheen`);
+    assert.equal(tokens['--lg-sheen-rim'], sheenRim, `${name} specular rim core`);
+    assert.match(tokens['--lg-sheen-rim-tint'] || '', /^color-mix\(in srgb, var\(--lg-accent\) \d+%, transparent\)$/, `${name} rim tint`);
+    const resting = tokens['--lg-overlay-card-bg']?.match(cardGradient);
+    const hovered = tokens['--lg-overlay-card-hover']?.match(cardGradient);
+    assert.ok(resting && hovered, `${name} card gradients share the same angle and stops`);
+    assert.deepEqual(resting.slice(1).map(Number), cardOpacity, `${name} resting opacity`);
+    for (const [index, alpha] of hovered.slice(1).map(Number).entries()) {
+      assert.ok(alpha > cardOpacity[index] && alpha < 1, `${name} hover raises opacity at stop ${index + 1}`);
+    }
+  }
+  const aliasRule = stylesCss.match(
+    /(\[data-ui-theme="liquid-glass"\]\.wm-popover-panel,[^{}]+)\{\s*--lg-card-bg:\s*var\(--lg-overlay-card-bg\);\s*--lg-card-hover:\s*var\(--lg-overlay-card-hover\);\s*\}/
+  );
+  assert.ok(aliasRule, 'floating overlay shells alias --lg-card-bg and --lg-card-hover to overlay card tokens');
+  const aliasSelectors = aliasRule[1].trim().split(/,\s*/);
+  for (const selector of [
+    '[data-ui-theme="liquid-glass"].wm-popover-panel',
+    '[data-ui-theme="liquid-glass"].wm-hover-tip',
+    ':host([data-ui-theme="liquid-glass"]) .wm-popover-panel',
+    ':host([data-ui-theme="liquid-glass"]) .wm-hover-tip',
+  ]) {
+    assert.ok(aliasSelectors.includes(selector), `${selector} binds overlay card fill tokens`);
+  }
+});
+
+test('Liquid Glass floating overlays share a stronger blur and avoid double-blurring nested cards', () => {
+  const stylesCss = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+  const theme = '[data-ui-theme="liquid-glass"]';
+  const sharedSurface = stylesCss.match(
+    /(\[data-ui-theme="liquid-glass"\]\.wm-popover-panel,[^{}]+)\{\s*background-color:\s*var\(--lg-wash-overlay\);([^}]*)\}/
+  );
+  assert.ok(sharedSurface, 'floating overlays share the base material');
+  const selectors = sharedSurface[1].trim().split(/,\s*/);
+  for (const selector of [
+    `${theme}.wm-popover-panel`,
+    `${theme}.wm-hover-tip`,
+    `:host(${theme}) .wm-popover-panel`,
+    `:host(${theme}) .wm-hover-tip`,
+    `:host(${theme}) .wm-floating-pill`,
+  ]) {
+    assert.ok(selectors.includes(selector), `${selector} uses the shared floating overlay material`);
+  }
+  assert.match(sharedSurface[2], /^\s*backdrop-filter: blur\(28px\) saturate\(155%\);/m);
+  assert.match(sharedSurface[2], /^\s*-webkit-backdrop-filter: blur\(28px\) saturate\(155%\);/m);
+  assert.doesNotMatch(
+    stylesCss,
+    /(?:data-color-scheme="dark"[^}]*data-ui-theme="liquid-glass"|data-ui-theme="liquid-glass"[^}]*data-color-scheme="dark")[^{]*\.wm-(?:popover-panel|hover-tip|floating-pill)[^{]*\{[^}]*backdrop-filter:/
+  );
+  const nestedReset = stylesCss.match(
+    /(\[data-ui-theme="liquid-glass"\]\.wm-popover-panel \.panel,[^{}]+)\{\s*backdrop-filter:\s*none;\s*-webkit-backdrop-filter:\s*none;\s*\}/
+  );
+  assert.ok(nestedReset, 'nested cards inside floating overlays disable backdrop blur');
+  const nestedSelectors = nestedReset[1].trim().split(/,\s*/);
+  for (const selector of [
+    `${theme}.wm-popover-panel .panel`,
+    `${theme}.wm-popover-panel .session-header`,
+    `${theme}.wm-popover-panel .live-task-card`,
+    `${theme}.wm-popover-panel .matrix-cell`,
+    `${theme}.wm-hover-tip .panel`,
+    `${theme}.wm-hover-tip .matrix-cell`,
+    `:host(${theme}) .wm-popover-panel .panel`,
+    `:host(${theme}) .wm-popover-panel .session-header`,
+    `:host(${theme}) .wm-popover-panel .live-task-card`,
+    `:host(${theme}) .wm-popover-panel .matrix-cell`,
+    `:host(${theme}) .wm-hover-tip .panel`,
+    `:host(${theme}) .wm-hover-tip .matrix-cell`,
+  ]) {
+    assert.ok(nestedSelectors.includes(selector), `${selector} disables nested backdrop blur`);
+  }
+});
+
+test('Liquid Glass pairs 1px masked specular rim glow with whisper-thin top glaze and matches Default typography weights', () => {
+  const stylesCss = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+  // 1px masked specular rim on ::before
+  assert.match(
+    stylesCss,
+    /\[data-ui-theme="liquid-glass"\] \.panel::before,[\s\S]*?mask-composite:\s*exclude;/
+  );
+  assert.match(
+    stylesCss,
+    /\[data-ui-theme="liquid-glass"\] \.panel:hover::before,[\s\S]*?opacity:\s*0\.95;/
+  );
+  // Whisper-thin top glaze on ::after
+  assert.match(
+    stylesCss,
+    /\[data-ui-theme="liquid-glass"\] \.panel::after,[\s\S]*?var\(--lg-sheen\) 0%/
+  );
+  assert.match(
+    stylesCss,
+    /\[data-ui-theme="liquid-glass"\] \.panel:hover::after,[\s\S]*?opacity:\s*1;/
+  );
+  // Nested sub-panels and summary tiles disable both ::before and ::after
+  assert.match(
+    stylesCss,
+    /\[data-ui-theme="liquid-glass"\] \.panel \.panel::before,\s*\[data-ui-theme="liquid-glass"\] \.panel \.panel::after\s*\{\s*display:\s*none;/
+  );
+  assert.match(
+    stylesCss,
+    /\[data-ui-theme="liquid-glass"\] \.session-summary-panel \.telemetry-matrix \.matrix-cell::before,\s*\[data-ui-theme="liquid-glass"\] \.session-summary-panel \.telemetry-matrix \.matrix-cell::after\s*\{\s*display:\s*none;/
+  );
+  // Typography parity with Default: no thinner font-weight overrides on table metrics, ctx pct, running status, or legend strong
+  assert.doesNotMatch(
+    stylesCss,
+    /\[data-ui-theme="liquid-glass"\] \.data-table td(?:(?:\[data-col="tps"\])?\.tone-(?:good|info)|\s+\.tone-(?:good|info))[^{]*\{[^}]*font-weight:/
+  );
+  assert.doesNotMatch(
+    stylesCss,
+    /\[data-ui-theme="liquid-glass"\] \.ctx-summary-pct\s*\{[^}]*font-weight:/
+  );
+  assert.doesNotMatch(
+    stylesCss,
+    /\[data-ui-theme="liquid-glass"\] \.status-tag\.state-running\s*\{[^}]*font-weight:/
+  );
+  assert.doesNotMatch(
+    stylesCss,
+    /\[data-ui-theme="liquid-glass"\] \.legend-item strong\s*\{[^}]*font-weight:/
+  );
+  assert.doesNotMatch(
+    stylesCss,
+    /\[data-ui-theme="liquid-glass"\] \.telemetry-matrix \.cell-value\s*\{[^}]*font-weight:/
+  );
+  // Reduced motion disables sheen transitions on ::before / ::after
+  assert.match(
+    stylesCss,
+    /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\[data-ui-theme="liquid-glass"\] \.panel::before,[\s\S]*?transition:\s*none !important;/
+  );
+});
+
+test('attachLiquidGlassSheen forwards pointer coordinates from session summary tiles to the enclosing panel', () => {
+  const prevDoc = globalThis.document;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancelRaf = globalThis.cancelAnimationFrame;
+  const { document, body, makeElement } = createMockDom({
+    defaultRect: { left: 100, top: 200, right: 500, bottom: 360, width: 400, height: 160 },
+  });
+  globalThis.document = document;
+  globalThis.requestAnimationFrame = (cb) => {
+    cb(0);
+    return 1;
+  };
+  globalThis.cancelAnimationFrame = () => {};
+  try {
+    const root = makeElement('div');
+    root.setAttribute('data-ui-theme', 'liquid-glass');
+    const summaryPanel = makeElement('div');
+    summaryPanel.className = 'panel session-summary-panel';
+    const tile = makeElement('div');
+    tile.className = 'matrix-cell';
+    const label = makeElement('span');
+    tile.appendChild(label);
+    summaryPanel.appendChild(tile);
+    root.appendChild(summaryPanel);
+    body.appendChild(root);
+
+    const detach = attachLiquidGlassSheen(root);
+    root.dispatchEvent({ type: 'pointermove', target: label, clientX: 250, clientY: 260 });
+    assert.equal(summaryPanel.style.getPropertyValue('--lg-mx'), '150px');
+    assert.equal(summaryPanel.style.getPropertyValue('--lg-my'), '60px');
+    assert.equal(tile.style.getPropertyValue('--lg-mx'), '');
+    detach();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancelRaf;
+  }
+});
+
 test('Liquid Glass gives the multi-session overlay a stronger tint and flat rows in both mount paths', () => {
   const stylesCss = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
   assert.match(
@@ -2072,7 +2641,7 @@ test('Liquid Glass gives the multi-session overlay a stronger tint and flat rows
   );
   assert.match(
     stylesCss,
-    /\[data-ui-theme="liquid-glass"\]\.wm-multi-panel \.live-task-card::after,\s*:host\(\[data-ui-theme="liquid-glass"\]\) \.wm-multi-panel \.live-task-card::after\s*\{\s*display: none;/
+    /\[data-ui-theme="liquid-glass"\]\.wm-multi-panel \.live-task-card::before,\s*\[data-ui-theme="liquid-glass"\]\.wm-multi-panel \.live-task-card::after,\s*:host\(\[data-ui-theme="liquid-glass"\]\) \.wm-multi-panel \.live-task-card::before,\s*:host\(\[data-ui-theme="liquid-glass"\]\) \.wm-multi-panel \.live-task-card::after\s*\{\s*display: none;/
   );
 });
 
@@ -2440,9 +3009,7 @@ test('StepTrendChart parseColorWithAlpha converts hsl/rgb/hex colors cleanly and
   );
 
   assert.match(stylesCss, /--lg-ink-2:\s*rgba\(17,\s*17,\s*19,\s*0\.70\);/);
-  assert.match(stylesCss, /--lg-ink-3:\s*rgba\(17,\s*17,\s*19,\s*0\.58\);/);
   assert.match(stylesCss, /--lg-ink-2:\s*rgba\(255,\s*255,\s*255,\s*0\.72\);/);
-  assert.match(stylesCss, /--lg-ink-3:\s*rgba\(255,\s*255,\s*255,\s*0\.58\);/);
 });
 
 test('StepTrendChart pointer hit-testing aligns with padded curve/dot positions and out-of-range timestamps fall back safely', async (t) => {
@@ -2485,4 +3052,49 @@ test('StepTrendChart pointer hit-testing aligns with padded curve/dot positions 
 
   cell.cellEl.dispatchEvent(new Event('pointerleave'));
   assert.equal(cell.numEl.textContent, '123');
+});
+
+test('Inline steps filter dropdowns use concentric radii, sans tabular meta numerals, and anti-ghosting Liquid Glass surfaces', () => {
+  const stylesCss = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+
+  assert.match(
+    stylesCss,
+    /\.steps-inline-scope-select \.select-menu,\s*\.steps-inline-model-select \.select-menu\s*\{[^}]*min-width:\s*204px;[^}]*padding:\s*5px;/
+  );
+  assert.match(
+    stylesCss,
+    /\.steps-inline-scope-select \.select-option\.has-divider-after,\s*\.steps-inline-model-select \.select-option\.has-divider-after\s*\{\s*margin-bottom:\s*7px;\s*\}/
+  );
+  assert.match(
+    stylesCss,
+    /\.steps-inline-scope-select \.select-option\.has-divider-after::after,\s*\.steps-inline-model-select \.select-option\.has-divider-after::after\s*\{[^}]*bottom:\s*-5px;/
+  );
+  assert.match(
+    stylesCss,
+    /\.select-option-meta\s*\{[^}]*font-family:\s*var\(--font-sans\);\s*font-variant-numeric:\s*tabular-nums;/
+  );
+  assert.match(
+    stylesCss,
+    /\[data-modern-ui="true"\] \.steps-inline-scope-select \.select-menu,\s*\[data-modern-ui="true"\] \.steps-inline-model-select \.select-menu\s*\{\s*border-radius:\s*14px;\s*\}/
+  );
+  assert.match(
+    stylesCss,
+    /\[data-ui-theme="liquid-glass"\] \.steps-inline-scope-select \.select-menu,\s*\[data-ui-theme="liquid-glass"\] \.steps-inline-model-select \.select-menu\s*\{\s*border-radius:\s*14px;\s*\}/
+  );
+  assert.match(
+    stylesCss,
+    /\[data-ui-theme="liquid-glass"\] \.steps-inline-scope-select\.is-open \.select-trigger,\s*\[data-ui-theme="liquid-glass"\] \.steps-inline-model-select\.is-open \.select-trigger\s*\{\s*background:\s*var\(--lg-seg-pill\);\s*box-shadow:\s*var\(--lg-shadow-pill\);\s*\}/
+  );
+  assert.match(
+    stylesCss,
+    /\[data-ui-theme="liquid-glass"\]\.wm-popover-panel \.select-menu,[\s\S]*?background:\s*var\(--lg-overlay-popover-bg\);\s*backdrop-filter:\s*none;\s*-webkit-backdrop-filter:\s*none;/
+  );
+  assert.match(
+    stylesCss,
+    /\[data-ui-theme="liquid-glass"\] \.select-option\.is-selected:hover,\s*\[data-ui-theme="liquid-glass"\] \.select-option\.is-selected\.is-focused\s*\{\s*background:\s*var\(--lg-accent-soft-hover\);\s*\}/
+  );
+  assert.match(
+    stylesCss,
+    /\[data-ui-theme="liquid-glass"\] \.select-checkbox\.is-checked\s*\{[^}]*background:\s*var\(--lg-accent\);\s*border-color:\s*var\(--lg-accent\);/
+  );
 });

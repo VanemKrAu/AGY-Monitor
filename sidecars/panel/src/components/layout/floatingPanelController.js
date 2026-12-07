@@ -31,14 +31,22 @@ function getDefaultFloatingRect(bounds, scale, sidebarRight) {
   const right = Math.max(bounds.left + 1, bounds.right - 8);
   const sidebarClearance = sidebarRight + 12;
   const left = sidebarClearance < right ? Math.max(bounds.left, sidebarClearance) : bounds.left;
+  const availW = Math.max(1, right - left);
   const top = clampFloatingValue(
     52, bounds.top, Math.max(bounds.top, bounds.bottom - FLOATING_PANEL_MIN_HEIGHT)
   );
-  const fitScale = Math.min(
-    scale, (right - left) / FLOATING_PANEL_WIDTH, (bounds.bottom - top) / FLOATING_PANEL_HEIGHT
-  );
-  const width = Math.max(1, Math.floor(FLOATING_PANEL_WIDTH * fitScale));
-  const height = Math.max(1, Math.floor(FLOATING_PANEL_HEIGHT * fitScale));
+  const availH = Math.max(1, bounds.bottom - top);
+  const widthScale = Math.min(scale, availW / FLOATING_PANEL_WIDTH);
+  const heightScale = Math.min(scale, availH / FLOATING_PANEL_HEIGHT);
+  const fitScale = Math.min(widthScale, heightScale);
+  let width = Math.max(1, Math.floor(FLOATING_PANEL_WIDTH * fitScale));
+  let height = Math.max(1, Math.floor(FLOATING_PANEL_HEIGHT * fitScale));
+  if (height < Math.min(FLOATING_PANEL_MIN_HEIGHT, availH) && availH > height) {
+    height = Math.max(height, Math.floor(FLOATING_PANEL_HEIGHT * heightScale));
+  }
+  if (width < Math.min(FLOATING_PANEL_MIN_WIDTH, availW) && availW > width) {
+    width = Math.max(width, Math.floor(FLOATING_PANEL_WIDTH * widthScale));
+  }
   return { x: right - width, y: top, width, height };
 }
 
@@ -127,15 +135,19 @@ export function createFloatingPanelController({
 
     const bounds = getFloatingBounds(getViewport());
     if (edges) {
-      const availableWidth = Math.max(1, bounds.right - rect.x);
-      const availableHeight = Math.max(1, bounds.bottom - rect.y);
+      const resizeRight = edges.includes('right');
+      const resizeBottom = edges.includes('bottom');
+      const anchorX = resizeRight ? rect.x : initialRect.x;
+      const anchorY = resizeBottom ? rect.y : initialRect.y;
+      const availableWidth = Math.max(1, bounds.right - anchorX);
+      const availableHeight = Math.max(1, bounds.bottom - anchorY);
       preferredRect = {
-        x: initialRect.x,
-        y: initialRect.y,
-        width: edges.includes('right')
+        x: anchorX,
+        y: anchorY,
+        width: resizeRight
           ? clampFloatingValue(rect.width + dx, Math.min(FLOATING_PANEL_MIN_WIDTH, availableWidth), availableWidth)
           : initialRect.width,
-        height: edges.includes('bottom')
+        height: resizeBottom
           ? clampFloatingValue(rect.height + dy, Math.min(FLOATING_PANEL_MIN_HEIGHT, availableHeight), availableHeight)
           : initialRect.height,
       };

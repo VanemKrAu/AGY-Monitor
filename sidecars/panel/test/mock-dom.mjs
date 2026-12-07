@@ -342,6 +342,9 @@ export class MockDomNode {
 
   appendChild(child) {
     if (!child) return child;
+    if (child === this || child.contains?.(this)) {
+      throw new Error('HierarchyRequestError: cannot append an ancestor to itself');
+    }
     if (child.parentNode?.removeChild) child.parentNode.removeChild(child);
     child.parentNode = this;
     this.children.push(child);
@@ -350,6 +353,10 @@ export class MockDomNode {
 
   insertBefore(node, refNode) {
     if (!refNode) return this.appendChild(node);
+    if (node === this || node.contains?.(this)) {
+      throw new Error('HierarchyRequestError: cannot insert an ancestor into itself');
+    }
+    if (node === refNode) return node;
     if (node.parentNode?.removeChild) node.parentNode.removeChild(node);
     const idx = this.children.indexOf(refNode);
     node.parentNode = this;

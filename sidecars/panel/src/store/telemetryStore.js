@@ -44,6 +44,7 @@ import {
   normalizeStepTableColumns,
   normalizeStepTokenComboFormat,
   normalizeTopbarCapsuleSlots,
+  DEFAULT_WINDOW_MOUNT_MODE,
   normalizeWindowMountMode,
   parseStepTokenComboSegments,
 } from '../../shared/settings-normalization.mjs';
@@ -558,9 +559,6 @@ export function isEquivalentTelemetry(prev, next) {
     return false;
   }
   if (Boolean(pSet?.showStepSpeedColor) !== Boolean(nSet?.showStepSpeedColor)) {
-    return false;
-  }
-  if (Boolean(pSet?.showStepFilterToolbar) !== Boolean(nSet?.showStepFilterToolbar)) {
     return false;
   }
   if (!sameArr(pSet?.topbarCapsuleSlots, nSet?.topbarCapsuleSlots)) return false;
@@ -1706,9 +1704,6 @@ export async function saveSettingsPatch(patch) {
   if (Object.prototype.hasOwnProperty.call(safePatch, 'showStepSpeedColor')) {
     safePatch.showStepSpeedColor = Boolean(safePatch.showStepSpeedColor);
   }
-  if (Object.prototype.hasOwnProperty.call(safePatch, 'showStepFilterToolbar')) {
-    safePatch.showStepFilterToolbar = Boolean(safePatch.showStepFilterToolbar);
-  }
   if (Object.prototype.hasOwnProperty.call(safePatch, 'topbarCapsuleSlots')) {
     safePatch.topbarCapsuleSlots = normalizeClientTopbarSlots(safePatch.topbarCapsuleSlots);
   }
@@ -1771,7 +1766,7 @@ export async function saveSettingsPatch(patch) {
     requestPatch = { ...safePatch };
     const currentMode = normalizeClientWindowMountMode(prevTelemetry?.settings?.windowMountMode);
     safePatch.windowMountMode = safePatch.enableWindowOverlay
-      ? (currentMode === 'sidebar' ? 'dual' : currentMode)
+      ? (currentMode === 'sidebar' ? DEFAULT_WINDOW_MOUNT_MODE : currentMode)
       : 'sidebar';
   }
   const myRev = ++settingsRevision;

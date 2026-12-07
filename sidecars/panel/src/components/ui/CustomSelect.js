@@ -6,6 +6,7 @@
 
 import { defineComponent } from '../../core/component.js';
 import {
+  bindAnchoredPopupPositioning,
   h,
   isEventInside,
   patchAttr,
@@ -196,24 +197,18 @@ export const CustomSelect = defineComponent({
       });
     }
 
-    let boundReposition = false;
-    function handleViewportChange(e) {
-      if (!isOpen) return;
-      if (e?.type === 'scroll' && (e.target === menuEl || e.target === optionsListEl)) return;
-      positionMenu();
-    }
-
+    let disposeReposition = null;
     function setRepositionListeners(active) {
-      if (active === boundReposition) return;
-      boundReposition = active;
-      if (typeof window !== 'undefined' && window.addEventListener) {
-        if (active) {
-          window.addEventListener('resize', handleViewportChange, { passive: true });
-          window.addEventListener('scroll', handleViewportChange, true);
-        } else {
-          window.removeEventListener('resize', handleViewportChange);
-          window.removeEventListener('scroll', handleViewportChange, true);
-        }
+      if (active) {
+        if (disposeReposition) return;
+        disposeReposition = bindAnchoredPopupPositioning(rootEl, () => {
+          if (isOpen) positionMenu();
+        }, {
+          ignoreScrollTargets: [menuEl, optionsListEl],
+        });
+      } else if (disposeReposition) {
+        disposeReposition();
+        disposeReposition = null;
       }
     }
 

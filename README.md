@@ -6,7 +6,7 @@
 
 **Local real-time telemetry & token analytics plugin for Google Antigravity**
 
-Switchable Default & Liquid Glass UI · 2×2 four-metric live trends · Pure Decode TPS · Zero npm dependencies · Zero credential access
+Switchable Liquid Glass & Classic UI · 2×2 four-metric live trends · Pure Decode TPS · Zero npm dependencies · Zero credential access
 
 [![Release](https://img.shields.io/github/v/release/infinitex233/AGY-Monitor?style=flat-square&color=007aff&label=release)](https://github.com/infinitex233/AGY-Monitor/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/infinitex233/AGY-Monitor/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/infinitex233/AGY-Monitor/actions/workflows/ci.yml)
@@ -104,7 +104,7 @@ When working inside Antigravity, two questions matter most: **how fast is the cu
 - **Multi-Dimensional Rankings**: Compare usage, estimated USD cost, cache hit %, speed, and TTFT across models, project workspaces, and sessions, with `.xlsx` and Markdown export support.
 
 ### 4. Streamlined Single-Page Preferences
-- Configure language (`Auto` / `简体中文` / `English`), **UI Style (`Default` / `Liquid Glass`)**, accent theme, font scale (`sm / md / lg / xl`), model name formatting, mount mode (`Dual` / `Composer` / `Floating` / `Sidebar`), pricing catalog sync, update checks, and local cache rebuild on a single clean page.
+- Configure language (`Auto` / `简体中文` / `English`), **UI Style (`Liquid Glass` / `Classic`)**, accent theme, font scale (`sm / md / lg / xl`), model name formatting, mount mode (`Composer` / `Dual` / `Floating` / `Sidebar`), pricing catalog sync, update checks, and local cache rebuild on a single clean page.
 
 ---
 
@@ -155,7 +155,7 @@ git clone --filter=blob:none --single-branch https://github.com/infinitex233/AGY
 ### Enable & Standalone Web Mode
 
 1. Open **Customizations → Installed** in Antigravity and enable **AGY Monitor** (`agy-monitor`).
-2. For **Antigravity IDE**, restart the IDE once after enabling to mount the titlebar capsule.
+2. For **Antigravity IDE**, restart the IDE once after enabling to mount the capsule in the composer toolbar by default (or switch to **Dual Mount** in Preferences to dock it in the titlebar).
 3. For headless/remote environments, launch the built-in standalone server (non-loopback bindings require `--token <secret>` or `USAGE_MONITOR_STANDALONE_TOKEN`):
 
 ```bash

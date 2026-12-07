@@ -579,6 +579,12 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
   }
 }
 
+@container agy-panel (max-width: 420px) {
+  [data-modern-ui="true"] .session-summary-panel .telemetry-matrix:not([data-cols="1"]):not([data-cols="2"]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 [data-modern-ui="true"] .live-task-card {
   border: 1px solid var(--modern-divider);
   background: var(--modern-surface-card);
@@ -661,6 +667,12 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
   }
 }
 
+@container agy-panel (max-width: 520px) {
+  [data-modern-ui="true"] .cons-split-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 [data-modern-ui="true"] .cons-hero-sub {
   gap: 4px 14px;
   font-size: var(--fs-sm);
@@ -733,6 +745,10 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
 [data-modern-ui="true"] .table-scroll-host {
   border-top: none;
   background: transparent;
+}
+
+[data-modern-ui="true"] .steps-embedded-panel > .table-viewport {
+  border-top: none;
 }
 
 [data-modern-ui="true"] .table-viewport,
@@ -859,13 +875,6 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
   background: var(--modern-surface-subtle);
 }
 
-[data-modern-ui="true"] .steps-anomaly-filterbar {
-  border: none;
-  border-radius: var(--radius-xs);
-  background: var(--modern-surface-subtle);
-  margin: 4px 2px 2px;
-}
-
 /* --- 6. 设置表单与输入控件 --- */
 [data-modern-ui="true"] .settings-tab-stack .form-row {
   padding: 8px 0;
@@ -914,14 +923,12 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
     box-shadow 150ms var(--ease-modern);
 }
 
-[data-modern-ui="true"] .ui-search-wrap:focus-within,
-[data-modern-ui="true"] .steps-search-wrap:focus-within {
+[data-modern-ui="true"] .ui-search-wrap:focus-within {
   border: none;
   box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent-primary) 55%, transparent);
 }
 
-[data-modern-ui="true"] .ui-search-wrap,
-[data-modern-ui="true"] .steps-search-wrap {
+[data-modern-ui="true"] .ui-search-wrap {
   border: none;
   background: var(--modern-surface-subtle);
 }
@@ -938,8 +945,17 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
   animation: anim-modern-tip-fade 120ms var(--ease-modern);
 }
 
+[data-modern-ui="true"] .steps-inline-scope-select .select-menu,
+[data-modern-ui="true"] .steps-inline-model-select .select-menu {
+  border-radius: 14px;
+}
+
 [data-modern-ui="true"] .select-option {
   border-radius: 9px;
+}
+
+[data-modern-ui="true"] .select-option.has-divider-after::after {
+  background: var(--modern-divider);
 }
 
 [data-modern-ui="true"] .action-menu-trigger:hover,
@@ -976,9 +992,13 @@ html[data-standalone="true"][data-modern-ui="true"] .app-shell {
   animation: anim-modern-tip-fade 150ms var(--ease-modern);
 }
 
+[data-modern-ui="true"] .step-anomaly-tip {
+  border-radius: 14px;
+}
+
 [data-modern-ui="true"] .step-anomaly-tip-list,
 [data-modern-ui="true"] .step-anomaly-tip-hint {
-  border-color: var(--modern-surface-hover);
+  border-color: var(--modern-divider);
 }
 
 [data-modern-ui="true"] .trend-tooltip:not(.is-hm-top):not(.is-hm-bottom):not(.is-rich-breakdown):not(.is-floating-tip) {

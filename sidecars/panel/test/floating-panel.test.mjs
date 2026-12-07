@@ -4,7 +4,10 @@ import {
   createFloatingPanelController,
   FLOATING_PANEL_STORAGE_KEY,
 } from '../src/components/layout/floatingPanelController.js';
-import { resolveActiveDockTarget } from '../src/components/layout/overlayHostAnchors.js';
+import {
+  getLeftSidebarRightEdge,
+  resolveActiveDockTarget,
+} from '../src/components/layout/overlayHostAnchors.js';
 import { mountWindowOverlay } from '../src/components/layout/WindowOverlayShell.js';
 import { i18nStore, setI18nLanguage } from '../src/i18n/index.js';
 import { telemetryStore } from '../src/store/telemetryStore.js';
@@ -437,8 +440,156 @@ test('floating shell stays visible until minimized and cleans up on live mount m
   overlay.ensureAlive();
   assert.equal(parseInt(popover.style.width, 10), 580);
 
+  // Clamped floating panel resizes anchor on the rendered edge without shifting the opposite wall
+  nav.remove();
   overlay.dispose();
   assert.equal(uiStore.getState().monitorVisible, false);
   assert.equal(document.getElementById('ag-usage-monitor-portal'), null);
   assert.equal(docListeners.get('mousedown').length, 0);
+});
+
+test('clamped floating resize anchors on rendered edge, narrow sidebars do not crush height, and docked overlays stay within zoomed bounds', async (t) => {
+  // 1. Right/bottom resize on a viewport-clamped floating rect moves the dragged edge instead of shifting left/top inward
+  const clampedStorage = makeStorage(
+    JSON.stringify({ rect: { x: 800, y: 300, width: 560, height: 460 }, collapsed: false, locked: false })
+  );
+  const ctrlCtx = makeController(t, { storage: clampedStorage });
+  ctrlCtx.viewport.width = 800;
+  ctrlCtx.viewport.height = 500;
+  ctrlCtx.controller.reflow();
+  assert.equal(ctrlCtx.layout().x, 228);
+  assert.equal(ctrlCtx.layout().y, 28);
+
+  drag(ctrlCtx.right, -100, 0);
+  assert.equal(ctrlCtx.layout().x, 228);
+  assert.equal(ctrlCtx.layout().width, 460);
+
+  drag(ctrlCtx.bottom, 0, -80);
+  assert.equal(ctrlCtx.layout().y, 28);
+  assert.equal(ctrlCtx.layout().height, 380);
+
+  // 2. Cramped sidebar clearance preserves full vertical height on the uncramped axis and allows overlap below 380px
+  const tightCtrl = makeController(t, { getScale: () => 1.25, getSidebarRight: () => 470 });
+  tightCtrl.viewport.width = 760;
+  tightCtrl.viewport.height = 800;
+  tightCtrl.controller.reflow();
+  assert.equal(tightCtrl.layout().height, 700);
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevTelemetry = telemetryStore.getState();
+  const prevUi = uiStore.getState();
+  const prevLanguage = i18nStore.getState().language;
+  setI18nLanguage('en-US');
+  const { document } = createMockDom();
+  const storage = makeStorage();
+  const telemetry = {
+    settings: { language: 'en-US', windowMountMode: 'composer', enableWindowOverlay: true, fontScale: 'xl' },
+    activeConversation: { stepCount: 1, isRunning: true, latestTokPerSec: 128 },
+    runningConversations: [{ cascadeId: 'run-1', title: 'Run 1', isRunning: true }],
+  };
+  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, status: 200, json: async () => telemetry }));
+  globalThis.document = document;
+  globalThis.window = {
+    innerWidth: 760,
+    innerHeight: 240,
+    localStorage: storage,
+    addEventListener() {},
+    removeEventListener() {},
+    [WINDOW_BRIDGE_KEY]: { mountMode: 'composer', port: 43111, token: 't', initialTelemetry: telemetry },
+  };
+  let overlay;
+  t.after(() => {
+    overlay?.dispose();
+    Object.assign(globalThis, { document: prevDoc, window: prevWin });
+    telemetryStore.setState(prevTelemetry, { sync: true });
+    uiStore.setState(prevUi, { sync: true });
+    setI18nLanguage(prevLanguage);
+  });
+
+  // Left sidebar leaving < 380px is ignored so floating/composer overlays are not crushed
+  const wideNav = document.createElement('div');
+  wideNav.setAttribute('role', 'navigation');
+  wideNav.getBoundingClientRect = () => ({ left: 0, right: 470, top: 0, bottom: 240, width: 470, height: 240 });
+  document.body.appendChild(wideNav);
+  assert.equal(getLeftSidebarRightEdge(760), 0);
+  assert.equal(getLeftSidebarRightEdge(1000), 470);
+  wideNav.remove();
+
+  overlay = mountWindowOverlay();
+  const capsuleHost = document.getElementById('ag-usage-monitor-capsule');
+  const portal = document.getElementById('ag-usage-monitor-portal');
+  const capsuleBtn = capsuleHost.shadowRoot.querySelector('.wm-capsule-btn');
+  const multiBtn = capsuleHost.shadowRoot.querySelector('.wm-multi-btn');
+  const popover = portal.shadowRoot.querySelector('.wm-popover-panel');
+  const multiPanel = portal.shadowRoot.querySelector('.wm-multi-panel');
+  const hoverTip = portal.shadowRoot.querySelector('.wm-hover-tip');
+
+  capsuleBtn.getBoundingClientRect = () => ({ left: 620, top: 4, right: 748, bottom: 32, width: 128, height: 28 });
+  multiBtn.getBoundingClientRect = () => ({ left: 580, top: 4, right: 616, bottom: 32, width: 36, height: 28 });
+  multiPanel.offsetWidth = 522;
+  multiPanel.offsetHeight = 320;
+  hoverTip.offsetWidth = 522;
+  hoverTip.offsetHeight = 360;
+
+  capsuleBtn.dispatchEvent({ type: 'mouseenter' });
+  const tipMaxW = Number.parseInt(hoverTip.style.maxWidth, 10);
+  const tipMaxH = Number.parseInt(hoverTip.style.maxHeight, 10);
+  assert.ok(tipMaxW <= 736 && tipMaxH <= 190, 'hoverTip respects zoomed viewport bounds');
+
+  overlay.open();
+  assert.ok(Number.parseInt(popover.style.maxHeight, 10) <= 190, 'Short zoomed popover maxHeight fits vh - top - 12');
+  assert.ok(Number.parseInt(popover.style.width, 10) <= 736);
+
+  // Switching between sm and md (both panelScale === 1) must still trigger active view/scrollbar refresh
+  const scrollContent = popover.querySelector('.custom-scroll-content');
+  assert.ok(scrollContent, 'Overview scroll content mounted');
+  let scrollContentReads = 0;
+  Object.defineProperty(scrollContent, 'clientHeight', {
+    configurable: true,
+    get() {
+      scrollContentReads += 1;
+      return 160;
+    },
+  });
+  Object.defineProperty(scrollContent, 'scrollHeight', {
+    configurable: true,
+    get() {
+      return 640;
+    },
+  });
+  telemetryStore.setState(
+    {
+      telemetry: {
+        ...telemetry,
+        settings: { ...telemetry.settings, fontScale: 'sm' },
+      },
+    },
+    { sync: true }
+  );
+  await Promise.resolve();
+  const afterSmReads = scrollContentReads;
+  telemetryStore.setState(
+    {
+      telemetry: {
+        ...telemetry,
+        settings: { ...telemetry.settings, fontScale: 'md' },
+      },
+    },
+    { sync: true }
+  );
+  await Promise.resolve();
+  assert.ok(
+    scrollContentReads > afterSmReads,
+    'sm -> md fontScale transition refreshes active CustomScrollbar even when panelScale stays 1'
+  );
+  assert.equal(popover.getAttribute('data-font-scale'), 'md');
+  overlay.close();
+
+  multiPanel.hidden = false;
+  overlay.openMulti();
+  const multiMaxW = Number.parseInt(multiPanel.style.maxWidth, 10);
+  const multiMaxH = Number.parseInt(multiPanel.style.maxHeight, 10);
+  assert.ok(multiMaxW <= 736 && multiMaxH <= 190, 'multiPanel respects zoomed viewport bounds');
+  overlay.closeMulti();
 });

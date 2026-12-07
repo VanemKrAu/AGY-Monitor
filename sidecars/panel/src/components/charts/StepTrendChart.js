@@ -8,7 +8,12 @@
 
 import { defineComponent } from '../../core/component.js';
 import { isLiquidGlassActiveForElement } from '../../core/appearance.js';
-import { h, patchAttr, patchText } from '../../core/domPatch.js';
+import {
+  h,
+  patchAttr,
+  patchText,
+  readElementAxisScale,
+} from '../../core/domPatch.js';
 import { formatUsd } from '../../core/formatters.js';
 import { t } from '../../i18n/index.js';
 
@@ -630,8 +635,10 @@ export const StepTrendChart = defineComponent({
       const canvasEl = entry.canvasEl;
       if (typeof canvasEl.getContext !== 'function') return;
       const rect = entry.canvasBoxEl.getBoundingClientRect?.();
-      const w = Math.round(rect?.width || 0);
-      const h = Math.round(rect?.height || 0);
+      const scaleX = readElementAxisScale(entry.canvasBoxEl, 'x', null, rect);
+      const scaleY = readElementAxisScale(entry.canvasBoxEl, 'y', null, rect);
+      const w = Math.round(Number(entry.canvasBoxEl.clientWidth || 0) || (rect?.width || 0) / scaleX);
+      const h = Math.round(Number(entry.canvasBoxEl.clientHeight || 0) || (rect?.height || 0) / scaleY);
       if (w <= 0 || h <= 0) return;
 
       const dpr = Math.min(Number(globalThis.window?.devicePixelRatio) || 1, 2);
@@ -813,9 +820,11 @@ export const StepTrendChart = defineComponent({
         if (series.length === 0) return;
         const rect = entry.canvasBoxEl.getBoundingClientRect?.();
         if (!rect || rect.width <= 0) return;
+        const scaleX = readElementAxisScale(entry.canvasBoxEl, 'x', null, rect);
+        const boxW = rect.width / scaleX;
         const padX = mode === 'curve' ? 4 : 1;
-        const usableW = Math.max(1, rect.width - padX * 2);
-        const x = clamp((e.clientX ?? 0) - rect.left - padX, 0, Math.max(0, usableW - 0.01));
+        const usableW = Math.max(1, boxW - padX * 2);
+        const x = clamp(((e.clientX ?? 0) - rect.left) / scaleX - padX, 0, Math.max(0, usableW - 0.01));
         const idx =
           mode === 'curve' && series.length > 1
             ? clamp(Math.round((x / usableW) * (series.length - 1)), 0, series.length - 1)
@@ -838,6 +847,19 @@ export const StepTrendChart = defineComponent({
         if (!rootEl.hasAttribute('hidden')) draw();
       });
       resizeObserver.observe(quadGridEl);
+    }
+
+    let lastDpr = Math.min(Number(globalThis.window?.devicePixelRatio) || 1, 2);
+    let onWinResize = null;
+    if (typeof globalThis.window?.addEventListener === 'function') {
+      onWinResize = () => {
+        const nextDpr = Math.min(Number(globalThis.window?.devicePixelRatio) || 1, 2);
+        if (nextDpr !== lastDpr) {
+          lastDpr = nextDpr;
+          if (!rootEl.hasAttribute('hidden')) draw();
+        }
+      };
+      globalThis.window.addEventListener('resize', onWinResize, { passive: true });
     }
 
     function refreshLabels() {
@@ -866,6 +888,9 @@ export const StepTrendChart = defineComponent({
     onCleanup(() => {
       stopAnim();
       resizeObserver?.disconnect();
+      if (onWinResize && typeof globalThis.window?.removeEventListener === 'function') {
+        globalThis.window.removeEventListener('resize', onWinResize);
+      }
       for (const fn of pointerCleanups) fn();
     });
 

@@ -663,7 +663,9 @@ export function mountWindowOverlay() {
   }
 
   function clearPopoverGeometry() {
-    for (const prop of ['top', 'left', 'width', 'height', 'maxHeight']) popoverEl.style[prop] = '';
+    for (const prop of ['top', 'left', 'width', 'height', 'maxWidth', 'maxHeight']) {
+      popoverEl.style[prop] = '';
+    }
     popoverEl.style.removeProperty?.('--wm-popover-w');
     patchClasses(popoverEl, { 'is-above': false, 'is-instant': false });
   }
@@ -833,11 +835,17 @@ export function mountWindowOverlay() {
       }
     }
     const nextScale = getFloatingScale();
+    const fontScaleChanged = scaleKey !== lastPortalFontScaleKey;
+    lastPortalFontScaleKey = scaleKey;
     if (floating && floating.scale !== nextScale) {
       floating.scale = nextScale;
       floating.controller.reflow(true);
+    } else if (popoverOpen && fontScaleChanged) {
+      refreshActiveViewScrollbars();
     }
   }
+
+  let lastPortalFontScaleKey = normalizeClientFontScale(initialSettings?.fontScale);
 
   portalShadow.appendChild(multiPanelEl);
   portalShadow.appendChild(hoverTipEl);
@@ -1257,6 +1265,66 @@ export function mountWindowOverlay() {
     return 320;
   }
 
+  function applyAnchoredOverlayLayout(
+    panelEl,
+    {
+      anchorRect,
+      align = 'right',
+      rightEdge = anchorRect.right,
+      defaultWidth,
+      fallbackHeight = 320,
+      maxHeightCap = 0,
+      fixedBelowMinSpace = 0,
+      vw,
+      vh,
+      minLeft,
+      isDockComposer,
+    }
+  ) {
+    const availW = Math.max(120, Math.min(vw - 24, vw - minLeft - 12));
+    panelEl.style.maxWidth = `${availW}px`;
+    const rawW =
+      Number(panelEl.offsetWidth) ||
+      Number(panelEl.getBoundingClientRect?.().width) ||
+      defaultWidth;
+    const panelW = Math.min(rawW, availW);
+    const panelH =
+      Number(panelEl.offsetHeight) ||
+      Number(panelEl.getBoundingClientRect?.().height) ||
+      fallbackHeight;
+    const spaceBelow = vh - anchorRect.bottom - 12;
+    const spaceAbove = anchorRect.top - 16;
+    const openAbove =
+      (isDockComposer && spaceAbove > spaceBelow) ||
+      (fixedBelowMinSpace > 0
+        ? spaceBelow < fixedBelowMinSpace && spaceAbove > spaceBelow
+        : anchorRect.bottom + 6 + panelH > vh - 8 && spaceAbove > spaceBelow);
+
+    let top;
+    if (openAbove) {
+      const availAbove = Math.max(48, Math.floor(anchorRect.top - 20));
+      const targetH = maxHeightCap > 0 ? Math.min(maxHeightCap, availAbove) : availAbove;
+      panelEl.style.height = '';
+      panelEl.style.maxHeight = `${targetH}px`;
+      const effH = Math.min(Number(panelEl.offsetHeight) || panelH, targetH);
+      top = Math.max(12, Math.round(anchorRect.top - effH - 8));
+    } else {
+      panelEl.style.height = '';
+      const minBelowTop = vh >= 120 ? 38 : 12;
+      const maxBelowTop = Math.max(minBelowTop, vh - 60);
+      top = Math.max(minBelowTop, Math.min(maxBelowTop, Math.round(anchorRect.bottom + 6)));
+      const availBelow = Math.max(48, Math.floor(vh - top - 12));
+      const targetH = maxHeightCap > 0 ? Math.min(maxHeightCap, availBelow) : availBelow;
+      panelEl.style.maxHeight = `${targetH}px`;
+    }
+    patchClasses(panelEl, { 'is-above': openAbove });
+    let left = align === 'left' ? Math.round(anchorRect.left) : Math.round(rightEdge - panelW);
+    left = Math.min(left, vw - panelW - 12);
+    left = Math.max(minLeft, left);
+    panelEl.style.top = `${top}px`;
+    panelEl.style.left = `${left}px`;
+  }
+
   function positionFloatingElements() {
     if (disposed || floating || !capsuleBtn.getBoundingClientRect) return;
     try {
@@ -1271,50 +1339,27 @@ export function mountWindowOverlay() {
         PANEL_SCALE_FACTORS[normalizeClientFontScale(curSettings?.fontScale)] ?? 1;
       const defaultCardW = Math.min(
         Math.round(FLOATING_CARD_WIDTH * panelScale),
-        Math.max(280, vw - 24)
+        Math.max(120, vw - 24)
       );
       const defaultMultiW = Math.min(
         Math.round(MULTI_PANEL_WIDTH * panelScale),
-        Math.max(280, vw - 24)
+        Math.max(120, vw - 24)
       );
       const isDockComposer = capsuleHost.getAttribute('data-dock') === 'composer';
 
       if (multiOpen) {
         const mRect = multiBtn.getBoundingClientRect?.() || bRect;
         const anchorRect = mRect.width > 0 || mRect.height > 0 ? mRect : bRect;
-        const rawW =
-          Number(multiPanelEl.offsetWidth) ||
-          Number(multiPanelEl.getBoundingClientRect?.().width) ||
-          defaultMultiW;
-        const panelW = Math.min(rawW, Math.max(280, vw - minLeft - 12));
-        const panelH =
-          Number(multiPanelEl.offsetHeight) ||
-          Number(multiPanelEl.getBoundingClientRect?.().height) ||
-          320;
-        const spaceBelowMulti = vh - anchorRect.bottom - 12;
-        const spaceAboveMulti = anchorRect.top - 16;
-        const openMultiAbove =
-          (isDockComposer && spaceAboveMulti > spaceBelowMulti) ||
-          (anchorRect.bottom + 6 + panelH > vh - 8 && spaceAboveMulti > spaceBelowMulti);
-
-        let top;
-        let maxMultiH;
-        if (openMultiAbove) {
-          maxMultiH = Math.max(180, Math.floor(anchorRect.top - 20));
-          multiPanelEl.style.maxHeight = `${maxMultiH}px`;
-          const effMultiH = Math.min(Number(multiPanelEl.offsetHeight) || panelH, maxMultiH);
-          top = Math.max(12, Math.round(anchorRect.top - effMultiH - 8));
-        } else {
-          top = Math.max(38, Math.round(anchorRect.bottom + 6));
-          maxMultiH = Math.max(240, vh - top - 12);
-          multiPanelEl.style.maxHeight = `${maxMultiH}px`;
-        }
-        patchClasses(multiPanelEl, { 'is-above': openMultiAbove });
-        let left = Math.round(anchorRect.left);
-        left = Math.min(left, vw - panelW - 12);
-        left = Math.max(minLeft, left);
-        multiPanelEl.style.top = `${top}px`;
-        multiPanelEl.style.left = `${left}px`;
+        applyAnchoredOverlayLayout(multiPanelEl, {
+          anchorRect,
+          align: 'left',
+          defaultWidth: defaultMultiW,
+          fallbackHeight: 320,
+          vw,
+          vh,
+          minLeft,
+          isDockComposer,
+        });
       }
 
       const rightAnchorEdge =
@@ -1323,7 +1368,7 @@ export function mountWindowOverlay() {
           : bRect.right;
 
       if (popoverOpen) {
-        const maxPopCardW = Math.max(280, vw - minLeft - 12);
+        const maxPopCardW = Math.max(120, Math.min(vw - 24, vw - minLeft - 12));
         const popWidthMode = normalizeClientPopoverWidthMode(curSettings?.popoverWidthMode);
         let desiredPopW = Math.min(Math.round(POPOVER_BASE_WIDTH * panelScale), maxPopCardW);
         if (popWidthMode === 'custom') {
@@ -1382,71 +1427,33 @@ export function mountWindowOverlay() {
         }
         popoverEl.style.setProperty?.('--wm-popover-w', `${desiredPopW}px`);
         popoverEl.style.width = `${desiredPopW}px`;
-
-        const rawW =
-          Number(popoverEl.offsetWidth) ||
-          Number(popoverEl.getBoundingClientRect?.().width) ||
-          desiredPopW;
-        const panelW = Math.min(rawW, maxPopCardW);
-        const spaceBelowPop = vh - bRect.bottom - 12;
-        const spaceAbovePop = bRect.top - 16;
-        const openPopAbove =
-          (isDockComposer && spaceAbovePop > spaceBelowPop) ||
-          (spaceBelowPop < 360 && spaceAbovePop > spaceBelowPop);
-
-        let top;
-        if (openPopAbove) {
-          const maxPopH = Math.max(240, Math.floor(bRect.top - 20));
-          const targetPopH = Math.min(620, maxPopH);
-          popoverEl.style.height = '';
-          popoverEl.style.maxHeight = `${targetPopH}px`;
-          const actualPopH = Math.min(Number(popoverEl.offsetHeight) || targetPopH, targetPopH);
-          top = Math.max(12, Math.round(bRect.top - actualPopH - 8));
-        } else {
-          popoverEl.style.height = '';
-          top = Math.max(38, Math.min(vh - 140, Math.round(bRect.bottom + 6)));
-          popoverEl.style.maxHeight = `${Math.min(620, Math.max(240, vh - top - 12))}px`;
-        }
-        patchClasses(popoverEl, { 'is-above': openPopAbove });
-        let left = Math.round(rightAnchorEdge - panelW);
-        left = Math.min(left, vw - panelW - 12);
-        left = Math.max(minLeft, left);
-        popoverEl.style.top = `${top}px`;
-        popoverEl.style.left = `${left}px`;
+        applyAnchoredOverlayLayout(popoverEl, {
+          anchorRect: bRect,
+          align: 'right',
+          rightEdge: rightAnchorEdge,
+          defaultWidth: desiredPopW,
+          fallbackHeight: 620,
+          maxHeightCap: 620,
+          fixedBelowMinSpace: 360,
+          vw,
+          vh,
+          minLeft,
+          isDockComposer,
+        });
       }
 
       if (tooltipOpen && !popoverOpen && !multiOpen) {
-        const rawW =
-          Number(hoverTipEl.offsetWidth) ||
-          Number(hoverTipEl.getBoundingClientRect?.().width) ||
-          defaultCardW;
-        const tipW = Math.min(rawW, Math.max(280, vw - minLeft - 12));
-        const tipH =
-          Number(hoverTipEl.offsetHeight) ||
-          Number(hoverTipEl.getBoundingClientRect?.().height) ||
-          480;
-        const spaceBelowTip = vh - bRect.bottom - 12;
-        const spaceAboveTip = bRect.top - 16;
-        const openTipAbove =
-          (isDockComposer && spaceAboveTip > spaceBelowTip) ||
-          (bRect.bottom + 6 + tipH > vh - 8 && spaceAboveTip > spaceBelowTip);
-
-        let top;
-        if (openTipAbove) {
-          const maxTipH = Math.max(220, Math.floor(bRect.top - 20));
-          hoverTipEl.style.maxHeight = `${maxTipH}px`;
-          const effTipH = Math.min(Number(hoverTipEl.offsetHeight) || tipH, maxTipH);
-          top = Math.max(12, Math.round(bRect.top - effTipH - 8));
-        } else {
-          top = Math.max(38, Math.round(bRect.bottom + 6));
-          hoverTipEl.style.maxHeight = `${Math.max(240, vh - top - 12)}px`;
-        }
-        patchClasses(hoverTipEl, { 'is-above': openTipAbove });
-        let left = Math.round(rightAnchorEdge - tipW);
-        left = Math.min(left, vw - tipW - 12);
-        left = Math.max(minLeft, left);
-        hoverTipEl.style.top = `${top}px`;
-        hoverTipEl.style.left = `${left}px`;
+        applyAnchoredOverlayLayout(hoverTipEl, {
+          anchorRect: bRect,
+          align: 'right',
+          rightEdge: rightAnchorEdge,
+          defaultWidth: defaultCardW,
+          fallbackHeight: 480,
+          vw,
+          vh,
+          minLeft,
+          isDockComposer,
+        });
       }
     } catch {
       // 忽略定位异常
@@ -1646,7 +1653,6 @@ export function mountWindowOverlay() {
     if (targetView === 'overview') {
       refs?.overviewView?.refs?.viewScrollbar?.refresh();
       refs?.stepsView?.refs?.refreshStepTableViewport?.();
-      refs?.stepsView?.refs?.stepsScroll?.refresh();
     } else if (targetView === 'consumption') {
       refs?.consumptionView?.refs?.viewScrollbar?.refresh();
     } else if (targetView === 'settings') {

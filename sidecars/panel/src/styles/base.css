@@ -78,6 +78,8 @@ input[type="number"]::-webkit-outer-spin-button {
 }
 
 .app-shell {
+  container-type: inline-size;
+  container-name: agy-panel;
   display: flex;
   flex-direction: column;
   width: 100%;

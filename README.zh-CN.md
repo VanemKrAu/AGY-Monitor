@@ -6,7 +6,7 @@
 
 **Google Antigravity 本地实时性能监控与 Token 分析插件**
 
-支持默认 / 液态玻璃双主题热切换 · 2×2 四维点阵/曲线趋势 · 纯吐字 TPS · 零外部依赖 · 零账号凭证触碰
+支持液态玻璃 / 经典双主题热切换 · 2×2 四维点阵/曲线趋势 · 纯吐字 TPS · 零外部依赖 · 零账号凭证触碰
 
 [![Release](https://img.shields.io/github/v/release/infinitex233/AGY-Monitor?style=flat-square&color=007aff&label=release)](https://github.com/infinitex233/AGY-Monitor/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/infinitex233/AGY-Monitor/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/infinitex233/AGY-Monitor/actions/workflows/ci.yml)
@@ -104,7 +104,7 @@
 - **多维排行与报表导出**：对比不同模型、项目工作区与历史会话的 Token、费用、缓存命中率、平均速度与首字表现，同样支持导出 `.xlsx` 与 Markdown。
 
 ### 4. 「偏好设置」：单页轻量控制
-- **界面与显示**：一键切换语言（跟随宿主 / 简体中文 / English）、**界面风格（默认 / 液态玻璃）**、主题强调色、字号缩放（`sm / md / lg / xl`）、模型名称展示格式与挂载方式（双栖挂载 / 输入框挂载 / 悬浮窗挂载 / 仅侧边栏）。
+- **界面与显示**：一键切换语言（跟随宿主 / 简体中文 / English）、**界面风格（液态玻璃 / 经典）**、主题强调色、字号缩放（`sm / md / lg / xl`）、模型名称展示格式与挂载方式（输入框挂载 / 双栖挂载 / 悬浮窗挂载 / 仅侧边栏）。
 - **维护与同步**：支持从 GitHub 检查插件更新、同步 [`pricing-catalog.json`](pricing-catalog.json) 公开定价目录，或按需重建本地轨迹缓存、恢复默认配置。
 
 ---
@@ -156,7 +156,7 @@ git clone --filter=blob:none --single-branch https://github.com/infinitex233/AGY
 ### 启用与进阶用法
 
 1. 在 Antigravity 左侧边栏进入 **Customizations → Installed**，找到 **AGY Monitor**（`agy-monitor`）并启用。
-2. 若使用 **Antigravity IDE**，首次启用后重启一次 IDE，保持默认「双栖挂载」即可在顶栏看到胶囊。
+2. 若使用 **Antigravity IDE**，首次启用后重启一次 IDE，保持默认「输入框挂载」即可在输入框工具栏看到胶囊（也可在偏好设置中切换为「双栖挂载」停靠至顶栏）。
 3. 如需在纯终端或服务器环境下访问面板，可运行独立 Web 服务（绑定非回环地址时强制要求 `--token` 或环境变量 `USAGE_MONITOR_STANDALONE_TOKEN`）：
 
 ```bash

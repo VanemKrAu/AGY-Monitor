@@ -1,0 +1,410 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+import { createMockDom } from './mock-dom.mjs';
+
+test('overlay and dashboard scaling fixes handle CSS zoom, transform scale, Shadow DOM scroll, and short floating containers', async (t) => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevGetComputedStyle = globalThis.getComputedStyle;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancelRaf = globalThis.cancelAnimationFrame;
+  const prevRo = globalThis.ResizeObserver;
+
+  const { document } = createMockDom();
+  const roObservers = [];
+  class MockResizeObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.targets = new Set();
+      roObservers.push(this);
+    }
+    observe(el) {
+      this.targets.add(el);
+    }
+    disconnect() {
+      this.targets.clear();
+    }
+    trigger() {
+      this.cb(Array.from(this.targets, (target) => ({ target, contentRect: { width: 400, height: 300 } })));
+    }
+  }
+
+  let currentFontScaleFactor = '1';
+  const frames = [];
+  const winListeners = new Map();
+  globalThis.document = document;
+  globalThis.window = {
+    innerWidth: 1000,
+    innerHeight: 700,
+    devicePixelRatio: 1,
+    getComputedStyle: (el) => ({
+      overflowX: el?.style?.overflowX || 'visible',
+      overflowY: el?.style?.overflowY || 'visible',
+      maxWidth: el?.style?.maxWidth || 'none',
+      getPropertyValue(prop) {
+        return prop === '--ui-font-scale' ? currentFontScaleFactor : '';
+      },
+    }),
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      winListeners.get(type)?.delete(fn);
+    },
+  };
+  globalThis.getComputedStyle = globalThis.window.getComputedStyle;
+  globalThis.requestAnimationFrame = (cb) => {
+    frames.push(cb);
+    return frames.length;
+  };
+  globalThis.cancelAnimationFrame = () => {};
+  globalThis.ResizeObserver = MockResizeObserver;
+
+  const teardowns = [];
+  t.after(() => {
+    while (teardowns.length > 0) teardowns.pop()();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.getComputedStyle = prevGetComputedStyle;
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancelRaf;
+    globalThis.ResizeObserver = prevRo;
+  });
+
+  const { attachLiquidGlassSheen, readElementAxisScale } = await import('../src/core/appearance.js');
+  const { positionAnchoredPopup } = await import('../src/core/domPatch.js');
+  const { CustomSelect } = await import('../src/components/ui/CustomSelect.js');
+  const { CustomDateTimePicker } = await import('../src/components/ui/CustomDateTimePicker.js');
+  const { ActionMenu } = await import('../src/components/ui/ActionMenu.js');
+  const { CustomScrollbar } = await import('../src/components/ui/CustomScrollbar.js');
+  const { createFloatingChartTooltipController } = await import('../src/components/charts/chartMotion.js');
+  const { StepTrendChart } = await import('../src/components/charts/StepTrendChart.js');
+  const { StepTableWidget } = await import('../src/components/widgets/StepTableWidget.js');
+
+  // 1. positionAnchoredPopup scales viewport bounds back to local CSS coordinates under 1.25x zoom
+  const panelClip = document.createElement('div');
+  panelClip.style.overflowX = 'hidden';
+  panelClip.style.overflowY = 'auto';
+  panelClip.getBoundingClientRect = () => ({ left: 25, top: 25, right: 650, bottom: 525, width: 625, height: 500 });
+  document.body.appendChild(panelClip);
+
+  const root = document.createElement('div');
+  root.offsetWidth = 80;
+  root.offsetHeight = 24;
+  root.getBoundingClientRect = () => ({ left: 450, top: 100, right: 550, bottom: 130, width: 100, height: 30 });
+  const trigger = document.createElement('button');
+  trigger.offsetWidth = 80;
+  trigger.offsetHeight = 24;
+  trigger.getBoundingClientRect = () => ({ left: 450, top: 100, right: 550, bottom: 130, width: 100, height: 30 });
+  const popup = document.createElement('div');
+  popup.offsetWidth = 220;
+  popup.offsetHeight = 200;
+  popup.scrollHeight = 200;
+  popup.getBoundingClientRect = () => ({ left: 450, top: 135, right: 725, bottom: 385, width: 275, height: 250 });
+  root.appendChild(trigger);
+  root.appendChild(popup);
+  panelClip.appendChild(root);
+
+  assert.equal(readElementAxisScale(root, 'x'), 1.25);
+  positionAnchoredPopup(root, trigger, popup, { margin: 6, gap: 4, maxHeight: 220, minFlipSpace: 140 });
+  assert.equal(popup.style.left, '-140px', 'local right alignment equals triggerRight(80) - popupW(220) in unzoomed coordinates');
+  assert.equal(popup.style.maxHeight, '220px');
+
+  // 2. Shadow-DOM scroll + ResizeObserver reposition open CustomSelect & CustomDateTimePicker, and short panel caps dt-popover
+  const shadowScroll = document.createElement('div');
+  shadowScroll.className = 'custom-scroll-content';
+  shadowScroll.style.overflowY = 'auto';
+  let clipBottom = 460;
+  shadowScroll.getBoundingClientRect = () => ({ left: 20, top: 40, right: 420, bottom: clipBottom, width: 400, height: clipBottom - 40 });
+  const fakeShadowHost = document.createElement('div');
+  fakeShadowHost.appendChild(shadowScroll);
+  document.body.appendChild(fakeShadowHost);
+
+  const dt = CustomDateTimePicker({ modelValue: Date.UTC(2026, 10, 22, 12, 30) });
+  teardowns.push(() => dt.destroy());
+  shadowScroll.appendChild(dt.el);
+  dt.el.getBoundingClientRect = () => ({ left: 40, top: 200, right: 180, bottom: 224, width: 140, height: 24 });
+  dt.refs.triggerBtn.getBoundingClientRect = () => ({ left: 40, top: 200, right: 180, bottom: 224, width: 140, height: 24 });
+  dt.refs.popoverEl.offsetWidth = 248;
+  dt.refs.popoverEl.offsetHeight = 250;
+  dt.refs.popoverEl.scrollHeight = 250;
+  dt.refs.popoverEl.getBoundingClientRect = () => ({ left: 40, top: 228, right: 288, bottom: 478, width: 248, height: 250 });
+
+  dt.refs.triggerBtn.dispatchEvent({ type: 'click', stopPropagation() {} });
+  assert.equal(dt.refs.popoverEl.classList.contains('is-above'), false);
+  assert.equal(dt.refs.popoverEl.style.maxHeight, '226px', 'CustomDateTimePicker caps maxHeight cleanly when maxHeight:0 is passed');
+
+  // Simulate container shrinking via ResizeObserver without window.resize AND verify internal scrollTop is preserved
+  dt.refs.popoverEl.scrollTop = 167;
+  clipBottom = 340;
+  for (const ro of roObservers) {
+    if (ro.targets.has(shadowScroll)) ro.trigger();
+  }
+  assert.equal(dt.refs.popoverEl.classList.contains('is-above'), true, 'ResizeObserver flips dt-popover above when panel shrinks');
+  assert.equal(dt.refs.popoverEl.style.maxHeight, '150px');
+  assert.equal(dt.refs.popoverEl.scrollTop, 167, 'dt-popover preserves scrollTop when reposition clears/reapplies maxHeight');
+
+  // Verify CustomSelect binds direct scroll listener on clipping ancestor inside detached/shadow subtree
+  const sel = CustomSelect({ modelValue: 'a', options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }] });
+  teardowns.push(() => sel.destroy());
+  shadowScroll.appendChild(sel.el);
+  let selBottom = 200;
+  sel.el.getBoundingClientRect = () => ({ left: 40, top: selBottom - 24, right: 180, bottom: selBottom, width: 140, height: 24 });
+  sel.refs.triggerBtn.getBoundingClientRect = () => ({ left: 40, top: selBottom - 24, right: 180, bottom: selBottom, width: 140, height: 24 });
+  sel.refs.menuEl.offsetWidth = 180;
+  sel.refs.menuEl.offsetHeight = 160;
+  sel.refs.menuEl.scrollHeight = 160;
+  sel.refs.menuEl.getBoundingClientRect = () => ({ left: 40, top: selBottom + 4, right: 220, bottom: selBottom + 164, width: 180, height: 160 });
+  clipBottom = 460;
+  sel.refs.triggerBtn.dispatchEvent({ type: 'click', stopPropagation() {} });
+  assert.equal(sel.refs.menuEl.classList.contains('is-above'), false);
+  selBottom = 420;
+  shadowScroll.dispatchEvent({ type: 'scroll', target: shadowScroll });
+  assert.equal(sel.refs.menuEl.classList.contains('is-above'), true, 'Inner clip scroll event updates CustomSelect direction');
+
+  // Narrow 110px panel clamps ActionMenu maxWidth without the old 120px floor overflowing
+  const narrowMenuHost = document.createElement('div');
+  narrowMenuHost.style.overflowX = 'hidden';
+  narrowMenuHost.style.overflowY = 'auto';
+  narrowMenuHost.getBoundingClientRect = () => ({ left: 0, top: 0, right: 110, bottom: 240, width: 110, height: 240 });
+  document.body.appendChild(narrowMenuHost);
+  const narrowMenu = ActionMenu({
+    align: 'right',
+    items: [{ key: 'a', label: 'Export CSV', onSelect() {} }],
+  });
+  teardowns.push(() => narrowMenu.destroy());
+  narrowMenuHost.appendChild(narrowMenu.el);
+  narrowMenu.el.getBoundingClientRect = () => ({ left: 82, top: 20, right: 106, bottom: 44, width: 24, height: 24 });
+  narrowMenu.refs.triggerBtn.getBoundingClientRect = () => ({ left: 82, top: 20, right: 106, bottom: 44, width: 24, height: 24 });
+  narrowMenu.refs.menuEl.offsetWidth = 152;
+  narrowMenu.refs.menuEl.offsetHeight = 40;
+  narrowMenu.refs.menuEl.getBoundingClientRect = () => ({ left: -46, top: 48, right: 106, bottom: 88, width: 152, height: 40 });
+  narrowMenu.refs.open();
+  assert.equal(narrowMenu.refs.menuEl.style.maxWidth, '98px', 'Right-aligned ActionMenu clamps within 110px container');
+  assert.equal(narrowMenu.refs.menuEl.style.minWidth, '0px');
+
+  // 3. ActionMenu uses bounded collision detection and flips upward in short panels
+  const menu = ActionMenu({
+    align: 'right',
+    items: [
+      { key: 'a', label: 'CSV', onSelect() {} },
+      { key: 'b', label: 'Markdown', onSelect() {} },
+    ],
+  });
+  teardowns.push(() => menu.destroy());
+  shadowScroll.appendChild(menu.el);
+  menu.el.getBoundingClientRect = () => ({ left: 370, top: 410, right: 394, bottom: 434, width: 24, height: 24 });
+  menu.refs.triggerBtn.getBoundingClientRect = () => ({ left: 370, top: 410, right: 394, bottom: 434, width: 24, height: 24 });
+  menu.refs.menuEl.offsetWidth = 152;
+  menu.refs.menuEl.offsetHeight = 120;
+  menu.refs.menuEl.scrollHeight = 120;
+  menu.refs.menuEl.getBoundingClientRect = () => ({ left: 242, top: 438, right: 394, bottom: 558, width: 152, height: 120 });
+  menu.refs.open();
+  assert.equal(menu.refs.menuEl.classList.contains('is-above'), true, 'ActionMenu flips upward near panel bottom');
+  assert.ok(Number.parseInt(menu.refs.menuEl.style.maxHeight, 10) <= 240);
+
+  // 4. CustomScrollbar divides pointer delta by axis scale during thumb drag
+  const sbContent = document.createElement('div');
+  Object.assign(sbContent, { clientHeight: 200, scrollHeight: 1000, scrollTop: 0 });
+  const sb = CustomScrollbar({ contentEl: sbContent });
+  teardowns.push(() => sb.destroy());
+  sb.refs.railEl.offsetHeight = 196;
+  sb.refs.railEl.getBoundingClientRect = () => ({ left: 0, top: 0, width: 4, height: 245 }); // 1.25x scale
+  sb.refs.thumbEl.dispatchEvent({ type: 'mousedown', clientY: 0, preventDefault() {}, stopPropagation() {} });
+  // maxThumbTop = 196 - 39 = 157; 157 * 1.25 = 196.25 visual px should scroll ~full 800 overflow (not overshoot or clamp early)
+  document.dispatchEvent({ type: 'mousemove', clientY: 78.5 * 1.25 });
+  assert.equal(Math.round(sbContent.scrollTop), Math.round((78.5 / 157) * 800));
+  document.dispatchEvent({ type: 'mouseup' });
+
+  // 5. chartMotion keeps tooltips visible & aligned under 0.8x scaling
+  const chartWrap = document.createElement('div');
+  chartWrap.offsetWidth = 300;
+  chartWrap.offsetHeight = 160;
+  chartWrap.getBoundingClientRect = () => ({ left: 50, top: 50, right: 290, bottom: 178, width: 240, height: 128 }); // 0.8x
+  const chartClip = document.createElement('div');
+  chartClip.style.overflowX = 'hidden';
+  chartClip.style.overflowY = 'auto';
+  chartClip.getBoundingClientRect = () => ({ left: 40, top: 40, right: 320, bottom: 260, width: 280, height: 220 });
+  chartClip.appendChild(chartWrap);
+  document.body.appendChild(chartClip);
+  const tipEl = document.createElement('div');
+  tipEl.offsetWidth = 220;
+  tipEl.offsetHeight = 90;
+  tipEl.hidden = true;
+  chartWrap.appendChild(tipEl);
+  const tipCtrl = createFloatingChartTooltipController({ containerEl: chartWrap, tooltipEl: tipEl });
+  teardowns.push(() => tipCtrl.destroy());
+  tipCtrl.show({ fallbackX: 150, fallbackY: 80, pointer: { clientX: 50 + 120, clientY: 50 + 100 } });
+  assert.equal(tipEl.hasAttribute('hidden'), false, 'Scaled tooltip must not disappear when viewport width < unscaled tipW');
+  const tipX = Number.parseInt(tipEl.style.getPropertyValue('--tip-x'), 10);
+  assert.ok(tipX >= 4 && tipX <= 76, `tip-x ${tipX} stays in local chart coordinates`);
+
+  // 6. StepTrendChart redraws cleanly when devicePixelRatio changes during browser zoom
+  let paintCalls = 0;
+  const origCreateElement = document.createElement.bind(document);
+  document.createElement = (tag, ...rest) => {
+    const el = origCreateElement(tag, ...rest);
+    if (tag === 'canvas') {
+      el.getContext = () => ({
+        setTransform() {},
+        clearRect() { paintCalls += 1; },
+        beginPath() {}, arc() {}, fill() {}, stroke() {}, moveTo() {}, lineTo() {},
+        bezierCurveTo() {}, closePath() {}, createLinearGradient: () => ({ addColorStop() {} }),
+      });
+    }
+    return el;
+  };
+  const stepChart = StepTrendChart({
+    steps: [
+      { stepIndex: 1, selectedTokPerSec: 80, ttftSec: 1.2, cacheHitRatio: 80, costUsd: 0.01 },
+      { stepIndex: 2, selectedTokPerSec: 90, ttftSec: 1.1, cacheHitRatio: 85, costUsd: 0.02 },
+    ],
+  });
+  teardowns.push(() => {
+    stepChart.destroy();
+    document.createElement = origCreateElement;
+  });
+  for (const box of stepChart.el.querySelectorAll('.step-quad-canvas-box')) {
+    box.clientWidth = 200;
+    box.clientHeight = 62;
+    box.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 62 });
+  }
+  stepChart.refs.update({
+    steps: [
+      { stepIndex: 1, selectedTokPerSec: 80, ttftSec: 1.2, cacheHitRatio: 80, costUsd: 0.01 },
+      { stepIndex: 2, selectedTokPerSec: 90, ttftSec: 1.1, cacheHitRatio: 85, costUsd: 0.02 },
+    ],
+    immediate: true,
+  });
+  const initialPaints = paintCalls;
+  globalThis.window.devicePixelRatio = 1.5;
+  for (const fn of winListeners.get('resize') || []) fn();
+  assert.ok(paintCalls > initialPaints, 'DPR change on Ctrl +/- zoom redraws StepTrendChart canvases');
+
+  // 7. Liquid Glass sheen divides pointer delta by card axis scale
+  const lgRoot = document.createElement('div');
+  lgRoot.setAttribute('data-ui-theme', 'liquid-glass');
+  const card = document.createElement('div');
+  card.className = 'panel';
+  card.offsetWidth = 200;
+  card.offsetHeight = 100;
+  card.getBoundingClientRect = () => ({ left: 100, top: 50, right: 350, bottom: 175, width: 250, height: 125 }); // 1.25x
+  lgRoot.appendChild(card);
+  document.body.appendChild(lgRoot);
+  const stopSheen = attachLiquidGlassSheen(lgRoot);
+  teardowns.push(stopSheen);
+  lgRoot.dispatchEvent({ type: 'pointermove', target: card, clientX: 200, clientY: 100 });
+  frames.shift()();
+  assert.equal(card.style.getPropertyValue('--lg-mx'), '80px', '100 visual px at 1.25x maps to 80 local px');
+  assert.equal(card.style.getPropertyValue('--lg-my'), '40px');
+
+  // 8. StepTableWidget keeps visible step anchor on md -> xl fontScale change even when content above table grows
+  const stepViewport = document.createElement('div');
+  let bodyOffset = 200;
+  Object.assign(stepViewport, { scrollTop: bodyOffset + 484 * 28, clientHeight: 320, offsetHeight: 320 });
+  stepViewport.getBoundingClientRect = () => ({ left: 0, top: 50, right: 480, bottom: 370, width: 480, height: 320 });
+  const stepWidget = StepTableWidget({ scrollViewport: stepViewport });
+  teardowns.push(() => stepWidget.destroy());
+  const { stepsTablePane, stepsTbody, anomalyTipEl, renderStepTable, refreshViewport } = stepWidget.refs;
+  Object.assign(stepsTablePane, { scrollTop: 0, clientHeight: 20000, clientWidth: 460 });
+  stepsTbody.getBoundingClientRect = () => ({ top: 50 + bodyOffset - stepViewport.scrollTop });
+  const longSteps = Array.from({ length: 600 }, (_, i) => ({
+    stepIndex: i + 1,
+    turnIndex: i + 1,
+    isTurnStart: true,
+    turnPromptClean: `Prompt ${i + 1}`,
+    selectedTokPerSec: 100,
+  }));
+  renderStepTable(longSteps, 'cid-fontscale', ['step'], 'en-US', { showStepTurnRail: true });
+  const beforeMounted = stepsTbody.children
+    .filter((r) => !r.classList.contains('step-vsizer') && !r.classList.contains('step-vspacer'))
+    .map((r) => r.children[0].textContent);
+  assert.ok(beforeMounted.includes('#485'));
+  // Calibrate initial md at 28px first so no pending calibration interferes
+  for (const [i, r] of stepsTbody.children.slice(2, -1).entries()) {
+    r.setRect({ top: i * 28, bottom: (i + 1) * 28, height: 28 });
+  }
+  frames.shift()();
+
+  // Switch font scale md -> xl, verify initial step anchor #485, then simulate above-table cards growing (200 -> 285px) before calibration
+  currentFontScaleFactor = '1.28';
+  refreshViewport();
+  const afterEstimateMounted = stepsTbody.children
+    .filter((r) => !r.classList.contains('step-vsizer') && !r.classList.contains('step-vspacer'))
+    .map((r) => r.children[0].textContent);
+  assert.ok(afterEstimateMounted.includes('#485'), 'step #485 stays mounted right after font-scale change');
+  // Simulate sibling cards above table growing before calibration measures actual 37px rows
+  bodyOffset = 285;
+  for (const [i, r] of stepsTbody.children.slice(2, -1).entries()) {
+    r.setRect({ top: i * 37, bottom: (i + 1) * 37, height: 37 });
+  }
+  frames.shift()();
+  const afterCalibMounted = stepsTbody.children
+    .filter((r) => !r.classList.contains('step-vsizer') && !r.classList.contains('step-vspacer'))
+    .map((r) => r.children[0].textContent);
+  assert.ok(afterCalibMounted.includes('#485'), 'step #485 remains anchored even after above-table growth + post-scale calibration');
+  assert.equal(stepViewport.scrollTop, 285 + 484 * 37);
+
+  // Reduced browser zoom (Ctrl -: devicePixelRatio drops from 1.5 -> 0.75) re-calibrates row height without losing #485
+  globalThis.window.devicePixelRatio = 0.75;
+  for (const fn of winListeners.get('resize') || []) fn();
+  for (const [i, r] of stepsTbody.children.slice(2, -1).entries()) {
+    r.setRect({ top: i * 35, bottom: (i + 1) * 35, height: 35 });
+  }
+  frames.shift()();
+  const afterReducedZoomMounted = stepsTbody.children
+    .filter((r) => !r.classList.contains('step-vsizer') && !r.classList.contains('step-vspacer'))
+    .map((r) => r.children[0].textContent);
+  assert.ok(afterReducedZoomMounted.includes('#485'), 'step #485 stays anchored after reduced browser zoom DPR recalibration');
+
+  // Turn-rail hover divides relX by scaleX (20 visual px at 1.25x === 16 local px <= 18)
+  const scaledStandalone = StepTableWidget({ standalone: true });
+  teardowns.push(() => scaledStandalone.destroy());
+  scaledStandalone.refs.stepsTablePane.clientWidth = 400;
+  scaledStandalone.refs.stepsTablePane.clientHeight = 90;
+  scaledStandalone.refs.stepsTablePane.offsetWidth = 400;
+  scaledStandalone.refs.stepsTablePane.offsetHeight = 90;
+  scaledStandalone.refs.stepsTablePane.getBoundingClientRect = () => ({ left: 0, top: 0, right: 500, bottom: 112.5, width: 500, height: 112.5 });
+  scaledStandalone.refs.renderStepTable(
+    [{ stepIndex: 1, turnIndex: 1, isTurnStart: true, turnPromptClean: 'Rail prompt', ttftSec: 2, durationSec: 5 }],
+    'cid-rail',
+    ['ttft'],
+    'en-US',
+    { showStepTurnRail: true }
+  );
+  const firstTd = scaledStandalone.refs.stepsTbody.children[0].children[0];
+  firstTd.offsetWidth = 100;
+  firstTd.getBoundingClientRect = () => ({ left: 100, top: 20, right: 225, bottom: 48, width: 125, height: 28 }); // 1.25x
+  firstTd.onmousemove({ clientX: 120, target: firstTd });
+  assert.equal(scaledStandalone.refs.turnTipEl.hasAttribute('hidden'), false, 'Scaled 20 visual px (16 local px) still hits turn rail');
+
+  // Shallow panel clamps anomalyTipEl maxHeight, marks it scrollable, and keeps it open when moving pointer onto it
+  scaledStandalone.el.offsetWidth = 400;
+  scaledStandalone.el.offsetHeight = 90;
+  scaledStandalone.el.getBoundingClientRect = () => ({ left: 0, top: 0, right: 500, bottom: 112.5, width: 500, height: 112.5 });
+  scaledStandalone.refs.anomalyTipEl.offsetWidth = 220;
+  scaledStandalone.refs.anomalyTipEl.offsetHeight = 160;
+  scaledStandalone.refs.anomalyTipEl.scrollHeight = 160;
+  const timingTd = scaledStandalone.refs.stepsTbody.children[0].children[0];
+  scaledStandalone.refs.showAnomalyTip(timingTd, { title: 'Slow', sub: 'Details' });
+  assert.equal(scaledStandalone.refs.anomalyTipEl.style.maxHeight, '82px');
+  assert.equal(scaledStandalone.refs.anomalyTipEl.classList.contains('is-scrollable'), true);
+  timingTd.onmouseleave({ relatedTarget: scaledStandalone.refs.anomalyTipEl });
+  assert.equal(scaledStandalone.refs.anomalyTipEl.hasAttribute('hidden'), false, 'Moving pointer into scrollable diagnostic tip keeps it open');
+  scaledStandalone.refs.anomalyTipEl.dispatchEvent({ type: 'mouseleave', relatedTarget: document.body });
+  assert.equal(scaledStandalone.refs.anomalyTipEl.hasAttribute('hidden'), true);
+
+  // 9. Built stylesheet pairs floating summary scaling tokens, date-picker narrow grid layout, scrollable anomaly tip & container queries
+  const stylesCss = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+  assert.match(stylesCss, /\.wm-floating-summary \.wm-cap-slot\s*\{[^}]*height:\s*calc\(18px \* var\(--ui-font-scale, 1\)\)/);
+  assert.match(stylesCss, /\.wm-floating-summary \.wm-ctx-seg\s*\{[^}]*min-width:\s*calc\(58px \* var\(--ui-font-scale, 1\)\)/);
+  assert.match(stylesCss, /\.dt-days\s*\{[^}]*grid-template-columns:\s*repeat\(7,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(stylesCss, /\.dt-day\s*\{[^}]*min-width:\s*0;[^}]*padding:\s*0;/);
+  assert.match(stylesCss, /\.dt-time-controls\s*\{[^}]*flex-wrap:\s*wrap;[^}]*max-width:\s*100%;/);
+  assert.match(stylesCss, /\.dt-nav > span\s*\{[^}]*min-width:\s*0;[^}]*text-overflow:\s*ellipsis;/);
+  assert.match(stylesCss, /\.step-anomaly-tip\.is-scrollable\s*\{[^}]*pointer-events:\s*auto;[^}]*overscroll-behavior:\s*contain;/);
+  assert.match(stylesCss, /@container agy-panel \(max-width:\s*520px\)/);
+  assert.match(stylesCss, /@container agy-panel \(max-width:\s*420px\)/);
+});

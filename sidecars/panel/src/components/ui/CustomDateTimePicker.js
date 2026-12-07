@@ -5,6 +5,7 @@
 
 import { defineComponent } from '../../core/component.js';
 import {
+  bindAnchoredPopupPositioning,
   h,
   isEventInside,
   patchAttr,
@@ -215,23 +216,18 @@ export const CustomDateTimePicker = defineComponent({
       });
     }
 
-    let boundReposition = false;
-    function handleViewportChange() {
-      if (!isOpen) return;
-      positionPopover();
-    }
-
+    let disposeReposition = null;
     function setRepositionListeners(active) {
-      if (active === boundReposition) return;
-      boundReposition = active;
-      if (typeof window !== 'undefined' && window.addEventListener) {
-        if (active) {
-          window.addEventListener('resize', handleViewportChange, { passive: true });
-          window.addEventListener('scroll', handleViewportChange, true);
-        } else {
-          window.removeEventListener('resize', handleViewportChange);
-          window.removeEventListener('scroll', handleViewportChange, true);
-        }
+      if (active) {
+        if (disposeReposition) return;
+        disposeReposition = bindAnchoredPopupPositioning(rootEl, () => {
+          if (isOpen) positionPopover();
+        }, {
+          ignoreScrollTargets: [popoverEl],
+        });
+      } else if (disposeReposition) {
+        disposeReposition();
+        disposeReposition = null;
       }
     }
 

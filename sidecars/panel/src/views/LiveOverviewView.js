@@ -39,21 +39,40 @@ export const LiveOverviewView = defineComponent({
       initialModuleKeys: resolveOverviewModules(DEFAULT_CLIENT_OVERVIEW_MODULES),
     });
 
-    let viewScrollbar = null;
-    const stepsView = StepsDetailView({
-      embedded: true,
-      onLayoutChange: () => viewScrollbar?.refresh(),
-    });
-
     const overviewContentEl = h('div', { className: 'overview-merged-stack' }, [
       overviewModulesEl,
-      stepsView.el,
     ]);
-
-    viewScrollbar = CustomScrollbar({
+    const viewScrollbar = CustomScrollbar({
       contentEl: overviewContentEl,
       className: 'view-pane',
     });
+    const stepsView = StepsDetailView({
+      embedded: true,
+      scrollViewport: viewScrollbar.refs.contentEl,
+      onLayoutChange: () => viewScrollbar.refresh(),
+    });
+    overviewContentEl.appendChild(stepsView.el);
+
+    const modulesResizeObserver = typeof ResizeObserver === 'function'
+      ? new ResizeObserver((entries) => {
+          if (getVisibleMonitorView() !== 'overview') return;
+          if (
+            Array.isArray(entries) &&
+            entries.length > 0 &&
+            entries.every(
+              (entry) =>
+                entry?.contentRect &&
+                entry.contentRect.width === 0 &&
+                entry.contentRect.height === 0
+            )
+          ) {
+            return;
+          }
+          stepsView.refs.refreshStepTableViewport();
+          viewScrollbar.refresh();
+        })
+      : null;
+    modulesResizeObserver?.observe(overviewModulesEl);
 
     let latestData = null;
     let isDirty = false;
@@ -141,6 +160,7 @@ export const LiveOverviewView = defineComponent({
       unsubTelemetry();
       unsubView();
       unsubI18n();
+      modulesResizeObserver?.disconnect();
       widgetHost.destroy();
       stepsView.destroy();
       viewScrollbar.destroy();

@@ -17,6 +17,7 @@ import {
   DEFAULT_STEP_TOKEN_COMBO_FORMAT,
   DEFAULT_TOPBAR_SLOTS,
   DEFAULT_UI_THEME,
+  DEFAULT_WINDOW_MOUNT_MODE,
   FONT_SCALE_KEYS,
   MAX_CLI_STATUSLINE_SLOTS,
   MAX_POPOVER_WIDTH,
@@ -71,6 +72,7 @@ export {
   DEFAULT_STEP_TOKEN_COMBO_FORMAT,
   DEFAULT_TOPBAR_SLOTS,
   DEFAULT_UI_THEME,
+  DEFAULT_WINDOW_MOUNT_MODE,
   FONT_SCALE_KEYS,
   MAX_CLI_STATUSLINE_SLOTS,
   MAX_POPOVER_WIDTH,
@@ -128,7 +130,7 @@ export const DEFAULT_SETTINGS_SCHEMA = Object.freeze({
   orchestratorIdMode: 'compact',
   pluginUpdateMode: 'manual',
   autoUpdatePlugin: false,
-  windowMountMode: 'dual',
+  windowMountMode: DEFAULT_WINDOW_MOUNT_MODE,
   enableWindowOverlay: true,
   popoverWidthMode: 'auto',
   popoverWidth: DEFAULT_POPOVER_WIDTH,
@@ -144,7 +146,6 @@ export const DEFAULT_SETTINGS_SCHEMA = Object.freeze({
   showStepTurnRail: false,
   showStepAgentBadge: true,
   showStepSpeedColor: false,
-  showStepFilterToolbar: false,
   stepTokenComboFormat: DEFAULT_STEP_TOKEN_COMBO_FORMAT,
   stepTableColumns: DEFAULT_STEP_TABLE_COLUMNS,
 });
@@ -181,9 +182,15 @@ export function normalizeFullSettings(rawInput) {
   );
   const modernUi =
     safeRaw.modernUi !== undefined ? normalizeModernUi(safeRaw.modernUi) : true;
+  const uiTheme =
+    safeRaw.uiTheme !== undefined
+      ? normalizeUiTheme(safeRaw.uiTheme)
+      : modernUi
+        ? DEFAULT_UI_THEME
+        : 'default';
   return {
     language: normalizeLanguageSetting(safeRaw.language),
-    uiTheme: normalizeUiTheme(safeRaw.uiTheme),
+    uiTheme,
     themeAccent: normalizeThemeAccent(safeRaw.themeAccent),
     fontScale: normalizeFontScale(safeRaw.fontScale),
     modernUi,
@@ -209,7 +216,6 @@ export function normalizeFullSettings(rawInput) {
     showStepTurnRail: safeRaw.showStepTurnRail === true,
     showStepAgentBadge: safeRaw.showStepAgentBadge !== false,
     showStepSpeedColor: safeRaw.showStepSpeedColor === true,
-    showStepFilterToolbar: safeRaw.showStepFilterToolbar === true,
     stepTokenComboFormat: normalizeStepTokenComboFormat(safeRaw.stepTokenComboFormat),
     stepTableColumns: normalizeStepTableColumns(safeRaw.stepTableColumns),
   };
