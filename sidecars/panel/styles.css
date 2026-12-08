@@ -3748,6 +3748,43 @@ html[data-standalone="true"] .app-shell {
   white-space: nowrap;
 }
 
+.cons-models-table thead th.is-sortable {
+  cursor: pointer;
+  user-select: none;
+  transition: color var(--dur-instant) var(--ease-fast);
+}
+
+.cons-models-table thead th.is-sortable:hover {
+  color: var(--text-primary);
+}
+
+.cons-models-table thead th.is-sorted {
+  color: var(--accent-primary);
+}
+
+.cons-th-sort-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.cons-th-sort-btn:focus {
+  outline: none;
+}
+
+.cons-th-sort-btn:focus-visible {
+  outline: 1.5px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
 .cons-models-table thead th.col-model,
 .cons-models-table tbody td.col-model {
   text-align: center;
@@ -4994,7 +5031,7 @@ html[data-standalone="true"] .app-shell {
   pointer-events: auto;
   user-select: none;
   font-family: "Google Sans Flex", "Google Sans", system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  font-size: 12px;
+  font-size: var(--fs-md);
   font-weight: 450;
   font-stretch: 100%;
   font-variation-settings: normal;
@@ -5085,7 +5122,7 @@ html[data-standalone="true"] .app-shell {
   box-shadow: none;
   border-radius: var(--radius-sm);
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--fs-md);
   font-weight: 450;
   line-height: 18px;
   letter-spacing: 0.015em;
@@ -5164,7 +5201,7 @@ html[data-standalone="true"] .app-shell {
   box-shadow: none;
   border-radius: var(--radius-sm);
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--fs-md);
   font-weight: 450;
   line-height: 18px;
   letter-spacing: 0.015em;
@@ -5385,7 +5422,7 @@ html[data-standalone="true"] .app-shell {
   border: 1px solid color-mix(in srgb, var(--accent-primary) 24%, transparent);
   border-radius: var(--radius-pill);
   font-family: inherit;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   line-height: 18px;
   letter-spacing: 0.01em;
@@ -8287,6 +8324,14 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
 [data-ui-theme="liquid-glass"] .cons-models-table thead th {
   color: var(--lg-ink-2);
   border-bottom-color: var(--lg-divider);
+}
+
+[data-ui-theme="liquid-glass"] .cons-models-table thead th.is-sortable:hover {
+  color: var(--lg-ink-1);
+}
+
+[data-ui-theme="liquid-glass"] .cons-models-table thead th.is-sorted {
+  color: var(--lg-accent);
 }
 
 [data-ui-theme="liquid-glass"] .cons-models-table tbody td {

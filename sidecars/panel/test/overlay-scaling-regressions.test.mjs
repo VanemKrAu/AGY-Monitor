@@ -750,3 +750,255 @@ test('step and model tables center every column header and cell with strictly sy
     'consumption last column should use symmetric horizontal padding'
   );
 });
+
+test('one-time settingsSchemaVersion v2 migration auto-adopts liquid_glass without startup writes and preserves later user choices & v3+ fields', async () => {
+  const { backendHarness } = await import('./backend-harness.mjs');
+  const { CURRENT_SETTINGS_SCHEMA_VERSION, migratePersistedSettings } = await import(
+    '../backend/settings-schema.mjs'
+  );
+  assert.equal(CURRENT_SETTINGS_SCHEMA_VERSION, 2);
+
+  // 1. Legacy persisted config with uiTheme: 'default' and no settingsSchemaVersion migrates cleanly in memory
+  //    with ZERO startup disk writes (eliminating concurrent save overwrite & rename truncation hazards)
+  const hLegacy = backendHarness({
+    settings: { language: 'zh-CN', uiTheme: 'default', modernUi: true },
+  });
+  const firstLoaded = hLegacy.loadSettings();
+  assert.equal(firstLoaded.uiTheme, 'liquid_glass');
+  assert.equal(firstLoaded.modernUi, true);
+  assert.equal(firstLoaded.settingsSchemaVersion, 2);
+  assert.equal(hLegacy.state.saves.length, 0, 'pure read-only loadSettings never writes or races on startup');
+
+  // 2. Saving any unrelated setting persists the migrated liquid_glass + settingsSchemaVersion: 2
+  const fontRes = hLegacy.executeSettingsAction({ fontScale: 'lg' });
+  assert.equal(fontRes.ok, true);
+  assert.equal(fontRes.updated.uiTheme, 'liquid_glass');
+  assert.equal(fontRes.updated.fontScale, 'lg');
+  assert.equal(fontRes.updated.settingsSchemaVersion, 2);
+
+  // 3. User switches back to Classic ('default') -> respected permanently (even if payload tries to downgrade version)
+  const switchRes = hLegacy.executeSettingsAction({ uiTheme: 'default', settingsSchemaVersion: 1 });
+  assert.equal(switchRes.ok, true);
+  assert.equal(switchRes.updated.uiTheme, 'default');
+  assert.equal(switchRes.updated.settingsSchemaVersion, 2);
+  const savesAfterSwitch = hLegacy.state.saves.length;
+  const reloadedClassic = hLegacy.loadSettings();
+  assert.equal(reloadedClassic.uiTheme, 'default', 'user choice to switch back to Classic is permanently preserved');
+  assert.equal(reloadedClassic.settingsSchemaVersion, 2);
+  assert.equal(hLegacy.state.saves.length, savesAfterSwitch);
+
+  // 4. Legacy persisted { modernUi: false } without settingsSchemaVersion also upgrades to liquid_glass
+  const legacyModernOff = migratePersistedSettings({ language: 'en-US', modernUi: false });
+  assert.equal(legacyModernOff.migrated, true);
+  assert.equal(legacyModernOff.settings.uiTheme, 'liquid_glass');
+  assert.equal(legacyModernOff.settings.modernUi, true);
+  assert.equal(legacyModernOff.settings.settingsSchemaVersion, 2);
+
+  // 5. Already-migrated { uiTheme: 'default', settingsSchemaVersion: 2 } and empty {} do not trigger migration
+  assert.equal(migratePersistedSettings({ uiTheme: 'default', settingsSchemaVersion: 2 }).migrated, false);
+  assert.equal(migratePersistedSettings({}).migrated, false);
+
+  // 6. Editing a future v3+ settings file (both normal save AND CLI force_install) preserves
+  //    all unrecognized v3+ JSON keys including a literal top-level "__proto__" own property
+  const futureSeed = JSON.parse(
+    JSON.stringify({
+      settingsSchemaVersion: 3,
+      language: 'zh-CN',
+      uiTheme: 'default',
+      fontScale: 'md',
+      enableCliStatusLine: false,
+      futureExperimentalToggle: { mode: 'adaptive', threshold: 42 },
+    }).replace('{', '{"__proto__":{"customProtoFlag":true},')
+  );
+  const hFuture = backendHarness({ settings: futureSeed });
+
+  const futureEditRes = hFuture.executeSettingsAction({ fontScale: 'lg', settingsSchemaVersion: 3.5 });
+  assert.equal(futureEditRes.ok, true);
+  assert.equal(hFuture.state.settings.settingsSchemaVersion, 3, 'ignores malformed client schema version and preserves on-disk v3');
+  assert.equal(hFuture.state.settings.fontScale, 'lg', 'applies requested edit');
+  assert.equal(hFuture.state.settings.uiTheme, 'default', 'preserves existing theme');
+  assert.deepEqual(
+    hFuture.state.settings.futureExperimentalToggle,
+    { mode: 'adaptive', threshold: 42 },
+    'preserves unrecognized v3+ preference keys on save'
+  );
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(hFuture.state.settings, '__proto__'),
+    true,
+    'preserves literal "__proto__" own JSON property on normal save'
+  );
+  assert.deepEqual(hFuture.state.settings['__proto__'], { customProtoFlag: true });
+
+  // Also verify CLI statusLine force_install preserves v3+ unknown fields including "__proto__"
+  const cliForceRes = await hFuture.dispatchBridgeApiRequest('/api/settings', 'POST', {
+    __cliStatusLineAction: 'force_install',
+  });
+  assert.ok(cliForceRes.status === 200 || cliForceRes.status === 500);
+  assert.equal(hFuture.state.settings.enableCliStatusLine, true, 'force_install enables CLI statusLine');
+  assert.equal(hFuture.state.settings.settingsSchemaVersion, 3, 'force_install preserves schema version 3');
+  assert.deepEqual(
+    hFuture.state.settings.futureExperimentalToggle,
+    { mode: 'adaptive', threshold: 42 },
+    'force_install preserves unrecognized v3+ preference keys'
+  );
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(hFuture.state.settings, '__proto__'),
+    true,
+    'force_install preserves literal "__proto__" own JSON property'
+  );
+  assert.deepEqual(hFuture.state.settings['__proto__'], { customProtoFlag: true });
+});
+
+test('ConsumptionView models table supports 3-state column sorting and preserves sort UI across locale switches', async (t) => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevGetComputedStyle = globalThis.getComputedStyle;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancelRaf = globalThis.cancelAnimationFrame;
+  const prevRo = globalThis.ResizeObserver;
+
+  const { document } = createMockDom();
+  globalThis.document = document;
+  globalThis.window = {
+    innerWidth: 960,
+    innerHeight: 720,
+    devicePixelRatio: 1,
+    getComputedStyle: () => ({ overflowX: 'visible', overflowY: 'visible', zoom: '', transform: 'none' }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.getComputedStyle = globalThis.window.getComputedStyle;
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
+  globalThis.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+  };
+
+  const { i18nStore, setI18nLanguage } = await import('../src/i18n/index.js');
+  const prevLang = i18nStore.getState().language;
+  const { uiStore } = await import('../src/store/uiStore.js');
+  const prevUiState = { ...uiStore.getState() };
+  const { telemetryStore } = await import('../src/store/telemetryStore.js');
+  const prevTelState = { ...telemetryStore.getState() };
+
+  const cleanups = [];
+  t.after(() => {
+    while (cleanups.length > 0) {
+      cleanups.pop()();
+    }
+    setI18nLanguage(prevLang);
+    uiStore.setState(prevUiState);
+    telemetryStore.setState(prevTelState);
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.getComputedStyle = prevGetComputedStyle;
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancelRaf;
+    globalThis.ResizeObserver = prevRo;
+  });
+
+  const { ConsumptionView, sortConsumptionModels } = await import('../src/views/ConsumptionView.js');
+
+  // 1. Pure sortConsumptionModels checks: desc/asc, string model sort, and null/unpriced sinking
+  const sampleModels = [
+    { displayText: '4-neon-high', totalTokens: 3000, costUsd: 1.2, unpricedCalls: 0, calls: 5, cacheHitPct: 90, avgTokPerSec: 120, avgTtftSec: 4.5 },
+    { displayText: '4-argon-fast', totalTokens: 2000, costUsd: 0, unpricedCalls: 3, calls: 3, cacheHitPct: 99, avgTokPerSec: 0, avgTtftSec: null },
+    { displayText: '4-hydrogen-high', totalTokens: 1000, costUsd: 2.5, unpricedCalls: 0, calls: 8, cacheHitPct: 95, avgTokPerSec: 220, avgTtftSec: 3.1 },
+  ];
+  assert.deepEqual(
+    sortConsumptionModels(sampleModels, 'cost', 'desc', 6000).map((m) => m.displayText),
+    ['4-hydrogen-high', '4-neon-high', '4-argon-fast'],
+    'unpriced model sinks to bottom on cost desc'
+  );
+  assert.deepEqual(
+    sortConsumptionModels(sampleModels, 'cost', 'asc', 6000).map((m) => m.displayText),
+    ['4-neon-high', '4-hydrogen-high', '4-argon-fast'],
+    'unpriced model still sinks to bottom on cost asc'
+  );
+  assert.deepEqual(
+    sortConsumptionModels(sampleModels, 'speed', 'desc', 6000).map((m) => m.displayText),
+    ['4-hydrogen-high', '4-neon-high', '4-argon-fast'],
+    'zero/missing TPS sinks to bottom'
+  );
+  assert.deepEqual(
+    sortConsumptionModels(sampleModels, 'model', 'asc', 6000).map((m) => m.displayText),
+    ['4-argon-fast', '4-hydrogen-high', '4-neon-high']
+  );
+
+  // 2. DOM header click interaction: cost desc -> cost asc -> reset (tokens desc) + locale switch safety
+  setI18nLanguage('zh-CN');
+  uiStore.setState({ activeView: 'consumption', monitorVisible: true }, { sync: true });
+  const view = ConsumptionView();
+  cleanups.push(() => view.destroy());
+  document.body.appendChild(view.el);
+
+  telemetryStore.setState(
+    {
+      selectedTimeRange: 'today',
+      telemetry: {
+        settings: { modelDisplayMode: 'short', showUpstreamModel: false, orchestratorIdMode: 'compact' },
+        consumption: {
+          revision: 1,
+          selectedRange: { key: 'today', label: 'Today', startMs: 1700000000000, endMs: 1700003600000 },
+          account: { totalTokens: 6000, inputTokens: 1000, cacheReadTokens: 4500, outputTokens: 500, costUsd: 3.7, cacheHitPct: 95, calls: 16 },
+          trendSeries: [],
+        },
+        modelBreakdown: [
+          { shortName: '4-neon-high', label: '4-neon-high', totalTokens: 3000, costUsd: 1.2, unpricedCalls: 0, calls: 5, cacheHitPct: 90, avgTokPerSec: 120, avgTtftSec: 4.5 },
+          { shortName: '4-argon-fast', label: '4-argon-fast', totalTokens: 2000, costUsd: 0, unpricedCalls: 3, calls: 3, cacheHitPct: 99, avgTokPerSec: 0, avgTtftSec: null },
+          { shortName: '4-hydrogen-high', label: '4-hydrogen-high', totalTokens: 1000, costUsd: 2.5, unpricedCalls: 0, calls: 8, cacheHitPct: 95, avgTokPerSec: 220, avgTtftSec: 3.1 },
+        ],
+      },
+    },
+    { sync: true }
+  );
+
+  const table = view.el.querySelector('.cons-models-table');
+  const ths = table.querySelectorAll('thead th');
+  const readRowNames = () =>
+    table.querySelectorAll('tbody tr').map((tr) => tr.querySelector('td.col-model').textContent);
+
+  assert.equal(ths.length, 8);
+  assert.deepEqual(readRowNames(), ['4-neon-high', '4-argon-fast', '4-hydrogen-high'], 'default order is tokens desc');
+
+  const costTh = ths[3];
+  const costBtn = costTh.querySelector('button.cons-th-sort-btn');
+  assert.ok(costBtn, 'sortable th renders a natively keyboard-focusable <button type="button">');
+  assert.equal(costBtn.getAttribute('type'), 'button');
+  assert.ok(costBtn.getAttribute('aria-label'));
+
+  // Clicking the inner button toggles sort once (stopPropagation prevents double toggle via th.onclick)
+  costBtn.onclick({ stopPropagation() {} });
+  assert.equal(costTh.getAttribute('aria-sort'), 'descending');
+  assert.equal(costTh.classList.contains('is-sorted'), true);
+  assert.deepEqual(readRowNames(), ['4-hydrogen-high', '4-neon-high', '4-argon-fast']);
+
+  // Clicking via th directly also works cleanly
+  costTh.onclick();
+  assert.equal(costTh.getAttribute('aria-sort'), 'ascending');
+  assert.deepEqual(readRowNames(), ['4-neon-high', '4-hydrogen-high', '4-argon-fast']);
+
+  // Locale switch updates header label span without clobbering .step-sort-icon or button
+  setI18nLanguage('en-US');
+  await Promise.resolve();
+  assert.equal(costTh.querySelector('.step-th-label').textContent, 'Cost');
+  assert.ok(costTh.querySelector('.step-sort-icon'), 'sort icon survives locale change');
+  assert.equal(costTh.querySelector('.step-sort-icon').hasAttribute('hidden'), false);
+
+  costBtn.onclick({ stopPropagation() {} });
+  assert.equal(costTh.getAttribute('aria-sort'), 'none');
+  assert.equal(costTh.classList.contains('is-sorted'), false);
+  assert.deepEqual(readRowNames(), ['4-neon-high', '4-argon-fast', '4-hydrogen-high'], '3rd click restores default order');
+});
+
+test('overlay.css uses scalable --fs-* font tokens with zero hardcoded pixel font sizes', () => {
+  const overlayCss = fs.readFileSync(new URL('../src/styles/overlay.css', import.meta.url), 'utf8');
+  const builtStyles = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+
+  assert.doesNotMatch(overlayCss, /font-size:\s*\d+(?:\.\d+)?px/, 'overlay.css must not hardcode pixel font sizes');
+  assert.match(builtStyles, /:host\(\.wm-capsule-host\)\s*\{[^}]*font-size:\s*var\(--fs-md\);/);
+  assert.match(builtStyles, /\.wm-multi-btn\s*\{[^}]*font-size:\s*var\(--fs-md\);/);
+  assert.match(builtStyles, /\.wm-capsule-btn\s*\{[^}]*font-size:\s*var\(--fs-md\);/);
+  assert.match(builtStyles, /\.wm-update-btn\s*\{[^}]*font-size:\s*var\(--fs-xs\);/);
+});

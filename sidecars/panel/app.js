@@ -22982,7 +22982,7 @@ return { LiveOverviewView };
 })();
 
 // --- src/views/ConsumptionView.js ---
-const { ConsumptionView } = (() => {
+const { sortConsumptionModels, ConsumptionView } = (() => {
 /**
  * @fileoverview View 2: ConsumptionView (全景消耗统计视图).
  * 采用 5 段式分析布局展示指定时间窗口内的全量 Token 与费用消耗：
@@ -23032,6 +23032,82 @@ function ceilToEndOfMinuteMs(ms) {
   const d = new Date(n);
   d.setSeconds(59, 999);
   return d.getTime();
+}
+
+const CONSUMPTION_MODEL_COLUMNS = Object.freeze([
+  { key: 'model', i18nKey: 'cons.colModel', className: 'col-model', defaultSortDir: 'asc' },
+  { key: 'share', i18nKey: 'cons.colShare', className: 'is-num', defaultSortDir: 'desc' },
+  { key: 'tokens', i18nKey: 'cons.colTokens', className: 'is-num', defaultSortDir: 'desc' },
+  { key: 'cost', i18nKey: 'cons.colCost', className: 'is-num', defaultSortDir: 'desc' },
+  { key: 'cache', i18nKey: 'cons.colCache', className: 'is-num', defaultSortDir: 'desc' },
+  { key: 'speed', i18nKey: 'cons.colSpeed', className: 'is-num', defaultSortDir: 'desc' },
+  { key: 'ttft', i18nKey: 'cons.colTtft', className: 'is-num', defaultSortDir: 'desc' },
+  { key: 'calls', i18nKey: 'cons.colCalls', className: 'is-num', defaultSortDir: 'desc' },
+]);
+
+function readConsumptionModelSortValue(m, sortKey, totalTokens) {
+  if (!m) return null;
+  switch (sortKey) {
+    case 'model': {
+      const name = String(m.displayText || m.label || m.shortName || '').trim().toLowerCase();
+      return name || null;
+    }
+    case 'share': {
+      const tok = Number(m.totalTokens || 0);
+      return totalTokens > 0 ? tok / totalTokens : 0;
+    }
+    case 'tokens':
+      return Number.isFinite(Number(m.totalTokens)) ? Number(m.totalTokens) : 0;
+    case 'cost': {
+      const calls = Number(m.calls || 0);
+      const cVal = Number(m.costUsd || 0);
+      const isUnpriced = calls > 0 && Number(m.unpricedCalls || 0) >= calls && !(cVal > 0);
+      return isUnpriced || !Number.isFinite(cVal) ? null : cVal;
+    }
+    case 'cache':
+      return m.cacheHitPct != null && Number.isFinite(Number(m.cacheHitPct))
+        ? Number(m.cacheHitPct)
+        : 0;
+    case 'speed': {
+      const tps = Number(m.avgTokPerSec);
+      return Number.isFinite(tps) && tps > 0 ? tps : null;
+    }
+    case 'ttft': {
+      const ttft = m.avgTtftSec != null ? Number(m.avgTtftSec) : NaN;
+      return Number.isFinite(ttft) ? ttft : null;
+    }
+    case 'calls':
+      return Number.isFinite(Number(m.calls)) ? Number(m.calls) : 0;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Sorts consumption model breakdown rows by a column key and direction while
+ * keeping unpriced/missing values (`null`) at the bottom and preserving stable order on ties.
+ */
+function sortConsumptionModels(models, sortKey, sortDir, totalTokens = 0) {
+  if (!Array.isArray(models) || models.length <= 1 || !sortKey || (sortDir !== 'asc' && sortDir !== 'desc')) {
+    return Array.isArray(models) ? models : [];
+  }
+  const factor = sortDir === 'asc' ? 1 : -1;
+  return models
+    .map((item, idx) => ({ item, idx, val: readConsumptionModelSortValue(item, sortKey, totalTokens) }))
+    .sort((a, b) => {
+      const aNull = a.val === null || a.val === undefined;
+      const bNull = b.val === null || b.val === undefined;
+      if (aNull && bNull) return a.idx - b.idx;
+      if (aNull) return 1;
+      if (bNull) return -1;
+      if (typeof a.val === 'string' && typeof b.val === 'string') {
+        const cmp = a.val.localeCompare(b.val);
+        return cmp !== 0 ? cmp * factor : a.idx - b.idx;
+      }
+      const diff = Number(a.val) - Number(b.val);
+      return diff !== 0 ? (diff > 0 ? 1 : -1) * factor : a.idx - b.idx;
+    })
+    .map((entry) => entry.item);
 }
 
 const ConsumptionView = defineComponent({
@@ -23356,28 +23432,81 @@ const ConsumptionView = defineComponent({
     }
 
     const modelsTitleSpan = h('span', { className: 'panel-title', text: t('cons.modelsTableTitle') });
-    const thColModel = h('th', { className: 'col-model', text: t('cons.colModel') });
-    const thColShare = h('th', { className: 'is-num', text: t('cons.colShare') });
-    const thColTokens = h('th', { className: 'is-num', text: t('cons.colTokens') });
-    const thColCost = h('th', { className: 'is-num', text: t('cons.colCost') });
-    const thColCache = h('th', { className: 'is-num', text: t('cons.colCache') });
-    const thColSpeed = h('th', { className: 'is-num', text: t('cons.colSpeed') });
-    const thColTtft = h('th', { className: 'is-num', text: t('cons.colTtft') });
-    const thColCalls = h('th', { className: 'is-num', text: t('cons.colCalls') });
+    let modelSortKey = '';
+    let modelSortDir = '';
+
+    const modelHeaderRefs = CONSUMPTION_MODEL_COLUMNS.map((col) => {
+      const labelSpan = h('span', { className: 'step-th-label', text: t(col.i18nKey) });
+      const sortIcon = createSvgIcon('chevron-down', {
+        size: 10,
+        className: 'step-sort-icon',
+      });
+      patchAttr(sortIcon, 'hidden', true);
+      const toggleSort = () => {
+        if (modelSortKey !== col.key) {
+          modelSortKey = col.key;
+          modelSortDir = col.defaultSortDir;
+        } else if (modelSortDir === col.defaultSortDir) {
+          modelSortDir = col.defaultSortDir === 'desc' ? 'asc' : 'desc';
+        } else {
+          modelSortKey = '';
+          modelSortDir = '';
+        }
+        syncModelTableHeaderSortState();
+        if (latestSlice) {
+          renderConsumptionData(latestSlice);
+        }
+      };
+      const sortBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: 'cons-th-sort-btn step-th-inner',
+        },
+        [labelSpan, sortIcon]
+      );
+      sortBtn.onclick = (e) => {
+        e?.stopPropagation?.();
+        toggleSort();
+      };
+      const th = h('th', { className: `${col.className} is-sortable` }, [sortBtn]);
+      th.onclick = (e) => {
+        if (e?.target && (e.target === sortBtn || sortBtn.contains?.(e.target))) {
+          return;
+        }
+        toggleSort();
+      };
+      return { col, th, sortBtn, labelSpan, sortIcon };
+    });
+
+    function syncModelTableHeaderSortState() {
+      for (const entry of modelHeaderRefs) {
+        const labelText = t(entry.col.i18nKey);
+        const isSorted = modelSortKey === entry.col.key && Boolean(modelSortDir);
+        const sortTip = t('steps.sortClickTip', { col: labelText });
+        patchText(entry.labelSpan, labelText);
+        patchClasses(entry.th, { 'is-sorted': isSorted });
+        patchAttr(
+          entry.th,
+          'aria-sort',
+          isSorted ? (modelSortDir === 'asc' ? 'ascending' : 'descending') : 'none'
+        );
+        patchAttr(entry.th, 'title', sortTip);
+        patchAttr(entry.sortBtn, 'title', sortTip);
+        patchAttr(entry.sortBtn, 'aria-label', sortTip);
+        patchAttr(entry.sortIcon, 'hidden', !isSorted);
+        if (isSorted) {
+          patchSvgIcon(entry.sortIcon, modelSortDir === 'asc' ? 'chevron-up' : 'chevron-down');
+        }
+      }
+    }
+    syncModelTableHeaderSortState();
+
     const modelsTbodyEl = h('tbody');
     const modelsTableWrapEl = h('div', { className: 'cons-models-table-wrap' }, [
       h('table', { className: 'cons-models-table' }, [
         h('thead', {}, [
-          h('tr', {}, [
-            thColModel,
-            thColShare,
-            thColTokens,
-            thColCost,
-            thColCache,
-            thColSpeed,
-            thColTtft,
-            thColCalls,
-          ]),
+          h('tr', {}, modelHeaderRefs.map((entry) => entry.th)),
         ]),
         modelsTbodyEl,
       ]),
@@ -23498,6 +23627,8 @@ const ConsumptionView = defineComponent({
         acct,
         cons.trendSeries,
         slice.modelBreakdown,
+        modelSortKey,
+        modelSortDir,
       ];
       if (isSameRenderTuple(lastRenderedTuple, renderTuple)) return;
       drawConsumptionData(slice, {
@@ -23598,12 +23729,13 @@ const ConsumptionView = defineComponent({
         buildModelSegments: buildTrendModelSegments,
       });
 
-      // 3. 同步 Magpie 风格模型用量表格（按 Token 降序，单行展示全部关键指标）
-      patchAttr(modelsTableWrapEl, 'hidden', models.length === 0);
-      patchAttr(modelsEmptyEl, 'hidden', models.length > 0);
+      // 3. 同步 Magpie 风格模型用量表格（默认按 Token 降序，支持点击表头三态排序）
+      const sortedModels = sortConsumptionModels(models, modelSortKey, modelSortDir, modelsTotalTok);
+      patchAttr(modelsTableWrapEl, 'hidden', sortedModels.length === 0);
+      patchAttr(modelsEmptyEl, 'hidden', sortedModels.length > 0);
       patchText(modelsEmptyEl, t('cons.modelsTableEmpty'));
 
-      patchKeyedList(modelsTbodyEl, models, {
+      patchKeyedList(modelsTbodyEl, sortedModels, {
         keyFn: (m) => m.displayText || m.label || m.shortName,
         sigFn: (m) =>
           `${localeSig}:${m.displayText}:${m.displayTitle}:${m.totalTokens}:${m.costUsd}:${m.unpricedCalls}:${m.calls}:${m.avgTokPerSec ?? ''}:${m.avgTtftSec ?? ''}:${m.cacheHitPct ?? ''}:${modelsTotalTok}`,
@@ -23711,14 +23843,7 @@ const ConsumptionView = defineComponent({
         options: getHeatmapModeOptions(),
       });
       patchText(modelsTitleSpan, t('cons.modelsTableTitle'));
-      patchText(thColModel, t('cons.colModel'));
-      patchText(thColShare, t('cons.colShare'));
-      patchText(thColTokens, t('cons.colTokens'));
-      patchText(thColCost, t('cons.colCost'));
-      patchText(thColCache, t('cons.colCache'));
-      patchText(thColSpeed, t('cons.colSpeed'));
-      patchText(thColTtft, t('cons.colTtft'));
-      patchText(thColCalls, t('cons.colCalls'));
+      syncModelTableHeaderSortState();
       patchText(modelsEmptyEl, t('cons.modelsTableEmpty'));
     }
 
@@ -23763,7 +23888,7 @@ const ConsumptionView = defineComponent({
     };
   },
 });
-return { ConsumptionView };
+return { sortConsumptionModels, ConsumptionView };
 })();
 
 // --- src/views/SettingsView.js ---

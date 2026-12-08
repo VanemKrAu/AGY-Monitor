@@ -16,7 +16,7 @@
   pointer-events: auto;
   user-select: none;
   font-family: "Google Sans Flex", "Google Sans", system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  font-size: 12px;
+  font-size: var(--fs-md);
   font-weight: 450;
   font-stretch: 100%;
   font-variation-settings: normal;
@@ -107,7 +107,7 @@
   box-shadow: none;
   border-radius: var(--radius-sm);
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--fs-md);
   font-weight: 450;
   line-height: 18px;
   letter-spacing: 0.015em;
@@ -186,7 +186,7 @@
   box-shadow: none;
   border-radius: var(--radius-sm);
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--fs-md);
   font-weight: 450;
   line-height: 18px;
   letter-spacing: 0.015em;
@@ -407,7 +407,7 @@
   border: 1px solid color-mix(in srgb, var(--accent-primary) 24%, transparent);
   border-radius: var(--radius-pill);
   font-family: inherit;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   line-height: 18px;
   letter-spacing: 0.01em;

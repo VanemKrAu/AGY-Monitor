@@ -857,6 +857,43 @@
   white-space: nowrap;
 }
 
+.cons-models-table thead th.is-sortable {
+  cursor: pointer;
+  user-select: none;
+  transition: color var(--dur-instant) var(--ease-fast);
+}
+
+.cons-models-table thead th.is-sortable:hover {
+  color: var(--text-primary);
+}
+
+.cons-models-table thead th.is-sorted {
+  color: var(--accent-primary);
+}
+
+.cons-th-sort-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.cons-th-sort-btn:focus {
+  outline: none;
+}
+
+.cons-th-sort-btn:focus-visible {
+  outline: 1.5px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
 .cons-models-table thead th.col-model,
 .cons-models-table tbody td.col-model {
   text-align: center;

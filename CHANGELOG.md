@@ -2,6 +2,32 @@
 
 All notable changes to **AGY Monitor** are documented in this file.
 
+## [1.3.1] - 2026-12
+
+### 更新内容
+
+- **老用户一次性升级体验优化**：
+  - 引入持久化配置版本号（`settingsSchemaVersion: 2`）：`loadSettings()` 在纯只读模式下为缺失新版本戳的旧版配置一次性启用全新 **液态玻璃（`liquid_glass`）** 主题；用户后续任意保存（含切回经典主题）都会自动写入版本戳并永久继承用户本地选择，同时在统一保存路径（`saveSettingsObject`）中前向保留未来更高版本 Schema 的未知字段。
+- **用量统计模型表排序与键盘无障碍**：
+  - 为「用量统计」视图的模型用量明细表（`.cons-models-table`）补齐全部 8 列三态排序（降序 / 升序 / 恢复默认，支持按模型、占比、Token、费用、缓存、速度、首字、次数排序，缺失与未计价项自动沉底），表头内置原生 `<button>` 控件并同步 `aria-sort` 状态，支持 `Tab / Enter / Space` 键盘操作与多语言热切换。
+- **字体缩放与文档视觉统一**：
+  - 将 [overlay.css](sidecars/panel/src/styles/overlay.css) 中最后 4 处固定像素字号统一替换为 `var(--fs-md)` / `var(--fs-xs)` 字体缩放变量（顶栏/输入框宿主仍保持紧凑防溢出，浮窗缩放态同步放大）。
+  - 全面刷新 README 中的 4 张界面预览截图（悬停预览、输入框实时浮窗、用量统计浮窗与右侧辅助栏视图）至新版液态玻璃与全列居中表格风格。
+- 将 `agy-monitor.zip` 解压至 `~/.gemini/config/plugins/` 以得到 `agy-monitor/` 目录，或在应用内更新，然后重启宿主。构建、自动化测试（302 项）和发布包打包均已通过。
+
+### What's Changed
+
+- **One-Time Liquid Glass Adoption for Existing Users**:
+  - Introduced a monotonic `settingsSchemaVersion: 2` schema marker: `loadSettings()` applies a strictly read-only one-time upgrade to the redesigned **Liquid Glass (`liquid_glass`)** theme for legacy configs lacking `settingsSchemaVersion >= 2`, while any subsequent save (including switching back to Classic) persists the version marker via a unified `saveSettingsObject` helper so user choices are permanently preserved alongside forward-compatible retention of unknown future-schema keys.
+- **Sortable & Keyboard-Accessible Consumption Model Table**:
+  - Added 3-state column sorting (`desc → asc → reset`, sinking missing/unpriced values to the bottom) across all 8 columns of the Consumption view model breakdown table (`.cons-models-table`), using native `<button>` sort triggers with `aria-sort`, `:focus-visible` outlines, and locale-safe header updates.
+- **Scalable Overlay Font Tokens & Refreshed Screenshots**:
+  - Replaced the remaining 4 hardcoded pixel font sizes in `overlay.css` with scalable `var(--fs-md)` / `var(--fs-xs)` tokens while preserving compact titlebar/composer chrome.
+  - Refreshed the remaining 4 README preview screenshots (`capsule-hover.png`, `popover-live.png`, `popover-analytics.png`, `sidebar-live.png`) to match the Liquid Glass theme and centered table layout.
+- Extract `agy-monitor.zip` into `~/.gemini/config/plugins/` to create the `agy-monitor/` directory, or update in the app, then restart the host. The build, automated tests (302 passing), and release packaging passed.
+
+[Full Changelog](https://github.com/infinitex233/AGY-Monitor/compare/v1.3.0...v1.3.1)
+
 ## [1.3.0] - 2026-12
 
 ### 更新内容

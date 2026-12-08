@@ -1024,6 +1024,14 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
   border-bottom-color: var(--lg-divider);
 }
 
+[data-ui-theme="liquid-glass"] .cons-models-table thead th.is-sortable:hover {
+  color: var(--lg-ink-1);
+}
+
+[data-ui-theme="liquid-glass"] .cons-models-table thead th.is-sorted {
+  color: var(--lg-accent);
+}
+
 [data-ui-theme="liquid-glass"] .cons-models-table tbody td {
   color: var(--lg-ink-2);
   border-bottom-color: var(--lg-divider);
