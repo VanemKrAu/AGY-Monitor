@@ -556,6 +556,40 @@ export function readElementAxisScale(el, axis = 'x', fallbackEl = null, knownRec
 }
 
 /**
+ * Reads an element's accumulated CSS `zoom` factor without being skewed by
+ * transient `transform: scale(...)` animations; falls back to `1` in mock DOMs.
+ */
+export function readElementCssZoom(el) {
+  if (!el) return 1;
+  const nativeZoom = Number(el.currentCSSZoom);
+  if (Number.isFinite(nativeZoom) && nativeZoom > 0.1 && nativeZoom < 10) {
+    return nativeZoom;
+  }
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    let acc = 1;
+    let cur = el;
+    let depth = 0;
+    while (cur && depth < 16) {
+      try {
+        const raw = window.getComputedStyle(cur)?.zoom;
+        const parsed = Number.parseFloat(raw);
+        if (Number.isFinite(parsed) && parsed > 0.1 && parsed < 10) {
+          acc *= parsed;
+        }
+      } catch {
+        // Ignore mock DOM style lookup errors.
+      }
+      cur = cur.parentElement || (cur.parentNode?.nodeType === 1 ? cur.parentNode : null);
+      depth += 1;
+    }
+    if (Number.isFinite(acc) && acc > 0.1 && acc < 10) {
+      return acc;
+    }
+  }
+  return 1;
+}
+
+/**
  * Attach cursor-tracking specular sheen coordinates (`--lg-mx`, `--lg-my`) onto
  * Liquid Glass cards inside `rootEl`. Active only when `data-ui-theme="liquid-glass"`.
  *

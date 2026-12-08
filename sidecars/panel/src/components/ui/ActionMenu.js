@@ -90,7 +90,7 @@ export const ActionMenu = defineComponent({
     }
 
     let disposeReposition = null;
-    function positionMenu() {
+    function positionMenu({ closeIfOutOfBounds = false } = {}) {
       if (!isOpen) return;
       positionAnchoredPopup(rootEl, triggerBtn, menuEl, {
         margin: 6,
@@ -98,15 +98,20 @@ export const ActionMenu = defineComponent({
         maxHeight: 240,
         minFlipSpace: 140,
         preferredAlign: align,
+        onOutOfBounds: closeIfOutOfBounds ? close : null,
       });
     }
 
     function setRepositionListeners(active) {
       if (active) {
         if (disposeReposition) return;
-        disposeReposition = bindAnchoredPopupPositioning(rootEl, positionMenu, {
-          ignoreScrollTargets: [menuEl],
-        });
+        disposeReposition = bindAnchoredPopupPositioning(
+          rootEl,
+          () => positionMenu({ closeIfOutOfBounds: true }),
+          {
+            ignoreScrollTargets: [menuEl],
+          }
+        );
       } else if (disposeReposition) {
         disposeReposition();
         disposeReposition = null;

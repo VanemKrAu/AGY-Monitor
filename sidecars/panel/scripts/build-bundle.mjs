@@ -617,7 +617,6 @@ export function buildBundle(panelDir = PANEL_DIR) {
     'src/components/ui/CustomDateTimePicker.js',
     'src/components/ui/CustomScrollbar.js',
     'src/components/ui/SegmentedControl.js',
-    'src/components/ui/ToggleSwitch.js',
     'src/components/ui/ContextSegmentMeter.js',
     'src/components/ui/FourSegmentBar.js',
     'src/components/ui/ConsumptionTooltipContent.js',

@@ -50,7 +50,7 @@
 .data-table th,
 .data-table td {
   padding: calc(8px * var(--ui-font-scale, 1)) calc(8px * var(--ui-font-scale, 1));
-  text-align: left;
+  text-align: center;
   font-size: var(--fs-base-sm);
   border-bottom: 1px solid var(--border-hairline);
   white-space: nowrap;
@@ -71,18 +71,20 @@
 
 .data-table th.is-right,
 .data-table td.is-right {
-  text-align: right;
+  text-align: center;
 }
 
 .data-table th:first-child,
 .data-table td:first-child {
-  padding-left: 2px;
+  padding-left: calc(8px * var(--ui-font-scale, 1));
+  padding-right: calc(8px * var(--ui-font-scale, 1));
 }
 
 .data-table th:last-child,
 .data-table td:last-child {
-  text-align: right;
-  padding-right: 4px;
+  text-align: center;
+  padding-left: calc(8px * var(--ui-font-scale, 1));
+  padding-right: calc(8px * var(--ui-font-scale, 1));
 }
 
 .data-table th {
@@ -112,42 +114,41 @@
 .step-th-inner {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 2px;
   vertical-align: middle;
 }
 
 .data-table th:last-child .step-th-inner,
 .data-table th.is-right .step-th-inner {
-  justify-content: flex-end;
+  justify-content: center;
 }
 
 .steps-data-table th[data-col="step"],
 .steps-data-table td[data-col="step"] {
   width: 1%;
-  padding-right: calc(24px * var(--ui-font-scale, 1));
+  padding-left: calc(8px * var(--ui-font-scale, 1));
+  padding-right: calc(8px * var(--ui-font-scale, 1));
 }
 
 .steps-data-table th[data-col="time"],
 .steps-data-table td[data-col="time"] {
   width: 1%;
-  padding-right: calc(20px * var(--ui-font-scale, 1));
+  padding-left: calc(8px * var(--ui-font-scale, 1));
+  padding-right: calc(8px * var(--ui-font-scale, 1));
 }
 
 .steps-data-table th[data-col="model"],
 .steps-data-table td[data-col="model"] {
-  padding-right: calc(16px * var(--ui-font-scale, 1));
+  padding-left: calc(8px * var(--ui-font-scale, 1));
+  padding-right: calc(8px * var(--ui-font-scale, 1));
 }
 
 .steps-data-table th.is-right,
 .steps-data-table td.is-right {
   width: 14%;
-  padding-left: calc(16px * var(--ui-font-scale, 1));
+  padding-left: calc(8px * var(--ui-font-scale, 1));
   padding-right: calc(8px * var(--ui-font-scale, 1));
-}
-
-.steps-data-table th.is-right:last-child,
-.steps-data-table td.is-right:last-child {
-  padding-right: 4px;
 }
 
 .step-sort-icon {
@@ -296,6 +297,7 @@
 .steps-data-table.has-turn-rail th:first-child,
 .steps-data-table.has-turn-rail td:first-child {
   padding-left: 17px;
+  padding-right: 17px;
 }
 
 .steps-data-table td:first-child {

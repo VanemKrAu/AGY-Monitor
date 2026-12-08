@@ -214,65 +214,11 @@ export function speedReasonText(reason) {
   return label ? t(label) : '';
 }
 
-const ANOMALY_KIND_ORDER = Object.freeze([
-  'rate_limit',
-  'timeout',
-  'capacity',
-  'disconnect',
-  'upstream',
-  'model_output',
-  'safety',
-  'auth_or_model',
-  'error',
-]);
-
 export function formatAnomalyKindLabel(kind) {
   const k = String(kind || 'error');
   const key = `steps.anomalyKind.${k}`;
   const text = t(key);
   return text === key ? t('steps.anomalyKind.error') : text;
-}
-
-export function formatAnomalyTagText(primaryKind, count = 1) {
-  const n = Math.max(1, Math.floor(Number(count) || 1));
-  const k = String(primaryKind || 'error');
-  if (k === 'capacity' && n === 1) return t('steps.anomalyTag.capacitySingle');
-  if (k === 'upstream' && n === 1) return t('steps.anomalyTag.upstreamSingle');
-  const key = `steps.anomalyTag.${k}`;
-  const formatted = t(key, { n });
-  return formatted === key ? t('steps.anomalyTag.error', { n }) : formatted;
-}
-
-export function resolveModelAnomalySummary(m) {
-  const count = Math.max(0, Number(m?.anomalyCount || 0));
-  const steps = Math.max(0, Number(m?.anomalySteps || 0));
-  if (count <= 0 && steps <= 0) return null;
-  const byKind = m?.anomalyByKind && typeof m.anomalyByKind === 'object' ? m.anomalyByKind : {};
-  const entries = Object.entries(byKind)
-    .map(([k, v]) => [k, Math.max(0, Number(v || 0))])
-    .filter(([, v]) => v > 0)
-    .sort((a, b) => {
-      if (b[1] !== a[1]) return b[1] - a[1];
-      const pa = ANOMALY_KIND_ORDER.indexOf(a[0]);
-      const pb = ANOMALY_KIND_ORDER.indexOf(b[0]);
-      return (pa < 0 ? 99 : pa) - (pb < 0 ? 99 : pb);
-    });
-  const totalCount = count || entries.reduce((sum, [, v]) => sum + v, 0) || steps;
-  const primaryKind = entries.length === 1 ? entries[0][0] : entries.length > 1 ? 'mixed' : 'error';
-  const severity =
-    Number(m?.anomalyDangerCount || 0) > 0 ||
-    entries.some(([k]) => k === 'rate_limit' || k === 'auth_or_model')
-      ? 'danger'
-      : 'warn';
-  return {
-    count: totalCount,
-    steps: steps || totalCount,
-    totalDelaySec: Math.max(0, Number(m?.anomalyTotalDelaySec || 0)),
-    primaryKind,
-    severity,
-    entries,
-    tagText: formatAnomalyTagText(primaryKind, totalCount),
-  };
 }
 
 export function buildStepAnomalyDiagnostic(st) {

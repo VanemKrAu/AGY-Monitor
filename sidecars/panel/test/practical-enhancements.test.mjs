@@ -1019,9 +1019,7 @@ test('Feature 9: workspace/project cost aggregation (full + fast paths) and Proj
   assert.equal(view.el.querySelector('.cons-ranking-panel'), null);
 });
 
-test('Feature 10: step timing waterfall math and streamlined StepsDetailView without filter toolbar', async (t) => {
-  const { computeStepTimingWaterfall } = await import('../src/core/stepInspector.js');
-
+test('Feature 10: streamlined StepsDetailView without filter toolbar', async (t) => {
   const steps = [
     {
       stepIndex: 4,
@@ -1079,12 +1077,6 @@ test('Feature 10: step timing waterfall math and streamlined StepsDetailView wit
       turnPrompt: 'Polish quota widget styling',
     },
   ];
-
-  const wf = computeStepTimingWaterfall(steps[0]);
-  assert.equal(wf.totalSec, 38);
-  assert.equal(wf.ttftSec, 32.4);
-  assert.equal(wf.streamSec, 4.6);
-  assert.equal(wf.otherSec, 1);
 
   const prevDoc = globalThis.document;
   const prevWin = globalThis.window;
@@ -1845,11 +1837,10 @@ test('Feature 14: compact vertical ActionMenu replaces export bars, backend expo
   assert.equal(await revealExportedFile('/remote/Downloads/leak.json'), false);
 });
 
-test('P0 regression: V4 display-projected steps open inspector, preserve waterfall/diagnostics/XLSX duration, match anomaly events, compute harmonic speed, and clean up UI observers/i18n', async (t) => {
+test('P0 regression: V4 display-projected steps preserve diagnostics/XLSX duration, match anomaly events, compute harmonic speed, and clean up UI observers/i18n', async (t) => {
   const { extractModelSteps, MEASUREMENT_VERSION, summarizeSpeed } = await import('../trajectory-metrics.mjs');
   const {
     getStepSelectionKey,
-    computeStepTimingWaterfall,
   } = await import('../src/core/stepInspector.js');
   const {
     buildStepTimingDiagnostic,
@@ -1980,13 +1971,7 @@ test('P0 regression: V4 display-projected steps open inspector, preserve waterfa
     turnPrompt: extracted.turnPrompt,
   };
 
-  // B-02 & B-03: Waterfall, XLSX H2 duration cell, and timing diagnostic parity
-  const wf = computeStepTimingWaterfall(projectedLikeStep);
-  assert.equal(wf.totalSec, 10.05);
-  assert.equal(wf.ttftSec, 8.32);
-  assert.equal(wf.streamSec, 1.73);
-  assert.equal(wf.thinkingSec, 8.64);
-
+  // B-02 & B-03: XLSX H2 duration cell and timing diagnostic parity
   const xlsxXml = parseZipEntries(buildStepsXlsx([projectedLikeStep], { locale: 'en-US' })).get(
     'xl/worksheets/sheet1.xml'
   );
@@ -2420,7 +2405,7 @@ test('P1 regression: O(1) lowercase cache index, SQLite live-tail/parent helpers
   trendChart.destroy();
 });
 
-test('P2 regressions: bundler regex-after-paren lexer, shared URI/prompt/atomic primitives, zero-ResizeObserver ToggleSwitch, and SearchInput', async (t) => {
+test('P2 regressions: bundler regex-after-paren lexer, shared URI/prompt/atomic primitives, and SearchInput', async (t) => {
   const [{ stripModuleSyntax }, { decodeWorkspaceFileUriToPath, parseWorkspaceUrisColumn }, { extractShortPromptTitle }, { writeJsonAtomicSync }] =
     await Promise.all([
       import('../scripts/build-bundle.mjs'),
@@ -2473,48 +2458,18 @@ test('P2 regressions: bundler regex-after-paren lexer, shared URI/prompt/atomic 
   });
   assert.deepEqual(fsCalls, ['mkdir', 'write:tmp', 'rename']);
 
-  // 3. ToggleSwitch creates 0 ResizeObservers & SearchInput wires clear/input cleanly
+  // 3. SearchInput wires clear/input cleanly
   const prevDoc = globalThis.document;
   const prevWin = globalThis.window;
-  const prevRO = globalThis.ResizeObserver;
   const { document } = createMockDom();
-  let roCreated = 0;
   globalThis.document = document;
   globalThis.window = { document, addEventListener() {}, removeEventListener() {} };
-  globalThis.ResizeObserver = class {
-    constructor() {
-      roCreated += 1;
-    }
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  };
   t.after(() => {
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
-    globalThis.ResizeObserver = prevRO;
   });
 
-  const [{ ToggleSwitch }, { createSearchInput }] =
-    await Promise.all([
-      import('../src/components/ui/ToggleSwitch.js'),
-      import('../src/components/ui/SearchInput.js'),
-    ]);
-
-  let toggledVal = 'off';
-  const sw = ToggleSwitch({
-    preset: 'enable',
-    modelValue: 'off',
-    onUpdateModelValue: (v) => {
-      toggledVal = v;
-    },
-  });
-  assert.equal(roCreated, 0, 'ToggleSwitch must not allocate any ResizeObserver');
-  assert.equal(sw.el.style.getPropertyValue('--seg-active-idx'), '1');
-  sw.el.querySelectorAll('.seg-btn')[0].dispatchEvent({ type: 'click', stopPropagation() {} });
-  assert.equal(toggledVal, 'on');
-  assert.equal(sw.el.style.getPropertyValue('--seg-active-idx'), '0');
-  sw.destroy();
+  const { createSearchInput } = await import('../src/components/ui/SearchInput.js');
 
   let latestQuery = '';
   const sBox = createSearchInput({

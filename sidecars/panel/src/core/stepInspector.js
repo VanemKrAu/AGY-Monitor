@@ -1,5 +1,5 @@
 /**
- * @fileoverview 单步稳定键、耗时瀑布计算与剪贴板工具 (`stepInspector.js`)。
+ * @fileoverview 单步稳定键与剪贴板反馈工具 (`stepInspector.js`)。
  * 保持零 DOM 耦合，供 `StepTableWidget` / `BridgeStatusNotice` / `fileExportClient` 及单元测试复用。
  */
 
@@ -15,56 +15,6 @@ export function getStepSelectionKey(st, fallbackCascadeId = '') {
   const agentKey =
     st.agentCascadeId || st.agentId || st.cascadeId || fallbackCascadeId || 'conv';
   return `${agentKey}-${st.stepIndex}`;
-}
-
-/**
- * 计算单步耗时瀑布分段比例（TTFT 首字等待 / 流式输出 / 工具及尾部阶段）。
- *
- * @param {object|null|undefined} st
- * @returns {{ totalSec: number, ttftSec: number, streamSec: number, otherSec: number, thinkingSec: number, ttftPct: number, streamPct: number, otherPct: number }|null}
- */
-export function computeStepTimingWaterfall(st) {
-  if (!st || typeof st !== 'object') return null;
-  const rawTtft = st.ttftSec ?? st.nativeTtftSec;
-  const ttft =
-    rawTtft != null && Number.isFinite(Number(rawTtft)) && Number(rawTtft) >= 0
-      ? Number(rawTtft)
-      : 0;
-  const rawStream = st.nativeStreamSec ?? st.streamDurationSec;
-  const stream =
-    rawStream != null && Number.isFinite(Number(rawStream)) && Number(rawStream) >= 0
-      ? Number(rawStream)
-      : 0;
-  const thinking =
-    st.thinkingDurationSec != null &&
-    Number.isFinite(Number(st.thinkingDurationSec)) &&
-    Number(st.thinkingDurationSec) >= 0
-      ? Number(st.thinkingDurationSec)
-      : 0;
-  const rawDur = st.totalDurationSec ?? st.durationSec;
-  const rawTotal =
-    rawDur != null && Number.isFinite(Number(rawDur)) && Number(rawDur) > 0
-      ? Number(rawDur)
-      : ttft + stream;
-  const totalSec = Math.max(rawTotal, ttft + stream);
-  if (!(totalSec > 0)) return null;
-
-  const effStream = Math.min(stream, Math.max(0, totalSec - ttft));
-  const otherSec = Math.max(0, +(totalSec - ttft - effStream).toFixed(3));
-  const ttftPct = +((ttft / totalSec) * 100).toFixed(2);
-  const streamPct = +((effStream / totalSec) * 100).toFixed(2);
-  const otherPct = Math.max(0, +(100 - ttftPct - streamPct).toFixed(2));
-
-  return {
-    totalSec: +totalSec.toFixed(3),
-    ttftSec: +ttft.toFixed(3),
-    streamSec: +effStream.toFixed(3),
-    otherSec,
-    thinkingSec: +thinking.toFixed(3),
-    ttftPct,
-    streamPct,
-    otherPct,
-  };
 }
 
 /**

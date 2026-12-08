@@ -21,6 +21,8 @@ import {
   PANEL_SCALE_FACTORS,
   applyAppearanceToRoot,
   normalizeClientFontScale,
+  readElementAxisScale,
+  readElementCssZoom,
   resolveSettingsModernUi,
   resolveSettingsUiTheme,
 } from '../../core/appearance.js';
@@ -86,6 +88,151 @@ const FLOATING_CARD_WIDTH = 522;
 const POPOVER_BASE_WIDTH = 540;
 const POPOVER_MAX_AUTO_WIDTH = 960;
 const MULTI_PANEL_WIDTH = 464;
+
+function scaleRectToLocal(rect, zoom) {
+  if (!rect || zoom === 1) return rect;
+  return {
+    left: Number(rect.left || 0) / zoom,
+    right: Number(rect.right || 0) / zoom,
+    top: Number(rect.top || 0) / zoom,
+    bottom: Number(rect.bottom || 0) / zoom,
+    width: Number(rect.width || 0) / zoom,
+    height: Number(rect.height || 0) / zoom,
+  };
+}
+
+/**
+ * Parses `el`'s own computed CSS `transform` (excluding ancestor transforms)
+ * and returns `{ scaleX, scaleY }` when it is a pure axis-aligned scale
+ * (such as `.wm-capsule-btn:active { transform: scale(0.965) }`), or `null`
+ * when no non-identity own scale is active.
+ */
+function readOwnTransformScale(el) {
+  if (!el) return null;
+  const view = el.ownerDocument?.defaultView || (typeof window !== 'undefined' ? window : null);
+  const getStyle =
+    typeof view?.getComputedStyle === 'function'
+      ? view.getComputedStyle.bind(view)
+      : typeof globalThis.getComputedStyle === 'function'
+        ? globalThis.getComputedStyle.bind(globalThis)
+        : null;
+  if (!getStyle) return null;
+  let transform = '';
+  try {
+    transform = String(getStyle(el)?.transform || '').trim();
+  } catch {
+    return null;
+  }
+  if (!transform || transform === 'none') return null;
+  const m2d = transform.match(/^matrix\(\s*([^)]+)\)$/);
+  if (m2d) {
+    const parts = m2d[1].split(',').map((s) => Number.parseFloat(s.trim()));
+    if (parts.length === 6 && parts.every(Number.isFinite)) {
+      const [a, b, c, d] = parts;
+      if (Math.abs(b) > 1e-4 || Math.abs(c) > 1e-4) return null;
+      const scaleX = Math.abs(a);
+      const scaleY = Math.abs(d);
+      if (scaleX > 0.1 && scaleY > 0.1 && (Math.abs(scaleX - 1) > 0.001 || Math.abs(scaleY - 1) > 0.001)) {
+        return { scaleX, scaleY };
+      }
+    }
+    return null;
+  }
+  const m3d = transform.match(/^matrix3d\(\s*([^)]+)\)$/);
+  if (m3d) {
+    const parts = m3d[1].split(',').map((s) => Number.parseFloat(s.trim()));
+    if (parts.length === 16 && parts.every(Number.isFinite)) {
+      const [m11, m12, m13, , m21, m22, m23] = parts;
+      if (Math.abs(m12) > 1e-4 || Math.abs(m13) > 1e-4 || Math.abs(m21) > 1e-4 || Math.abs(m23) > 1e-4) {
+        return null;
+      }
+      const scaleX = Math.abs(m11);
+      const scaleY = Math.abs(m22);
+      if (scaleX > 0.1 && scaleY > 0.1 && (Math.abs(scaleX - 1) > 0.001 || Math.abs(scaleY - 1) > 0.001)) {
+        return { scaleX, scaleY };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Compensates ONLY for `el`'s own transient center-origin `transform: scale(...)`
+ * press transitions (e.g. `.wm-capsule-btn:active { transform: scale(0.965) }`)
+ * while preserving any ancestor `transform: scale(...)` or CSS `zoom`, so
+ * anchored popovers align to the button's true resting edges on click.
+ */
+export function readUntransformedAnchorRect(el, rawRect = null) {
+  const rect = rawRect || el?.getBoundingClientRect?.();
+  if (!rect) return null;
+  if (!(rect.width > 0 && rect.height > 0)) {
+    return rect;
+  }
+  const ownScale = readOwnTransformScale(el);
+  if (!ownScale) return rect;
+  const fullW = Number(rect.width) / ownScale.scaleX;
+  const fullH = Number(rect.height) / ownScale.scaleY;
+  if (!(fullW > 0 && fullH > 0)) return rect;
+  const cx = (Number(rect.left || 0) + Number(rect.right || 0)) / 2;
+  const cy = (Number(rect.top || 0) + Number(rect.bottom || 0)) / 2;
+  return {
+    left: cx - fullW / 2,
+    right: cx + fullW / 2,
+    top: cy - fullH / 2,
+    bottom: cy + fullH / 2,
+    width: fullW,
+    height: fullH,
+  };
+}
+
+/**
+ * Measures the intrinsic unscaled `max-content` width of a step table without
+ * letting virtual-table column locks (`is-cols-locked`, inline `th.style.width`,
+ * `table.style.minWidth`) or CSS `zoom`/`transform` scaling feed back into
+ * auto-width popover sizing.
+ */
+export function measureNaturalStepTableWidth(tableEl, pane = null, popoverEl = null) {
+  if (!tableEl) return 0;
+  const scaleX = readElementAxisScale(popoverEl || pane || tableEl, 'x', pane || tableEl);
+  if (!tableEl.style) {
+    return Math.ceil(Number(tableEl.scrollWidth || tableEl.offsetWidth || 0));
+  }
+  const wasColsLocked = Boolean(tableEl.classList?.contains?.('is-cols-locked'));
+  const prevW = tableEl.style.width || '';
+  const prevMinW = tableEl.style.minWidth || '';
+  const prevTableLayout = tableEl.style.tableLayout || '';
+  const thNodes =
+    typeof tableEl.querySelectorAll === 'function' ? tableEl.querySelectorAll('thead th') : [];
+  const savedThWidths = [];
+  for (const th of thNodes) {
+    if (th?.style) {
+      savedThWidths.push([th, th.style.width || '']);
+      th.style.width = '';
+    }
+  }
+  try {
+    if (wasColsLocked) {
+      tableEl.classList.remove('is-cols-locked');
+    }
+    tableEl.style.tableLayout = 'auto';
+    tableEl.style.minWidth = '';
+    tableEl.style.width = 'max-content';
+    const rawRectW = Number(tableEl.getBoundingClientRect?.().width || 0);
+    const unscaledRectW = rawRectW > 0 ? rawRectW / scaleX : 0;
+    const rawLayoutW = unscaledRectW || Number(tableEl.scrollWidth || tableEl.offsetWidth || 0);
+    return rawLayoutW > 0 ? Math.ceil(rawLayoutW) : 0;
+  } finally {
+    tableEl.style.width = prevW;
+    tableEl.style.minWidth = prevMinW;
+    tableEl.style.tableLayout = prevTableLayout;
+    for (const [th, prevThW] of savedThWidths) {
+      th.style.width = prevThW;
+    }
+    if (wasColsLocked) {
+      tableEl.classList.add('is-cols-locked');
+    }
+  }
+}
 const LEGACY_TOPBAR_SLOTS_SIG = 'tps,ttft,context';
 const REALTIME_TOPBAR_SLOTS = Object.freeze(['tps', 'ttft', 'cache_hit', 'context']);
 const FLOATING_SUMMARY_SLOTS = Object.freeze(['tps', 'context']);
@@ -670,6 +817,19 @@ export function mountWindowOverlay() {
     patchClasses(popoverEl, { 'is-above': false, 'is-instant': false });
   }
 
+  function getPortalZoom() {
+    return readElementCssZoom(portalHost);
+  }
+
+  function getPortalViewport() {
+    const zoom = getPortalZoom();
+    return {
+      zoom,
+      width: Math.max(1, Math.floor((Number(window.innerWidth) || 1280) / zoom)),
+      height: Math.max(1, Math.floor((Number(window.innerHeight) || 800) / zoom)),
+    };
+  }
+
   function syncFloatingMode(active) {
     if (active === Boolean(floating)) return;
     if (!active) {
@@ -746,9 +906,16 @@ export function mountWindowOverlay() {
       bar,
       pill,
       handles,
-      getViewport: () => ({ width: window.innerWidth || 1280, height: window.innerHeight || 800 }),
-      getSidebarRight: getLeftSidebarRightEdge,
+      getViewport: () => {
+        const vp = getPortalViewport();
+        return { width: vp.width, height: vp.height };
+      },
+      getSidebarRight: (localVw) => {
+        const zoom = getPortalZoom();
+        return Math.ceil(getLeftSidebarRightEdge(Math.round(localVw * zoom)) / zoom);
+      },
       getScale: getFloatingScale,
+      getPointerScale: getPortalZoom,
       onLayout({ x, y, width, height, collapsed, locked }, refreshContent) {
         const target = collapsed ? pill : popoverEl;
         target.style.left = `${x}px`;
@@ -1095,14 +1262,17 @@ export function mountWindowOverlay() {
       return;
     }
     try {
-      const vw = Number(window.innerWidth || 1280);
+      const zoom = readElementCssZoom(capsuleHost);
+      const rawVw = Number(window.innerWidth || 1280);
+      const vw = Math.max(120, Math.floor(rawVw / zoom));
       const minRight = isMac() ? 12 : 144;
       let rightOffset = minRight;
       const anchor = findNativeTopRightAnchor();
       if (anchor?.getBoundingClientRect) {
         const r = anchor.getBoundingClientRect();
-        if (r.width > 0 && r.left > 0 && r.left < vw) {
-          rightOffset = Math.max(minRight, Math.ceil(vw - r.left + 6));
+        const localLeft = Number(r.left || 0) / zoom;
+        if (r.width > 0 && localLeft > 0 && localLeft < vw) {
+          rightOffset = Math.max(minRight, Math.ceil(vw - localLeft + 6));
         }
       }
       capsuleHost.style.top = '7px';
@@ -1279,18 +1449,19 @@ export function mountWindowOverlay() {
       vh,
       minLeft,
       isDockComposer,
+      portalZoom = 1,
     }
   ) {
     const availW = Math.max(120, Math.min(vw - 24, vw - minLeft - 12));
     panelEl.style.maxWidth = `${availW}px`;
     const rawW =
       Number(panelEl.offsetWidth) ||
-      Number(panelEl.getBoundingClientRect?.().width) ||
+      Number(panelEl.getBoundingClientRect?.().width || 0) / portalZoom ||
       defaultWidth;
     const panelW = Math.min(rawW, availW);
     const panelH =
       Number(panelEl.offsetHeight) ||
-      Number(panelEl.getBoundingClientRect?.().height) ||
+      Number(panelEl.getBoundingClientRect?.().height || 0) / portalZoom ||
       fallbackHeight;
     const spaceBelow = vh - anchorRect.bottom - 12;
     const spaceAbove = anchorRect.top - 16;
@@ -1328,11 +1499,16 @@ export function mountWindowOverlay() {
   function positionFloatingElements() {
     if (disposed || floating || !capsuleBtn.getBoundingClientRect) return;
     try {
-      const bRect = capsuleBtn.getBoundingClientRect();
-      if (bRect.width === 0 && bRect.height === 0) return;
-      const vw = Number(window.innerWidth || 1280);
-      const vh = Number(window.innerHeight || 800);
-      const navRight = getLeftSidebarRightEdge(vw);
+      const measuredBRect = capsuleBtn.getBoundingClientRect();
+      if (measuredBRect.width === 0 && measuredBRect.height === 0) return;
+      const rawBRect = readUntransformedAnchorRect(capsuleBtn, measuredBRect);
+      const portalZoom = getPortalZoom();
+      const rawVw = Number(window.innerWidth || 1280);
+      const rawVh = Number(window.innerHeight || 800);
+      const vw = Math.max(120, Math.floor(rawVw / portalZoom));
+      const vh = Math.max(120, Math.floor(rawVh / portalZoom));
+      const bRect = scaleRectToLocal(rawBRect, portalZoom);
+      const navRight = Math.ceil(getLeftSidebarRightEdge(rawVw) / portalZoom);
       const minLeft = navRight > 0 ? Math.max(12, navRight + 12) : 12;
       const curSettings = telemetryStore.getState().telemetry?.settings;
       const panelScale =
@@ -1348,7 +1524,9 @@ export function mountWindowOverlay() {
       const isDockComposer = capsuleHost.getAttribute('data-dock') === 'composer';
 
       if (multiOpen) {
-        const mRect = multiBtn.getBoundingClientRect?.() || bRect;
+        const rawMRect =
+          readUntransformedAnchorRect(multiBtn, multiBtn.getBoundingClientRect?.()) || rawBRect;
+        const mRect = scaleRectToLocal(rawMRect, portalZoom);
         const anchorRect = mRect.width > 0 || mRect.height > 0 ? mRect : bRect;
         applyAnchoredOverlayLayout(multiPanelEl, {
           anchorRect,
@@ -1359,13 +1537,18 @@ export function mountWindowOverlay() {
           vh,
           minLeft,
           isDockComposer,
+          portalZoom,
         });
       }
 
-      const rightAnchorEdge =
+      const rawUpdateRect =
         !topbarUpdateBtn.hasAttribute('hidden') && topbarUpdateBtn.getBoundingClientRect
-          ? Math.max(bRect.right, topbarUpdateBtn.getBoundingClientRect().right || 0)
-          : bRect.right;
+          ? readUntransformedAnchorRect(topbarUpdateBtn, topbarUpdateBtn.getBoundingClientRect())
+          : null;
+      const rawRightAnchorEdge = rawUpdateRect
+        ? Math.max(rawBRect.right, rawUpdateRect.right || 0)
+        : rawBRect.right;
+      const rightAnchorEdge = rawRightAnchorEdge / portalZoom;
 
       if (popoverOpen) {
         const maxPopCardW = Math.max(120, Math.min(vw - 24, vw - minLeft - 12));
@@ -1392,27 +1575,13 @@ export function mountWindowOverlay() {
             const tableEl = pane.querySelector?.('.steps-data-table') || pane.firstElementChild;
             if (!tableEl) continue;
             const paneClientW = Number(pane.clientWidth || 0);
+            const popScaleX = readElementAxisScale(popoverEl, 'x', pane);
             const curPopW = Number(
               popoverEl.offsetWidth ||
-                popoverEl.getBoundingClientRect?.().width ||
+                (Number(popoverEl.getBoundingClientRect?.().width || 0) / popScaleX) ||
                 POPOVER_BASE_WIDTH
             );
-            let naturalTableW = 0;
-            if (tableEl.style) {
-              const prevW = tableEl.style.width || '';
-              tableEl.style.width = 'max-content';
-              naturalTableW = Math.ceil(
-                Number(
-                  tableEl.getBoundingClientRect?.().width ||
-                    tableEl.scrollWidth ||
-                    tableEl.offsetWidth ||
-                    0
-                )
-              );
-              tableEl.style.width = prevW;
-            } else {
-              naturalTableW = Math.ceil(Number(tableEl.scrollWidth || tableEl.offsetWidth || 0));
-            }
+            const naturalTableW = measureNaturalStepTableWidth(tableEl, pane, popoverEl);
             if (naturalTableW > 0) {
               const chromeW =
                 paneClientW > 0 && curPopW >= paneClientW
@@ -1439,7 +1608,9 @@ export function mountWindowOverlay() {
           vh,
           minLeft,
           isDockComposer,
+          portalZoom,
         });
+        lastObservedPopoverH = Number(popoverEl.offsetHeight || 0);
       }
 
       if (tooltipOpen && !popoverOpen && !multiOpen) {
@@ -1453,6 +1624,7 @@ export function mountWindowOverlay() {
           vh,
           minLeft,
           isDockComposer,
+          portalZoom,
         });
       }
     } catch {
@@ -1490,6 +1662,35 @@ export function mountWindowOverlay() {
   }
 
   let resizeObserver = null;
+  let popoverHeightObserver = null;
+  let lastObservedPopoverH = 0;
+  let popoverRepositionRafId = 0;
+
+  if (typeof ResizeObserver === 'function') {
+    popoverHeightObserver = new ResizeObserver(() => {
+      if (disposed || floating || !popoverOpen) return;
+      if (!popoverEl.classList?.contains?.('is-above')) return;
+      const curH = Number(popoverEl.offsetHeight || 0);
+      if (!(curH > 0) || Math.abs(curH - lastObservedPopoverH) < 1) return;
+      lastObservedPopoverH = curH;
+      if (typeof requestAnimationFrame === 'function') {
+        if (popoverRepositionRafId) return;
+        popoverRepositionRafId = requestAnimationFrame(() => {
+          popoverRepositionRafId = 0;
+          if (!disposed && !floating && popoverOpen) {
+            positionFloatingElements();
+          }
+        });
+      } else {
+        positionFloatingElements();
+      }
+    });
+    try {
+      popoverHeightObserver.observe(popoverEl);
+    } catch {
+      // ignore mock DOM observer setup errors
+    }
+  }
 
   function ensureCapsuleDocked() {
     if (disposed) return false;
@@ -2391,6 +2592,10 @@ export function mountWindowOverlay() {
         cancelAnimationFrame(dockRafId);
         dockRafId = 0;
       }
+      if (popoverRepositionRafId && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(popoverRepositionRafId);
+        popoverRepositionRafId = 0;
+      }
       if (hostDomRafId) {
         const cancelRaf =
           (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function'
@@ -2408,6 +2613,9 @@ export function mountWindowOverlay() {
       uiStore.setState({ monitorVisible: false }, { sync: true });
       try {
         resizeObserver?.disconnect();
+      } catch {}
+      try {
+        popoverHeightObserver?.disconnect();
       } catch {}
       try {
         hostDomObserver?.disconnect();

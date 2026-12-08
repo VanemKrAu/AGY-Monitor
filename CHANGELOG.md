@@ -8,35 +8,37 @@ All notable changes to **AGY Monitor** are documented in this file.
 
 - **默认外观与挂载体验升级**：
   - 默认界面风格切换为 **液态玻璃（`liquid_glass`）**、默认挂载方式切换为 **输入框挂载（`composer`）**，仍可在「偏好设置」中一键切换为经典主题与双栖挂载 / 悬浮窗挂载 / 仅侧边栏。
-  - 优化液态玻璃在浅色/暗色宿主与浮窗场景下的背板对比度、防重影背景及随光标移动的边缘高光效；对齐 `StepsDetailView` 内联筛选菜单的同心圆角、无衬线等宽计数、表格与统计指标排版。
+  - 优化液态玻璃在浅色/暗色宿主与浮窗场景下的背板对比度、防重影背景及随光标移动的边缘高光效；对齐 `StepsDetailView` 内联筛选菜单的同心圆角、无衬线等宽计数与表格排版，并将明细表及用量模型表的全部列标题与单元格统一居中对齐。
 - **单层实时概览、精简明细诊断与死代码清理**：
   - 将实时概览与嵌入的「按步查看」整合为统一单层滚动容器（`LiveOverviewView` + `StepsDetailView`），并通过 `ResizeObserver` 同步虚拟表格视口高度。
-  - 明细表头集成代理范围与模型多选内联筛选；彻底移除已下线的旧版步骤搜索/异常筛选条（`showStepFilterToolbar` 与 `.steps-anomaly-filterbar`）残留逻辑与样式词条；精简自动压缩与首字/耗时拆解悬浮提示内容。
+  - 优化明细表头代理范围与模型多选内联筛选菜单的样式、滚动定位与越界自动收起；彻底移除已下线的旧版步骤搜索/异常筛选条（`showStepFilterToolbar` 与 `.steps-anomaly-filterbar`）及未使用的历史辅助组件（`ToggleSwitch`、`resolveModelAnomalySummary`、`formatAnomalyTagText`、`computeStepTimingWaterfall`）；精简自动压缩与首字/耗时拆解悬浮提示内容。
 - **悬浮窗、缩放与窄屏自适应全面加固**：
+  - 修复虚拟化步骤表（`> 80` 步）在自动宽度模式下因列宽锁定（`.is-cols-locked` / `th.style.width`）与测宽逻辑形成正反馈导致浮窗随轮询持续变宽的问题；补偿胶囊按钮按压回弹缩放过渡避免浮窗初开右跳，统一外层浮层、悬浮窗及拖拽/缩放手柄在 CSS `zoom` 下的局部坐标换算与视口防越界夹紧，并支持输入框挂载向上展开面板在内容高度变化时即时贴边重定位。
   - 修复受视口夹紧后拖动悬浮窗右侧/底边手柄时对侧边发生跳变的问题，并解除窄屏/宽侧栏下长宽比连带压缩另一轴可用空间的问题；放宽左侧栏避让阈值，避免窄桌面窗口下浮窗被过分挤压。
   - 修复悬浮顶栏与折叠胶囊摘要在大字号（`lg`/`xl`）下沿用固定像素宽度导致截断的问题，并为指标矩阵补全基于面板宽度的 `@container` 2 列断点（避免宽屏桌面下窄浮窗强行 4 列溢出）。
   - 统一 CSS `zoom` / `transform: scale` 局部坐标换算（`readElementAxisScale`）与 Shadow DOM 内嵌滚动/缩放重定位监听：覆盖下拉菜单、可翻折滚动的导出 `ActionMenu`、自适应窄列与保留滚动位置的日期时间选择器、自定义滚动条拖拽、趋势图及 `StepTrendChart` 的 `Ctrl +/-` DPR 重绘。
   - 修复虚拟化步骤表在字体缩放（含 `sm ↔ md`、`md ↔ xl`）、表头上方卡片高度变化以及 `Ctrl +/-` 缩放重校准时丢失当前可见步骤滚动位置的问题，并支持浅面板中长诊断悬浮窗独立滚轮滚动与 18px 对话导轨缩放命中。
 - **工程化与自动化验证**：
   - 补充 GitHub CI 工作流、贡献与安全规范、版本无关的 Issue 模板及浮窗/缩放专题回归测试。
-- 将 `agy-monitor.zip` 解压至 `~/.gemini/config/plugins/` 以得到 `agy-monitor/` 目录，或在应用内更新，然后重启宿主。构建、自动化测试（296 项）和发布包打包均已通过。
+- 将 `agy-monitor.zip` 解压至 `~/.gemini/config/plugins/` 以得到 `agy-monitor/` 目录，或在应用内更新，然后重启宿主。构建、自动化测试（299 项）和发布包打包均已通过。
 
 ### What's Changed
 
 - **Default Theme & Overlay Mount Refinement**:
   - Updated the default UI theme to **Liquid Glass (`liquid_glass`)** and default window mount mode to **Composer (`composer`)**, while preserving instant switching to Classic UI and Dual / Floating / Sidebar mount modes in Preferences.
-  - Tuned Liquid Glass light/dark polarity surface contrast, anti-ghosting overlay backdrops, and cursor-tracking specular edge sheen; unified concentric radii and tabular counters in the inline steps filter dropdowns.
+  - Tuned Liquid Glass light/dark polarity surface contrast, anti-ghosting overlay backdrops, and cursor-tracking specular edge sheen; unified concentric radii and tabular counters in the inline steps filter dropdowns, and centered all column headers and cells across the step details and model consumption tables.
 - **Unified Overview Scroll, Streamlined Step Diagnostics & Cleanup**:
   - Merged Live Overview and embedded Step Details into a single shared scroll viewport with `ResizeObserver`-synchronized virtualization.
-  - Added inline Agent Scope + Model multi-select filters in the steps header, removed dead remnants of the legacy step filter toolbar (`showStepFilterToolbar` / `.steps-anomaly-filterbar`), and simplified compaction & timing hover diagnostic cards.
+  - Refined inline Agent Scope + Model multi-select dropdown styling, scroll positioning, and out-of-bounds auto-closing; removed dead remnants of the legacy step filter toolbar (`showStepFilterToolbar` / `.steps-anomaly-filterbar`) and unused legacy helpers (`ToggleSwitch`, `resolveModelAnomalySummary`, `formatAnomalyTagText`, `computeStepTimingWaterfall`); simplified compaction & timing hover diagnostic cards.
 - **Floating Overlay, Viewport Clamping & Scaling Resilience**:
+  - Fixed a feedback loop where virtualized step tables (`> 80` rows) with locked column widths (`.is-cols-locked` / inline `th.style.width`) caused auto-width popovers to steadily grow wider on every telemetry poll; compensated for capsule press-scale transitions to eliminate initial open shift, unified CSS `zoom` coordinate conversion across outer anchored overlays, floating viewport bounds, and pointer drag/resize gestures, and immediately re-anchored upward-opening Composer popovers on height changes.
   - Anchored floating panel resize gestures to the rendered opposite edge when viewport-clamped, decoupled single-axis shrinking under cramped sidebars or short windows, and relaxed the left-sidebar overlap threshold for narrow desktop windows.
   - Scaled floating bar and collapsed pill summary slots via `--ui-font-scale` and added panel-width `@container` breakpoints so KPI grids cleanly switch to 2 columns inside narrow floating panels on wide displays.
   - Unified CSS `zoom` and transform-scale coordinate mapping (`readElementAxisScale`) plus Shadow-DOM scroll and `ResizeObserver` repositioning across `CustomSelect`, flip/scroll-aware `ActionMenu`, narrow responsive `CustomDateTimePicker` (preserving `scrollTop`), `CustomScrollbar`, `TrendAreaChart` / `chartMotion`, Liquid Glass sheen, and `StepTrendChart` (`devicePixelRatio` zoom redraws).
   - Preserved the visible step scroll anchor in virtualized `StepTableWidget` across font-scale changes (including `sm ↔ md` and `md ↔ xl`), sibling card height changes above the table, and `Ctrl +/-` zoom recalibration; scaled 18 px turn-rail hover hit-testing and made constrained step diagnostic tooltips independently scrollable.
 - **CI & Verification**:
   - Added GitHub CI workflow, contributor/security docs, version-agnostic issue template placeholders, and targeted scaling/overlay regression tests.
-- Extract `agy-monitor.zip` into `~/.gemini/config/plugins/` to create the `agy-monitor/` directory, or update in the app, then restart the host. The build, automated tests (296 passing), and release packaging passed.
+- Extract `agy-monitor.zip` into `~/.gemini/config/plugins/` to create the `agy-monitor/` directory, or update in the app, then restart the host. The build, automated tests (299 passing), and release packaging passed.
 
 [Full Changelog](https://github.com/infinitex233/AGY-Monitor/compare/v1.2.10...v1.3.0)
 

@@ -80,6 +80,7 @@ export function createFloatingPanelController({
   getViewport,
   getSidebarRight = () => 0,
   getScale = () => 1,
+  getPointerScale = () => 1,
   getStorage = () => window.localStorage,
   onLayout,
 }) {
@@ -127,9 +128,14 @@ export function createFloatingPanelController({
   function updateGesture(event) {
     if (!gesture || event.pointerId !== gesture.pointerId) return;
     const { start, rect, edges, initialRect } = gesture;
-    const dx = event.clientX - start.x;
-    const dy = event.clientY - start.y;
-    if (!gesture.moved && Math.hypot(dx, dy) < FLOATING_PANEL_THRESHOLD) return;
+    const rawPointerScale = Number(getPointerScale?.());
+    const pointerScale =
+      Number.isFinite(rawPointerScale) && rawPointerScale > 0.1 && rawPointerScale < 10
+        ? rawPointerScale
+        : 1;
+    const dx = (event.clientX - start.x) / pointerScale;
+    const dy = (event.clientY - start.y) / pointerScale;
+    if (!gesture.moved && Math.hypot(event.clientX - start.x, event.clientY - start.y) < FLOATING_PANEL_THRESHOLD) return;
     gesture.moved = true;
     if (gesture.target === pill) suppressPillClick = true;
 

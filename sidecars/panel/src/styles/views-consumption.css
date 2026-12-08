@@ -851,7 +851,7 @@
   font-size: var(--fs-xs);
   font-weight: 500;
   color: var(--text-muted);
-  text-align: left;
+  text-align: center;
   padding: 4px 4px 8px;
   border-bottom: 1px solid var(--border-hairline);
   white-space: nowrap;
@@ -859,13 +859,15 @@
 
 .cons-models-table thead th.col-model,
 .cons-models-table tbody td.col-model {
-  text-align: left;
-  padding-left: 2px;
+  text-align: center;
+  padding-left: 4px;
+  padding-right: 4px;
 }
 
 .cons-models-table thead th:last-child,
 .cons-models-table tbody td:last-child {
-  padding-right: 2px;
+  padding-left: 4px;
+  padding-right: 4px;
 }
 
 .cons-models-table thead th.is-num,

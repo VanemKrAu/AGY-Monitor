@@ -353,6 +353,7 @@ export function positionAnchoredPopup(
     maxHeight = 220,
     minFlipSpace = 140,
     preferredAlign = 'left',
+    onOutOfBounds = null,
   } = {}
 ) {
   if (!rootEl || !triggerEl || !popupEl || !popupEl.style) return;
@@ -370,6 +371,18 @@ export function positionAnchoredPopup(
 
   const bound = resolvePopupBoundaryRect(rootEl);
   if (!bound) return;
+
+  if (
+    triggerRect.bottom <= bound.top + 1 ||
+    triggerRect.top >= bound.bottom - 1 ||
+    triggerRect.right <= bound.left + 1 ||
+    triggerRect.left >= bound.right - 1
+  ) {
+    if (typeof onOutOfBounds === 'function') {
+      onOutOfBounds();
+      return false;
+    }
+  }
 
   const scaleX = readElementAxisScale(rootEl, 'x', triggerEl, rootRect);
   const scaleY = readElementAxisScale(rootEl, 'y', triggerEl, rootRect);
@@ -533,8 +546,11 @@ export function bindAnchoredPopupPositioning(
   const rootNode = rootEl.getRootNode?.();
   const cleanups = [];
 
+  let lastHandledEvent = null;
   const handleViewportChange = (e) => {
+    if (e && e === lastHandledEvent) return;
     if (e?.type === 'scroll' && ignoreSet.has(e.target)) return;
+    lastHandledEvent = e || null;
     onUpdate();
   };
 

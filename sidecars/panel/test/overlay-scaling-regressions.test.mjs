@@ -408,3 +408,345 @@ test('overlay and dashboard scaling fixes handle CSS zoom, transform scale, Shad
   assert.match(stylesCss, /@container agy-panel \(max-width:\s*520px\)/);
   assert.match(stylesCss, /@container agy-panel \(max-width:\s*420px\)/);
 });
+
+test('measureNaturalStepTableWidth suspends virtual-table column locks and removes CSS zoom inflation', async () => {
+  const { document } = createMockDom();
+  const { measureNaturalStepTableWidth } = await import('../src/components/layout/WindowOverlayShell.js');
+
+  const popoverEl = document.createElement('div');
+  popoverEl.className = 'wm-popover-panel';
+  popoverEl.offsetWidth = 540;
+  let cssScale = 1;
+  popoverEl.getBoundingClientRect = () => ({ width: 540 * cssScale, height: 600 * cssScale });
+
+  const pane = document.createElement('div');
+  pane.className = 'table-viewport is-step-table';
+  pane.clientWidth = 482;
+  pane.offsetWidth = 482;
+  pane.getBoundingClientRect = () => ({ width: 482 * cssScale, height: 320 * cssScale });
+
+  const tableEl = document.createElement('table');
+  tableEl.className = 'data-table steps-data-table is-cols-locked';
+  tableEl.style.width = '100%';
+  tableEl.style.minWidth = '482px';
+
+  const thead = document.createElement('thead');
+  const tr = document.createElement('tr');
+  const lockedThWidths = ['46px', '149.59px', '67.47px', '67.47px', '84px', '67.47px'];
+  const ths = lockedThWidths.map((w) => {
+    const th = document.createElement('th');
+    th.style.width = w;
+    tr.appendChild(th);
+    return th;
+  });
+  thead.appendChild(tr);
+  tableEl.appendChild(thead);
+  pane.appendChild(tableEl);
+  popoverEl.appendChild(pane);
+
+  // Simulate Chromium layout: while locked or any th has an inline pixel width or minWidth,
+  // `width: max-content` cannot shrink below the sum of locked th widths (causing +4px runaway growth).
+  const intrinsicWidth = 456;
+  tableEl.getBoundingClientRect = () => {
+    const anyLockedTh = ths.some((th) => Boolean(th.style.width));
+    const hasFixedLayout =
+      tableEl.classList.contains('is-cols-locked') && tableEl.style.tableLayout !== 'auto';
+    const minW = Number.parseFloat(tableEl.style.minWidth) || 0;
+    const lockedSum = ths.reduce((sum, th) => sum + (Number.parseFloat(th.style.width) || 0), 0);
+    const cssW =
+      hasFixedLayout || anyLockedTh
+        ? Math.max(intrinsicWidth, lockedSum, minW)
+        : Math.max(intrinsicWidth, minW);
+    return { width: cssW * cssScale, height: 240 * cssScale };
+  };
+
+  // At 1.0x scale: measures unlocked intrinsic width (456) instead of locked pane width (482), and restores all locks
+  assert.equal(measureNaturalStepTableWidth(tableEl, pane, popoverEl), intrinsicWidth);
+  assert.equal(tableEl.classList.contains('is-cols-locked'), true, 'restores is-cols-locked class');
+  assert.equal(tableEl.style.width, '100%', 'restores table width');
+  assert.equal(tableEl.style.minWidth, '482px', 'restores table minWidth');
+  assert.equal(tableEl.style.tableLayout, '', 'restores tableLayout');
+  assert.deepEqual(
+    ths.map((th) => th.style.width),
+    lockedThWidths,
+    'restores every locked th inline width'
+  );
+
+  // At 1.25x CSS zoom/scale: divides viewport rect width by scaleX so popover does not inflate by 1.25x
+  cssScale = 1.25;
+  assert.equal(measureNaturalStepTableWidth(tableEl, pane, popoverEl), intrinsicWidth);
+  assert.equal(tableEl.classList.contains('is-cols-locked'), true);
+  assert.deepEqual(
+    ths.map((th) => th.style.width),
+    lockedThWidths
+  );
+
+  // Also restores locks cleanly even if layout measurement throws
+  tableEl.getBoundingClientRect = () => {
+    throw new Error('forced measurement failure');
+  };
+  assert.throws(() => measureNaturalStepTableWidth(tableEl, pane, popoverEl), /forced measurement failure/);
+  assert.equal(tableEl.classList.contains('is-cols-locked'), true);
+  assert.equal(tableEl.style.width, '100%');
+  assert.equal(tableEl.style.minWidth, '482px');
+  assert.deepEqual(
+    ths.map((th) => th.style.width),
+    lockedThWidths
+  );
+});
+
+test('CSS zoom helpers, floating pointer scaling, and anchored popup scroll-out closing/dedup work cleanly', async (t) => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevGetComputedStyle = globalThis.getComputedStyle;
+  const prevRo = globalThis.ResizeObserver;
+
+  const { document } = createMockDom();
+  globalThis.document = document;
+  globalThis.window = {
+    innerWidth: 720,
+    innerHeight: 560,
+    getComputedStyle: (el) => ({
+      overflowX: el?.style?.overflowX || 'visible',
+      overflowY: el?.style?.overflowY || 'visible',
+      maxWidth: el?.style?.maxWidth || 'none',
+      zoom: el?.style?.zoom || '',
+      transform: el?.style?.transform || 'none',
+    }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.getComputedStyle = globalThis.window.getComputedStyle;
+  globalThis.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+  };
+  const cleanups = [];
+  t.after(() => {
+    while (cleanups.length > 0) {
+      cleanups.pop()();
+    }
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.getComputedStyle = prevGetComputedStyle;
+    globalThis.ResizeObserver = prevRo;
+  });
+
+  const { readElementCssZoom } = await import('../src/core/appearance.js');
+  const { bindAnchoredPopupPositioning } = await import('../src/core/domPatch.js');
+  const { CustomSelect } = await import('../src/components/ui/CustomSelect.js');
+  const { createFloatingPanelController } = await import('../src/components/layout/floatingPanelController.js');
+
+  // 1. readElementCssZoom prefers native currentCSSZoom and falls back to computed CSS zoom chain
+  const zoomHost = document.createElement('div');
+  zoomHost.currentCSSZoom = 1.25;
+  assert.equal(readElementCssZoom(zoomHost), 1.25);
+
+  const fallbackParent = document.createElement('div');
+  fallbackParent.style.zoom = '1.25';
+  const fallbackChild = document.createElement('div');
+  fallbackParent.appendChild(fallbackChild);
+  assert.equal(readElementCssZoom(fallbackChild), 1.25);
+
+  // 2. Floating panel drag & resize divide pointer deltas by getPointerScale (1.25x zoom)
+  const bar = document.createElement('div');
+  const pill = document.createElement('button');
+  const rightHandle = document.createElement('div');
+  let latestLayout = null;
+  const ctrl = createFloatingPanelController({
+    bar,
+    pill,
+    handles: [[rightHandle, 'right']],
+    getViewport: () => ({ width: 576, height: 448 }),
+    getPointerScale: () => 1.25,
+    getStorage: () => null,
+    onLayout: (layout) => {
+      latestLayout = layout;
+    },
+  });
+  cleanups.push(() => ctrl.dispose());
+  ctrl.reflow(true);
+  const startX = latestLayout.x;
+  const startW = latestLayout.width;
+  bar.dispatchEvent({ type: 'pointerdown', button: 0, isPrimary: true, pointerId: 1, clientX: 200, clientY: 100 });
+  bar.dispatchEvent({ type: 'pointermove', pointerId: 1, clientX: 150, clientY: 100 }); // -50 visual px = -40 local px
+  bar.dispatchEvent({ type: 'pointerup', pointerId: 1, clientX: 150, clientY: 100 });
+  assert.equal(latestLayout.x, Math.max(12, startX - 40), 'drag delta divides by 1.25x pointer scale');
+  assert.equal(latestLayout.width, startW);
+
+  // 3. bindAnchoredPopupPositioning deduplicates the same scroll Event across ShadowRoot capture & clip ancestor
+  const fakeShadowRoot = document.createElement('div');
+  const scrollClip = document.createElement('div');
+  scrollClip.style.overflowX = 'hidden';
+  scrollClip.style.overflowY = 'auto';
+  scrollClip.getBoundingClientRect = () => ({ left: 20, top: 60, right: 420, bottom: 460, width: 400, height: 400 });
+  fakeShadowRoot.appendChild(scrollClip);
+  const anchorRoot = document.createElement('div');
+  anchorRoot.getRootNode = () => fakeShadowRoot;
+  scrollClip.appendChild(anchorRoot);
+
+  let updateCalls = 0;
+  const disposeBind = bindAnchoredPopupPositioning(anchorRoot, () => {
+    updateCalls += 1;
+  });
+  const sharedScrollEvt = { type: 'scroll', target: scrollClip };
+  fakeShadowRoot.dispatchEvent(sharedScrollEvt);
+  scrollClip.dispatchEvent(sharedScrollEvt);
+  assert.equal(updateCalls, 1, 'same scroll event firing on ShadowRoot and clip ancestor triggers update once');
+  disposeBind();
+
+  // 4. CustomSelect automatically closes when scrolling moves its trigger completely outside the clip viewport
+  const sel = CustomSelect({
+    modelValue: 'a',
+    options: [
+      { value: 'a', label: 'A' },
+      { value: 'b', label: 'B' },
+    ],
+  });
+  cleanups.push(() => sel.destroy());
+  scrollClip.appendChild(sel.el);
+  let trigTop = 120;
+  sel.el.getBoundingClientRect = () => ({ left: 40, top: trigTop, right: 180, bottom: trigTop + 24, width: 140, height: 24 });
+  sel.refs.triggerBtn.getBoundingClientRect = () => ({
+    left: 40,
+    top: trigTop,
+    right: 180,
+    bottom: trigTop + 24,
+    width: 140,
+    height: 24,
+  });
+  sel.refs.menuEl.offsetWidth = 180;
+  sel.refs.menuEl.offsetHeight = 120;
+  sel.refs.menuEl.getBoundingClientRect = () => ({ left: 40, top: trigTop + 28, right: 220, bottom: trigTop + 148, width: 180, height: 120 });
+
+  sel.refs.triggerBtn.dispatchEvent({ type: 'click', stopPropagation() {} });
+  assert.equal(sel.refs.menuEl.hasAttribute('hidden'), false, 'menu opens while trigger is inside clip bounds');
+
+  // Scroll trigger completely above scrollClip top (60): bottom 58 <= 61 -> auto-closes menu
+  trigTop = 34;
+  scrollClip.dispatchEvent({ type: 'scroll', target: scrollClip });
+  assert.equal(sel.refs.menuEl.hasAttribute('hidden'), true, 'menu closes when trigger scrolls out of viewport');
+
+  // 5. readUntransformedAnchorRect removes ONLY the element's own transient press scale,
+  //    preserving ancestor `transform: scale(...)` at rest and during press
+  const { readUntransformedAnchorRect } = await import('../src/components/layout/WindowOverlayShell.js');
+  const pressedCapsule = document.createElement('button');
+  pressedCapsule.offsetWidth = 240;
+  pressedCapsule.offsetHeight = 28;
+  pressedCapsule.currentCSSZoom = 1;
+  pressedCapsule.style.transform = 'matrix(0.965, 0, 0, 0.965, 0, 0)';
+  // Pressed scale(0.965) around center (1000, 20): width shrinks by 8.4px -> right edge pulled left by 4.2px
+  const scaledRight = 1000 + (240 * 0.965) / 2;
+  const scaledLeft = 1000 - (240 * 0.965) / 2;
+  const restored = readUntransformedAnchorRect(pressedCapsule, {
+    left: scaledLeft,
+    right: scaledRight,
+    top: 20 - (28 * 0.965) / 2,
+    bottom: 20 + (28 * 0.965) / 2,
+    width: 240 * 0.965,
+    height: 28 * 0.965,
+  });
+  assert.ok(Math.abs(restored.left - 880) < 1e-6);
+  assert.ok(
+    Math.abs(restored.right - 1120) < 1e-6,
+    'reconstructs exact resting right edge so popover does not jump right after click'
+  );
+  assert.ok(Math.abs(restored.top - 6) < 1e-6);
+  assert.ok(Math.abs(restored.bottom - 34) < 1e-6);
+
+  // Under ancestor `transform: scale(0.8)`, a 240px button renders 192px wide (right=292) at rest.
+  // readUntransformedAnchorRect must preserve right=292 both at rest and during own scale(0.965) press.
+  const scaledHostCapsule = document.createElement('button');
+  scaledHostCapsule.offsetWidth = 240;
+  scaledHostCapsule.offsetHeight = 28;
+  scaledHostCapsule.style.transform = 'none';
+  const restingUnderAncestor = readUntransformedAnchorRect(scaledHostCapsule, {
+    left: 100,
+    right: 292,
+    top: 10,
+    bottom: 32.4,
+    width: 192,
+    height: 22.4,
+  });
+  assert.equal(restingUnderAncestor.right, 292, 'preserves ancestor scale at rest without inflating to 316');
+
+  scaledHostCapsule.style.transform = 'matrix(0.965, 0, 0, 0.965, 0, 0)';
+  const pressedUnderAncestor = readUntransformedAnchorRect(scaledHostCapsule, {
+    left: 196 - (192 * 0.965) / 2,
+    right: 196 + (192 * 0.965) / 2,
+    top: 21.2 - (22.4 * 0.965) / 2,
+    bottom: 21.2 + (22.4 * 0.965) / 2,
+    width: 192 * 0.965,
+    height: 22.4 * 0.965,
+  });
+  assert.ok(
+    Math.abs(pressedUnderAncestor.right - 292) < 1e-6,
+    'removes only own press scale while preserving ancestor transform scale'
+  );
+});
+
+test('step and model tables center every column header and cell with strictly symmetric horizontal padding', () => {
+  const builtStyles = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+
+  assert.match(
+    builtStyles,
+    /\.data-table th,\s*\.data-table td\s*\{[^}]*text-align:\s*center;/,
+    'default .data-table headers and cells should be centered'
+  );
+  assert.match(
+    builtStyles,
+    /\.data-table th\.is-right,\s*\.data-table td\.is-right\s*\{[^}]*text-align:\s*center;/,
+    '.is-right step columns should also be centered'
+  );
+  assert.match(
+    builtStyles,
+    /\.data-table th:last-child,\s*\.data-table td:last-child\s*\{[^}]*text-align:\s*center;/,
+    'last column header and cell (e.g. cost) should be centered'
+  );
+  assert.match(
+    builtStyles,
+    /\.step-th-inner\s*\{[^}]*justify-content:\s*center;/,
+    'sortable step header inner wrapper should center label and sort icon'
+  );
+  assert.match(
+    builtStyles,
+    /\.data-table th:last-child \.step-th-inner,\s*\.data-table th\.is-right \.step-th-inner\s*\{[^}]*justify-content:\s*center;/
+  );
+
+  // Edge columns and turn-rail first column must use strictly symmetric horizontal padding so content sits at cell center
+  assert.match(
+    builtStyles,
+    /\.data-table th:first-child,\s*\.data-table td:first-child\s*\{[^}]*padding-left:\s*calc\(8px \* var\(--ui-font-scale, 1\)\);\s*padding-right:\s*calc\(8px \* var\(--ui-font-scale, 1\)\);/
+  );
+  assert.match(
+    builtStyles,
+    /\.data-table th:last-child,\s*\.data-table td:last-child\s*\{[^}]*padding-left:\s*calc\(8px \* var\(--ui-font-scale, 1\)\);\s*padding-right:\s*calc\(8px \* var\(--ui-font-scale, 1\)\);/
+  );
+  assert.doesNotMatch(
+    builtStyles,
+    /\.steps-data-table th:(?:first|last)-child,\s*\.steps-data-table td:(?:first|last)-child\s*\{/,
+    'no asymmetric edge padding override on .steps-data-table first/last columns'
+  );
+  assert.match(
+    builtStyles,
+    /\.steps-data-table\.has-turn-rail th:first-child,\s*\.steps-data-table\.has-turn-rail td:first-child\s*\{[^}]*padding-left:\s*17px;\s*padding-right:\s*17px;/,
+    'turn-rail first column uses symmetric 17px horizontal padding'
+  );
+
+  // Consumption model breakdown table also centers every column symmetrically including model and last column
+  assert.match(
+    builtStyles,
+    /\.cons-models-table thead th\s*\{[^}]*text-align:\s*center;/,
+    'consumption model table headers should be centered'
+  );
+  assert.match(
+    builtStyles,
+    /\.cons-models-table thead th\.col-model,\s*\.cons-models-table tbody td\.col-model\s*\{[^}]*text-align:\s*center;\s*padding-left:\s*4px;\s*padding-right:\s*4px;/,
+    'consumption model column header and cells should be centered symmetrically'
+  );
+  assert.match(
+    builtStyles,
+    /\.cons-models-table thead th:last-child,\s*\.cons-models-table tbody td:last-child\s*\{[^}]*padding-left:\s*4px;\s*padding-right:\s*4px;/,
+    'consumption last column should use symmetric horizontal padding'
+  );
+});

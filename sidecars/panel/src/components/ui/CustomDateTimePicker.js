@@ -206,13 +206,14 @@ export const CustomDateTimePicker = defineComponent({
 
     const rootEl = h('div', { className: 'datetime-picker' }, [triggerBtn, popoverEl]);
 
-    function positionPopover() {
+    function positionPopover({ closeIfOutOfBounds = false } = {}) {
       if (!isOpen) return;
       positionAnchoredPopup(rootEl, triggerBtn, popoverEl, {
         margin: 6,
         gap: 4,
         maxHeight: 0,
         minFlipSpace: 260,
+        onOutOfBounds: closeIfOutOfBounds ? () => togglePopover(false) : null,
       });
     }
 
@@ -221,7 +222,7 @@ export const CustomDateTimePicker = defineComponent({
       if (active) {
         if (disposeReposition) return;
         disposeReposition = bindAnchoredPopupPositioning(rootEl, () => {
-          if (isOpen) positionPopover();
+          if (isOpen) positionPopover({ closeIfOutOfBounds: true });
         }, {
           ignoreScrollTargets: [popoverEl],
         });

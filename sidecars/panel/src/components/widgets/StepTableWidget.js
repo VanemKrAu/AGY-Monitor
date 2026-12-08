@@ -941,8 +941,6 @@ export const StepTableWidget = defineComponent({
         idx,
         rowKey: getStepSelectionKey(tableSteps[idx], cascadeId),
         frac: Math.max(0, Math.min(1, (top - rowStart) / rowH)),
-        prevViewTop: top,
-        prevScrollTop: curScrollTop,
         lastSetScrollTop: null,
       };
     }

@@ -12,7 +12,6 @@ import {
   buildStepAnomalyDiagnostic,
   buildStepCompactionDiagnostic,
   buildStepTimingDiagnostic,
-  formatAnomalyTagText,
   formatMetric,
   formatSpeedMetric,
   hasStepTimingData,
@@ -670,8 +669,6 @@ test('StepTableWidget tints entire anomaly rows with zero extra column width and
     assert.equal(tipEl.hasAttribute('hidden'), true);
 
     // Verify helper outputs cleanly
-    assert.equal(formatAnomalyTagText('capacity', 1), '503');
-    assert.equal(formatAnomalyTagText('capacity', 3), '503×3');
     assert.ok(buildStepAnomalyDiagnostic(steps[0]));
     assert.equal(buildStepAnomalyDiagnostic(steps[2]), null);
     assert.equal(buildStepCompactionDiagnostic(steps[3]).severity, 'compaction');

@@ -1541,18 +1541,6 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
   'steps.tokSeg.total.tip': '总计',
   'steps.turnMediaOnly': '[图片/附件提问]',
   'steps.turnMediaSuffix': '[附图]',
-  'steps.anomalyTag.timeout': '超时{n}',
-  'steps.anomalyTag.rate_limit': '限流{n}',
-  'steps.anomalyTag.capacity': '503×{n}',
-  'steps.anomalyTag.capacitySingle': '503',
-  'steps.anomalyTag.disconnect': '断连{n}',
-  'steps.anomalyTag.upstream': '500×{n}',
-  'steps.anomalyTag.upstreamSingle': '500',
-  'steps.anomalyTag.model_output': '纠偏{n}',
-  'steps.anomalyTag.safety': '过滤{n}',
-  'steps.anomalyTag.auth_or_model': '受限{n}',
-  'steps.anomalyTag.error': '报错{n}',
-  'steps.anomalyTag.mixed': '异常{n}',
   'steps.anomalyKind.timeout': '流空闲 / 连接超时',
   'steps.anomalyKind.rate_limit': '429 限流 / 配额耗尽',
   'steps.anomalyKind.capacity': '503 上游算力不足',
@@ -2068,18 +2056,6 @@ const I18N_MESSAGES_EN_US = Object.freeze({
   'steps.tokSeg.total.tip': 'Total',
   'steps.turnMediaOnly': '[Media Attachment]',
   'steps.turnMediaSuffix': '[Media]',
-  'steps.anomalyTag.timeout': 'TO{n}',
-  'steps.anomalyTag.rate_limit': '429×{n}',
-  'steps.anomalyTag.capacity': '503×{n}',
-  'steps.anomalyTag.capacitySingle': '503',
-  'steps.anomalyTag.disconnect': 'Drop{n}',
-  'steps.anomalyTag.upstream': '500×{n}',
-  'steps.anomalyTag.upstreamSingle': '500',
-  'steps.anomalyTag.model_output': 'Fix{n}',
-  'steps.anomalyTag.safety': 'Safe{n}',
-  'steps.anomalyTag.auth_or_model': 'Err{n}',
-  'steps.anomalyTag.error': 'Err{n}',
-  'steps.anomalyTag.mixed': 'Warn{n}',
   'steps.anomalyKind.timeout': 'Stream Idle / Connect Timeout',
   'steps.anomalyKind.rate_limit': '429 Rate Limit / Quota Reached',
   'steps.anomalyKind.capacity': '503 No Capacity Available',
@@ -2390,7 +2366,7 @@ return { I18N_DICTIONARIES, normalizeI18nLanguage, detectHostSystemLocale, i18nS
 })();
 
 // --- src/core/appearance.js ---
-const { THEME_ACCENT_PRESETS, FONT_SCALE_FACTORS, PANEL_SCALE_FACTORS, normalizeClientThemeAccent, normalizeClientFontScale, normalizeClientUiTheme, resolveSettingsUiTheme, isLiquidGlassActiveForElement, normalizeClientModernUi, resolveSettingsModernUi, isModernUiActiveForElement, parseCssColorLuminance, detectHostColorScheme, applyAppearanceToRoot, readElementAxisScale, attachLiquidGlassSheen } = (() => {
+const { THEME_ACCENT_PRESETS, FONT_SCALE_FACTORS, PANEL_SCALE_FACTORS, normalizeClientThemeAccent, normalizeClientFontScale, normalizeClientUiTheme, resolveSettingsUiTheme, isLiquidGlassActiveForElement, normalizeClientModernUi, resolveSettingsModernUi, isModernUiActiveForElement, parseCssColorLuminance, detectHostColorScheme, applyAppearanceToRoot, readElementAxisScale, readElementCssZoom, attachLiquidGlassSheen } = (() => {
 /**
  * @fileoverview Theme accent palette & panel font-scale appearance engine.
  * Applies CSS custom properties cleanly to Sidebar `:root` and Shadow DOM hosts,
@@ -2949,6 +2925,40 @@ function readElementAxisScale(el, axis = 'x', fallbackEl = null, knownRect = nul
 }
 
 /**
+ * Reads an element's accumulated CSS `zoom` factor without being skewed by
+ * transient `transform: scale(...)` animations; falls back to `1` in mock DOMs.
+ */
+function readElementCssZoom(el) {
+  if (!el) return 1;
+  const nativeZoom = Number(el.currentCSSZoom);
+  if (Number.isFinite(nativeZoom) && nativeZoom > 0.1 && nativeZoom < 10) {
+    return nativeZoom;
+  }
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    let acc = 1;
+    let cur = el;
+    let depth = 0;
+    while (cur && depth < 16) {
+      try {
+        const raw = window.getComputedStyle(cur)?.zoom;
+        const parsed = Number.parseFloat(raw);
+        if (Number.isFinite(parsed) && parsed > 0.1 && parsed < 10) {
+          acc *= parsed;
+        }
+      } catch {
+        // Ignore mock DOM style lookup errors.
+      }
+      cur = cur.parentElement || (cur.parentNode?.nodeType === 1 ? cur.parentNode : null);
+      depth += 1;
+    }
+    if (Number.isFinite(acc) && acc > 0.1 && acc < 10) {
+      return acc;
+    }
+  }
+  return 1;
+}
+
+/**
  * Attach cursor-tracking specular sheen coordinates (`--lg-mx`, `--lg-my`) onto
  * Liquid Glass cards inside `rootEl`. Active only when `data-ui-theme="liquid-glass"`.
  *
@@ -3013,7 +3023,7 @@ function attachLiquidGlassSheen(rootEl) {
     rootEl.removeEventListener('pointerleave', onPointerLeave);
   };
 }
-return { THEME_ACCENT_PRESETS, FONT_SCALE_FACTORS, PANEL_SCALE_FACTORS, normalizeClientThemeAccent, normalizeClientFontScale, normalizeClientUiTheme, resolveSettingsUiTheme, isLiquidGlassActiveForElement, normalizeClientModernUi, resolveSettingsModernUi, isModernUiActiveForElement, parseCssColorLuminance, detectHostColorScheme, applyAppearanceToRoot, readElementAxisScale, attachLiquidGlassSheen };
+return { THEME_ACCENT_PRESETS, FONT_SCALE_FACTORS, PANEL_SCALE_FACTORS, normalizeClientThemeAccent, normalizeClientFontScale, normalizeClientUiTheme, resolveSettingsUiTheme, isLiquidGlassActiveForElement, normalizeClientModernUi, resolveSettingsModernUi, isModernUiActiveForElement, parseCssColorLuminance, detectHostColorScheme, applyAppearanceToRoot, readElementAxisScale, readElementCssZoom, attachLiquidGlassSheen };
 })();
 
 // --- src/core/domPatch.js ---
@@ -3371,6 +3381,7 @@ function positionAnchoredPopup(
     maxHeight = 220,
     minFlipSpace = 140,
     preferredAlign = 'left',
+    onOutOfBounds = null,
   } = {}
 ) {
   if (!rootEl || !triggerEl || !popupEl || !popupEl.style) return;
@@ -3388,6 +3399,18 @@ function positionAnchoredPopup(
 
   const bound = resolvePopupBoundaryRect(rootEl);
   if (!bound) return;
+
+  if (
+    triggerRect.bottom <= bound.top + 1 ||
+    triggerRect.top >= bound.bottom - 1 ||
+    triggerRect.right <= bound.left + 1 ||
+    triggerRect.left >= bound.right - 1
+  ) {
+    if (typeof onOutOfBounds === 'function') {
+      onOutOfBounds();
+      return false;
+    }
+  }
 
   const scaleX = readElementAxisScale(rootEl, 'x', triggerEl, rootRect);
   const scaleY = readElementAxisScale(rootEl, 'y', triggerEl, rootRect);
@@ -3551,8 +3574,11 @@ function bindAnchoredPopupPositioning(
   const rootNode = rootEl.getRootNode?.();
   const cleanups = [];
 
+  let lastHandledEvent = null;
   const handleViewportChange = (e) => {
+    if (e && e === lastHandledEvent) return;
     if (e?.type === 'scroll' && ignoreSet.has(e.target)) return;
+    lastHandledEvent = e || null;
     onUpdate();
   };
 
@@ -3679,7 +3705,7 @@ return { defineComponent };
 })();
 
 // --- src/core/formatters.js ---
-const { formatMetric, formatSpeedMetric, formatCachePct, formatPctNumber, getSpeedToneClass, getCacheToneClass, getStepCostToneClass, getTtftToneClass, formatTokens, formatTokensPrecise, formatDateSpanBadge, formatTrendSlotFullLabel, formatUsd, speedReasonText, formatAnomalyKindLabel, formatAnomalyTagText, resolveModelAnomalySummary, buildStepAnomalyDiagnostic, buildStepCompactionDiagnostic, formatTimingDetailSec, hasStepTimingData, buildStepTimingDiagnostic, sampleSummary, formatCompactDateTime, formatElapsedSec, normalizeOrchestratorIdDisplayMode, resolveModelDisplayInfo, mergeModelsByDisplayName, getAgentBadgeClass, formatAgentBadgeText, formatAgentLabel, formatConversationMeta, formatLiveActivityLabel, formatLiveActivityDetail, getCanonicalModelColorSeed, resolveDeterministicModelColor, buildDeterministicModelColorMap } = (() => {
+const { formatMetric, formatSpeedMetric, formatCachePct, formatPctNumber, getSpeedToneClass, getCacheToneClass, getStepCostToneClass, getTtftToneClass, formatTokens, formatTokensPrecise, formatDateSpanBadge, formatTrendSlotFullLabel, formatUsd, speedReasonText, formatAnomalyKindLabel, buildStepAnomalyDiagnostic, buildStepCompactionDiagnostic, formatTimingDetailSec, hasStepTimingData, buildStepTimingDiagnostic, sampleSummary, formatCompactDateTime, formatElapsedSec, normalizeOrchestratorIdDisplayMode, resolveModelDisplayInfo, mergeModelsByDisplayName, getAgentBadgeClass, formatAgentBadgeText, formatAgentLabel, formatConversationMeta, formatLiveActivityLabel, formatLiveActivityDetail, getCanonicalModelColorSeed, resolveDeterministicModelColor, buildDeterministicModelColorMap } = (() => {
 /**
  * @fileoverview Pure formatting utilities for speed metrics, token counts,
  * USD estimates, countdown timers, and custom datetime displays.
@@ -3883,65 +3909,11 @@ function speedReasonText(reason) {
   return label ? t(label) : '';
 }
 
-const ANOMALY_KIND_ORDER = Object.freeze([
-  'rate_limit',
-  'timeout',
-  'capacity',
-  'disconnect',
-  'upstream',
-  'model_output',
-  'safety',
-  'auth_or_model',
-  'error',
-]);
-
 function formatAnomalyKindLabel(kind) {
   const k = String(kind || 'error');
   const key = `steps.anomalyKind.${k}`;
   const text = t(key);
   return text === key ? t('steps.anomalyKind.error') : text;
-}
-
-function formatAnomalyTagText(primaryKind, count = 1) {
-  const n = Math.max(1, Math.floor(Number(count) || 1));
-  const k = String(primaryKind || 'error');
-  if (k === 'capacity' && n === 1) return t('steps.anomalyTag.capacitySingle');
-  if (k === 'upstream' && n === 1) return t('steps.anomalyTag.upstreamSingle');
-  const key = `steps.anomalyTag.${k}`;
-  const formatted = t(key, { n });
-  return formatted === key ? t('steps.anomalyTag.error', { n }) : formatted;
-}
-
-function resolveModelAnomalySummary(m) {
-  const count = Math.max(0, Number(m?.anomalyCount || 0));
-  const steps = Math.max(0, Number(m?.anomalySteps || 0));
-  if (count <= 0 && steps <= 0) return null;
-  const byKind = m?.anomalyByKind && typeof m.anomalyByKind === 'object' ? m.anomalyByKind : {};
-  const entries = Object.entries(byKind)
-    .map(([k, v]) => [k, Math.max(0, Number(v || 0))])
-    .filter(([, v]) => v > 0)
-    .sort((a, b) => {
-      if (b[1] !== a[1]) return b[1] - a[1];
-      const pa = ANOMALY_KIND_ORDER.indexOf(a[0]);
-      const pb = ANOMALY_KIND_ORDER.indexOf(b[0]);
-      return (pa < 0 ? 99 : pa) - (pb < 0 ? 99 : pb);
-    });
-  const totalCount = count || entries.reduce((sum, [, v]) => sum + v, 0) || steps;
-  const primaryKind = entries.length === 1 ? entries[0][0] : entries.length > 1 ? 'mixed' : 'error';
-  const severity =
-    Number(m?.anomalyDangerCount || 0) > 0 ||
-    entries.some(([k]) => k === 'rate_limit' || k === 'auth_or_model')
-      ? 'danger'
-      : 'warn';
-  return {
-    count: totalCount,
-    steps: steps || totalCount,
-    totalDelaySec: Math.max(0, Number(m?.anomalyTotalDelaySec || 0)),
-    primaryKind,
-    severity,
-    entries,
-    tagText: formatAnomalyTagText(primaryKind, totalCount),
-  };
 }
 
 function buildStepAnomalyDiagnostic(st) {
@@ -5070,13 +5042,13 @@ function buildDeterministicModelColorMap(models = []) {
 
   return colorMap;
 }
-return { formatMetric, formatSpeedMetric, formatCachePct, formatPctNumber, getSpeedToneClass, getCacheToneClass, getStepCostToneClass, getTtftToneClass, formatTokens, formatTokensPrecise, formatDateSpanBadge, formatTrendSlotFullLabel, formatUsd, speedReasonText, formatAnomalyKindLabel, formatAnomalyTagText, resolveModelAnomalySummary, buildStepAnomalyDiagnostic, buildStepCompactionDiagnostic, formatTimingDetailSec, hasStepTimingData, buildStepTimingDiagnostic, sampleSummary, formatCompactDateTime, formatElapsedSec, normalizeOrchestratorIdDisplayMode, resolveModelDisplayInfo, mergeModelsByDisplayName, getAgentBadgeClass, formatAgentBadgeText, formatAgentLabel, formatConversationMeta, formatLiveActivityLabel, formatLiveActivityDetail, getCanonicalModelColorSeed, resolveDeterministicModelColor, buildDeterministicModelColorMap };
+return { formatMetric, formatSpeedMetric, formatCachePct, formatPctNumber, getSpeedToneClass, getCacheToneClass, getStepCostToneClass, getTtftToneClass, formatTokens, formatTokensPrecise, formatDateSpanBadge, formatTrendSlotFullLabel, formatUsd, speedReasonText, formatAnomalyKindLabel, buildStepAnomalyDiagnostic, buildStepCompactionDiagnostic, formatTimingDetailSec, hasStepTimingData, buildStepTimingDiagnostic, sampleSummary, formatCompactDateTime, formatElapsedSec, normalizeOrchestratorIdDisplayMode, resolveModelDisplayInfo, mergeModelsByDisplayName, getAgentBadgeClass, formatAgentBadgeText, formatAgentLabel, formatConversationMeta, formatLiveActivityLabel, formatLiveActivityDetail, getCanonicalModelColorSeed, resolveDeterministicModelColor, buildDeterministicModelColorMap };
 })();
 
 // --- src/core/stepInspector.js ---
-const { getStepSelectionKey, computeStepTimingWaterfall, copyPlainTextToClipboard, createCopiedFeedbackController } = (() => {
+const { getStepSelectionKey, copyPlainTextToClipboard, createCopiedFeedbackController } = (() => {
 /**
- * @fileoverview 单步稳定键、耗时瀑布计算与剪贴板工具 (`stepInspector.js`)。
+ * @fileoverview 单步稳定键与剪贴板反馈工具 (`stepInspector.js`)。
  * 保持零 DOM 耦合，供 `StepTableWidget` / `BridgeStatusNotice` / `fileExportClient` 及单元测试复用。
  */
 
@@ -5092,56 +5064,6 @@ function getStepSelectionKey(st, fallbackCascadeId = '') {
   const agentKey =
     st.agentCascadeId || st.agentId || st.cascadeId || fallbackCascadeId || 'conv';
   return `${agentKey}-${st.stepIndex}`;
-}
-
-/**
- * 计算单步耗时瀑布分段比例（TTFT 首字等待 / 流式输出 / 工具及尾部阶段）。
- *
- * @param {object|null|undefined} st
- * @returns {{ totalSec: number, ttftSec: number, streamSec: number, otherSec: number, thinkingSec: number, ttftPct: number, streamPct: number, otherPct: number }|null}
- */
-function computeStepTimingWaterfall(st) {
-  if (!st || typeof st !== 'object') return null;
-  const rawTtft = st.ttftSec ?? st.nativeTtftSec;
-  const ttft =
-    rawTtft != null && Number.isFinite(Number(rawTtft)) && Number(rawTtft) >= 0
-      ? Number(rawTtft)
-      : 0;
-  const rawStream = st.nativeStreamSec ?? st.streamDurationSec;
-  const stream =
-    rawStream != null && Number.isFinite(Number(rawStream)) && Number(rawStream) >= 0
-      ? Number(rawStream)
-      : 0;
-  const thinking =
-    st.thinkingDurationSec != null &&
-    Number.isFinite(Number(st.thinkingDurationSec)) &&
-    Number(st.thinkingDurationSec) >= 0
-      ? Number(st.thinkingDurationSec)
-      : 0;
-  const rawDur = st.totalDurationSec ?? st.durationSec;
-  const rawTotal =
-    rawDur != null && Number.isFinite(Number(rawDur)) && Number(rawDur) > 0
-      ? Number(rawDur)
-      : ttft + stream;
-  const totalSec = Math.max(rawTotal, ttft + stream);
-  if (!(totalSec > 0)) return null;
-
-  const effStream = Math.min(stream, Math.max(0, totalSec - ttft));
-  const otherSec = Math.max(0, +(totalSec - ttft - effStream).toFixed(3));
-  const ttftPct = +((ttft / totalSec) * 100).toFixed(2);
-  const streamPct = +((effStream / totalSec) * 100).toFixed(2);
-  const otherPct = Math.max(0, +(100 - ttftPct - streamPct).toFixed(2));
-
-  return {
-    totalSec: +totalSec.toFixed(3),
-    ttftSec: +ttft.toFixed(3),
-    streamSec: +effStream.toFixed(3),
-    otherSec,
-    thinkingSec: +thinking.toFixed(3),
-    ttftPct,
-    streamPct,
-    otherPct,
-  };
 }
 
 /**
@@ -5242,7 +5164,7 @@ function createCopiedFeedbackController({
     clear,
   };
 }
-return { getStepSelectionKey, computeStepTimingWaterfall, copyPlainTextToClipboard, createCopiedFeedbackController };
+return { getStepSelectionKey, copyPlainTextToClipboard, createCopiedFeedbackController };
 })();
 
 // --- src/core/xlsxBuilder.js ---
@@ -10421,13 +10343,14 @@ const CustomSelect = defineComponent({
       return new Set(normalizeMultiSelection(modelValue, options, allValue));
     }
 
-    function positionMenu() {
+    function positionMenu({ closeIfOutOfBounds = false } = {}) {
       if (!isOpen) return;
       positionAnchoredPopup(rootEl, triggerBtn, menuEl, {
         margin: 6,
         gap: 4,
         maxHeight: isSearchActiveForOptions(getProps().options || []) ? 268 : 220,
         minFlipSpace: 140,
+        onOutOfBounds: closeIfOutOfBounds ? () => toggleOpen(false) : null,
       });
     }
 
@@ -10436,7 +10359,7 @@ const CustomSelect = defineComponent({
       if (active) {
         if (disposeReposition) return;
         disposeReposition = bindAnchoredPopupPositioning(rootEl, () => {
-          if (isOpen) positionMenu();
+          if (isOpen) positionMenu({ closeIfOutOfBounds: true });
         }, {
           ignoreScrollTargets: [menuEl, optionsListEl],
         });
@@ -10841,7 +10764,7 @@ const ActionMenu = defineComponent({
     }
 
     let disposeReposition = null;
-    function positionMenu() {
+    function positionMenu({ closeIfOutOfBounds = false } = {}) {
       if (!isOpen) return;
       positionAnchoredPopup(rootEl, triggerBtn, menuEl, {
         margin: 6,
@@ -10849,15 +10772,20 @@ const ActionMenu = defineComponent({
         maxHeight: 240,
         minFlipSpace: 140,
         preferredAlign: align,
+        onOutOfBounds: closeIfOutOfBounds ? close : null,
       });
     }
 
     function setRepositionListeners(active) {
       if (active) {
         if (disposeReposition) return;
-        disposeReposition = bindAnchoredPopupPositioning(rootEl, positionMenu, {
-          ignoreScrollTargets: [menuEl],
-        });
+        disposeReposition = bindAnchoredPopupPositioning(
+          rootEl,
+          () => positionMenu({ closeIfOutOfBounds: true }),
+          {
+            ignoreScrollTargets: [menuEl],
+          }
+        );
       } else if (disposeReposition) {
         disposeReposition();
         disposeReposition = null;
@@ -11148,13 +11076,14 @@ const CustomDateTimePicker = defineComponent({
 
     const rootEl = h('div', { className: 'datetime-picker' }, [triggerBtn, popoverEl]);
 
-    function positionPopover() {
+    function positionPopover({ closeIfOutOfBounds = false } = {}) {
       if (!isOpen) return;
       positionAnchoredPopup(rootEl, triggerBtn, popoverEl, {
         margin: 6,
         gap: 4,
         maxHeight: 0,
         minFlipSpace: 260,
+        onOutOfBounds: closeIfOutOfBounds ? () => togglePopover(false) : null,
       });
     }
 
@@ -11163,7 +11092,7 @@ const CustomDateTimePicker = defineComponent({
       if (active) {
         if (disposeReposition) return;
         disposeReposition = bindAnchoredPopupPositioning(rootEl, () => {
-          if (isOpen) positionPopover();
+          if (isOpen) positionPopover({ closeIfOutOfBounds: true });
         }, {
           ignoreScrollTargets: [popoverEl],
         });
@@ -11691,137 +11620,6 @@ const SegmentedControl = defineComponent({
   },
 });
 return { SegmentedControl };
-})();
-
-// --- src/components/ui/ToggleSwitch.js ---
-const { ToggleSwitch } = (() => {
-/**
- * @fileoverview Zero-ResizeObserver binary toggle switch (`ToggleSwitch.js`).
- * Uses a pure-CSS 2-column grid glider (`--seg-active-idx`) so Settings tabs do not
- * instantiate 10+ ResizeObservers or force synchronous layout measurements for simple
- * on/off or show/hide switches, while preserving `.segmented` / `.seg-btn` semantics.
- */
-
-
-const TOGGLE_PRESET_DEFS = Object.freeze({
-  enable: Object.freeze([
-    { value: 'on', labelKey: 'settings.str.on' },
-    { value: 'off', labelKey: 'settings.str.off' },
-  ]),
-  visibility: Object.freeze([
-    { value: 'show', labelKey: 'settings.str.show' },
-    { value: 'hide', labelKey: 'settings.str.hide' },
-  ]),
-  modernUi: Object.freeze([
-    { value: 'on', labelKey: 'settings.gen.modernUiOn' },
-    { value: 'off', labelKey: 'settings.gen.modernUiOff' },
-  ]),
-});
-
-function resolveToggleOptions(props) {
-  if (Array.isArray(props.options) && props.options.length === 2) {
-    return props.options;
-  }
-  const defs = TOGGLE_PRESET_DEFS[props.preset] || TOGGLE_PRESET_DEFS.enable;
-  return [
-    { value: defs[0].value, label: t(defs[0].labelKey) },
-    { value: defs[1].value, label: t(defs[1].labelKey) },
-  ];
-}
-
-const ToggleSwitch = defineComponent({
-  name: 'ToggleSwitch',
-  setup({ getProps, setProps, emit, onCleanup }) {
-    const gliderEl = h('div', { className: 'seg-glider is-ready', 'aria-hidden': 'true' });
-    const btns = [0, 1].map((slotIdx) =>
-      h('button', {
-        type: 'button',
-        className: 'seg-btn',
-        onClick: (e) => {
-          e.stopPropagation();
-          const opts = resolveToggleOptions(getProps());
-          const opt = opts[slotIdx];
-          if (opt) selectValue(opt.value);
-        },
-        onKeydown: (e) => {
-          if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-            e.preventDefault();
-            const opts = resolveToggleOptions(getProps());
-            const nextIdx = slotIdx === 0 ? 1 : 0;
-            const targetOpt = opts[nextIdx];
-            if (targetOpt) {
-              selectValue(targetOpt.value);
-              btns[nextIdx]?.focus?.();
-            }
-          }
-        },
-      })
-    );
-
-    const rootEl = h(
-      'div',
-      {
-        className: 'segmented segmented--binary has-glider toggle-switch',
-        role: 'group',
-        'aria-label': getProps().ariaLabel || t('ui.seg.defaultAria'),
-      },
-      [gliderEl, btns[0], btns[1]]
-    );
-
-    function selectValue(nextVal) {
-      if (getProps().modelValue !== nextVal) {
-        setProps({ modelValue: nextVal });
-        emit('update:modelValue', nextVal);
-      }
-    }
-
-    function syncToggle() {
-      const props = getProps();
-      const opts = resolveToggleOptions(props);
-      const aria = props.ariaLabelKey ? t(props.ariaLabelKey) : props.ariaLabel || t('ui.seg.defaultAria');
-      patchAttr(rootEl, 'aria-label', aria);
-
-      let activeIdx = 0;
-      for (let i = 0; i < 2; i += 1) {
-        const opt = opts[i];
-        const btn = btns[i];
-        const active = opt.value === props.modelValue;
-        if (active) activeIdx = i;
-        patchText(btn, opt.label);
-        patchClasses(btn, { 'is-active': active });
-        patchAttr(btn, 'aria-pressed', active ? 'true' : 'false');
-        patchAttr(btn, 'data-seg-value', opt.value);
-      }
-      patchStyleVar(rootEl, '--seg-active-idx', String(activeIdx));
-    }
-
-    const unsubI18n = i18nStore.subscribe(
-      (st) => st.locale,
-      () => {
-        syncToggle();
-      },
-      { immediate: false }
-    );
-    onCleanup(unsubI18n);
-
-    syncToggle();
-
-    return {
-      el: rootEl,
-      onPropsChange: syncToggle,
-      methods: {
-        setValue(val) {
-          setProps({ modelValue: val });
-        },
-        setOptions(options) {
-          setProps({ options });
-        },
-        refreshGeometry() {},
-      },
-    };
-  },
-});
-return { ToggleSwitch };
 })();
 
 // --- src/components/ui/ContextSegmentMeter.js ---
@@ -19920,8 +19718,6 @@ const StepTableWidget = defineComponent({
         idx,
         rowKey: getStepSelectionKey(tableSteps[idx], cascadeId),
         frac: Math.max(0, Math.min(1, (top - rowStart) / rowH)),
-        prevViewTop: top,
-        prevScrollTop: curScrollTop,
         lastSetScrollTop: null,
       };
     }
@@ -25970,6 +25766,7 @@ function createFloatingPanelController({
   getViewport,
   getSidebarRight = () => 0,
   getScale = () => 1,
+  getPointerScale = () => 1,
   getStorage = () => window.localStorage,
   onLayout,
 }) {
@@ -26017,9 +25814,14 @@ function createFloatingPanelController({
   function updateGesture(event) {
     if (!gesture || event.pointerId !== gesture.pointerId) return;
     const { start, rect, edges, initialRect } = gesture;
-    const dx = event.clientX - start.x;
-    const dy = event.clientY - start.y;
-    if (!gesture.moved && Math.hypot(dx, dy) < FLOATING_PANEL_THRESHOLD) return;
+    const rawPointerScale = Number(getPointerScale?.());
+    const pointerScale =
+      Number.isFinite(rawPointerScale) && rawPointerScale > 0.1 && rawPointerScale < 10
+        ? rawPointerScale
+        : 1;
+    const dx = (event.clientX - start.x) / pointerScale;
+    const dy = (event.clientY - start.y) / pointerScale;
+    if (!gesture.moved && Math.hypot(event.clientX - start.x, event.clientY - start.y) < FLOATING_PANEL_THRESHOLD) return;
     gesture.moved = true;
     if (gesture.target === pill) suppressPillClick = true;
 
@@ -26144,7 +25946,7 @@ return { FLOATING_PANEL_STORAGE_KEY, createFloatingPanelController };
 })();
 
 // --- src/components/layout/WindowOverlayShell.js ---
-const { mountWindowOverlay } = (() => {
+const { readUntransformedAnchorRect, measureNaturalStepTableWidth, mountWindowOverlay } = (() => {
 /**
  * @fileoverview 主窗口双栖挂载外壳 (WindowOverlayShell.js).
  *
@@ -26162,6 +25964,151 @@ const FLOATING_CARD_WIDTH = 522;
 const POPOVER_BASE_WIDTH = 540;
 const POPOVER_MAX_AUTO_WIDTH = 960;
 const MULTI_PANEL_WIDTH = 464;
+
+function scaleRectToLocal(rect, zoom) {
+  if (!rect || zoom === 1) return rect;
+  return {
+    left: Number(rect.left || 0) / zoom,
+    right: Number(rect.right || 0) / zoom,
+    top: Number(rect.top || 0) / zoom,
+    bottom: Number(rect.bottom || 0) / zoom,
+    width: Number(rect.width || 0) / zoom,
+    height: Number(rect.height || 0) / zoom,
+  };
+}
+
+/**
+ * Parses `el`'s own computed CSS `transform` (excluding ancestor transforms)
+ * and returns `{ scaleX, scaleY }` when it is a pure axis-aligned scale
+ * (such as `.wm-capsule-btn:active { transform: scale(0.965) }`), or `null`
+ * when no non-identity own scale is active.
+ */
+function readOwnTransformScale(el) {
+  if (!el) return null;
+  const view = el.ownerDocument?.defaultView || (typeof window !== 'undefined' ? window : null);
+  const getStyle =
+    typeof view?.getComputedStyle === 'function'
+      ? view.getComputedStyle.bind(view)
+      : typeof globalThis.getComputedStyle === 'function'
+        ? globalThis.getComputedStyle.bind(globalThis)
+        : null;
+  if (!getStyle) return null;
+  let transform = '';
+  try {
+    transform = String(getStyle(el)?.transform || '').trim();
+  } catch {
+    return null;
+  }
+  if (!transform || transform === 'none') return null;
+  const m2d = transform.match(/^matrix\(\s*([^)]+)\)$/);
+  if (m2d) {
+    const parts = m2d[1].split(',').map((s) => Number.parseFloat(s.trim()));
+    if (parts.length === 6 && parts.every(Number.isFinite)) {
+      const [a, b, c, d] = parts;
+      if (Math.abs(b) > 1e-4 || Math.abs(c) > 1e-4) return null;
+      const scaleX = Math.abs(a);
+      const scaleY = Math.abs(d);
+      if (scaleX > 0.1 && scaleY > 0.1 && (Math.abs(scaleX - 1) > 0.001 || Math.abs(scaleY - 1) > 0.001)) {
+        return { scaleX, scaleY };
+      }
+    }
+    return null;
+  }
+  const m3d = transform.match(/^matrix3d\(\s*([^)]+)\)$/);
+  if (m3d) {
+    const parts = m3d[1].split(',').map((s) => Number.parseFloat(s.trim()));
+    if (parts.length === 16 && parts.every(Number.isFinite)) {
+      const [m11, m12, m13, , m21, m22, m23] = parts;
+      if (Math.abs(m12) > 1e-4 || Math.abs(m13) > 1e-4 || Math.abs(m21) > 1e-4 || Math.abs(m23) > 1e-4) {
+        return null;
+      }
+      const scaleX = Math.abs(m11);
+      const scaleY = Math.abs(m22);
+      if (scaleX > 0.1 && scaleY > 0.1 && (Math.abs(scaleX - 1) > 0.001 || Math.abs(scaleY - 1) > 0.001)) {
+        return { scaleX, scaleY };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Compensates ONLY for `el`'s own transient center-origin `transform: scale(...)`
+ * press transitions (e.g. `.wm-capsule-btn:active { transform: scale(0.965) }`)
+ * while preserving any ancestor `transform: scale(...)` or CSS `zoom`, so
+ * anchored popovers align to the button's true resting edges on click.
+ */
+function readUntransformedAnchorRect(el, rawRect = null) {
+  const rect = rawRect || el?.getBoundingClientRect?.();
+  if (!rect) return null;
+  if (!(rect.width > 0 && rect.height > 0)) {
+    return rect;
+  }
+  const ownScale = readOwnTransformScale(el);
+  if (!ownScale) return rect;
+  const fullW = Number(rect.width) / ownScale.scaleX;
+  const fullH = Number(rect.height) / ownScale.scaleY;
+  if (!(fullW > 0 && fullH > 0)) return rect;
+  const cx = (Number(rect.left || 0) + Number(rect.right || 0)) / 2;
+  const cy = (Number(rect.top || 0) + Number(rect.bottom || 0)) / 2;
+  return {
+    left: cx - fullW / 2,
+    right: cx + fullW / 2,
+    top: cy - fullH / 2,
+    bottom: cy + fullH / 2,
+    width: fullW,
+    height: fullH,
+  };
+}
+
+/**
+ * Measures the intrinsic unscaled `max-content` width of a step table without
+ * letting virtual-table column locks (`is-cols-locked`, inline `th.style.width`,
+ * `table.style.minWidth`) or CSS `zoom`/`transform` scaling feed back into
+ * auto-width popover sizing.
+ */
+function measureNaturalStepTableWidth(tableEl, pane = null, popoverEl = null) {
+  if (!tableEl) return 0;
+  const scaleX = readElementAxisScale(popoverEl || pane || tableEl, 'x', pane || tableEl);
+  if (!tableEl.style) {
+    return Math.ceil(Number(tableEl.scrollWidth || tableEl.offsetWidth || 0));
+  }
+  const wasColsLocked = Boolean(tableEl.classList?.contains?.('is-cols-locked'));
+  const prevW = tableEl.style.width || '';
+  const prevMinW = tableEl.style.minWidth || '';
+  const prevTableLayout = tableEl.style.tableLayout || '';
+  const thNodes =
+    typeof tableEl.querySelectorAll === 'function' ? tableEl.querySelectorAll('thead th') : [];
+  const savedThWidths = [];
+  for (const th of thNodes) {
+    if (th?.style) {
+      savedThWidths.push([th, th.style.width || '']);
+      th.style.width = '';
+    }
+  }
+  try {
+    if (wasColsLocked) {
+      tableEl.classList.remove('is-cols-locked');
+    }
+    tableEl.style.tableLayout = 'auto';
+    tableEl.style.minWidth = '';
+    tableEl.style.width = 'max-content';
+    const rawRectW = Number(tableEl.getBoundingClientRect?.().width || 0);
+    const unscaledRectW = rawRectW > 0 ? rawRectW / scaleX : 0;
+    const rawLayoutW = unscaledRectW || Number(tableEl.scrollWidth || tableEl.offsetWidth || 0);
+    return rawLayoutW > 0 ? Math.ceil(rawLayoutW) : 0;
+  } finally {
+    tableEl.style.width = prevW;
+    tableEl.style.minWidth = prevMinW;
+    tableEl.style.tableLayout = prevTableLayout;
+    for (const [th, prevThW] of savedThWidths) {
+      th.style.width = prevThW;
+    }
+    if (wasColsLocked) {
+      tableEl.classList.add('is-cols-locked');
+    }
+  }
+}
 const LEGACY_TOPBAR_SLOTS_SIG = 'tps,ttft,context';
 const REALTIME_TOPBAR_SLOTS = Object.freeze(['tps', 'ttft', 'cache_hit', 'context']);
 const FLOATING_SUMMARY_SLOTS = Object.freeze(['tps', 'context']);
@@ -26746,6 +26693,19 @@ function mountWindowOverlay() {
     patchClasses(popoverEl, { 'is-above': false, 'is-instant': false });
   }
 
+  function getPortalZoom() {
+    return readElementCssZoom(portalHost);
+  }
+
+  function getPortalViewport() {
+    const zoom = getPortalZoom();
+    return {
+      zoom,
+      width: Math.max(1, Math.floor((Number(window.innerWidth) || 1280) / zoom)),
+      height: Math.max(1, Math.floor((Number(window.innerHeight) || 800) / zoom)),
+    };
+  }
+
   function syncFloatingMode(active) {
     if (active === Boolean(floating)) return;
     if (!active) {
@@ -26822,9 +26782,16 @@ function mountWindowOverlay() {
       bar,
       pill,
       handles,
-      getViewport: () => ({ width: window.innerWidth || 1280, height: window.innerHeight || 800 }),
-      getSidebarRight: getLeftSidebarRightEdge,
+      getViewport: () => {
+        const vp = getPortalViewport();
+        return { width: vp.width, height: vp.height };
+      },
+      getSidebarRight: (localVw) => {
+        const zoom = getPortalZoom();
+        return Math.ceil(getLeftSidebarRightEdge(Math.round(localVw * zoom)) / zoom);
+      },
       getScale: getFloatingScale,
+      getPointerScale: getPortalZoom,
       onLayout({ x, y, width, height, collapsed, locked }, refreshContent) {
         const target = collapsed ? pill : popoverEl;
         target.style.left = `${x}px`;
@@ -27171,14 +27138,17 @@ function mountWindowOverlay() {
       return;
     }
     try {
-      const vw = Number(window.innerWidth || 1280);
+      const zoom = readElementCssZoom(capsuleHost);
+      const rawVw = Number(window.innerWidth || 1280);
+      const vw = Math.max(120, Math.floor(rawVw / zoom));
       const minRight = isMac() ? 12 : 144;
       let rightOffset = minRight;
       const anchor = findNativeTopRightAnchor();
       if (anchor?.getBoundingClientRect) {
         const r = anchor.getBoundingClientRect();
-        if (r.width > 0 && r.left > 0 && r.left < vw) {
-          rightOffset = Math.max(minRight, Math.ceil(vw - r.left + 6));
+        const localLeft = Number(r.left || 0) / zoom;
+        if (r.width > 0 && localLeft > 0 && localLeft < vw) {
+          rightOffset = Math.max(minRight, Math.ceil(vw - localLeft + 6));
         }
       }
       capsuleHost.style.top = '7px';
@@ -27355,18 +27325,19 @@ function mountWindowOverlay() {
       vh,
       minLeft,
       isDockComposer,
+      portalZoom = 1,
     }
   ) {
     const availW = Math.max(120, Math.min(vw - 24, vw - minLeft - 12));
     panelEl.style.maxWidth = `${availW}px`;
     const rawW =
       Number(panelEl.offsetWidth) ||
-      Number(panelEl.getBoundingClientRect?.().width) ||
+      Number(panelEl.getBoundingClientRect?.().width || 0) / portalZoom ||
       defaultWidth;
     const panelW = Math.min(rawW, availW);
     const panelH =
       Number(panelEl.offsetHeight) ||
-      Number(panelEl.getBoundingClientRect?.().height) ||
+      Number(panelEl.getBoundingClientRect?.().height || 0) / portalZoom ||
       fallbackHeight;
     const spaceBelow = vh - anchorRect.bottom - 12;
     const spaceAbove = anchorRect.top - 16;
@@ -27404,11 +27375,16 @@ function mountWindowOverlay() {
   function positionFloatingElements() {
     if (disposed || floating || !capsuleBtn.getBoundingClientRect) return;
     try {
-      const bRect = capsuleBtn.getBoundingClientRect();
-      if (bRect.width === 0 && bRect.height === 0) return;
-      const vw = Number(window.innerWidth || 1280);
-      const vh = Number(window.innerHeight || 800);
-      const navRight = getLeftSidebarRightEdge(vw);
+      const measuredBRect = capsuleBtn.getBoundingClientRect();
+      if (measuredBRect.width === 0 && measuredBRect.height === 0) return;
+      const rawBRect = readUntransformedAnchorRect(capsuleBtn, measuredBRect);
+      const portalZoom = getPortalZoom();
+      const rawVw = Number(window.innerWidth || 1280);
+      const rawVh = Number(window.innerHeight || 800);
+      const vw = Math.max(120, Math.floor(rawVw / portalZoom));
+      const vh = Math.max(120, Math.floor(rawVh / portalZoom));
+      const bRect = scaleRectToLocal(rawBRect, portalZoom);
+      const navRight = Math.ceil(getLeftSidebarRightEdge(rawVw) / portalZoom);
       const minLeft = navRight > 0 ? Math.max(12, navRight + 12) : 12;
       const curSettings = telemetryStore.getState().telemetry?.settings;
       const panelScale =
@@ -27424,7 +27400,9 @@ function mountWindowOverlay() {
       const isDockComposer = capsuleHost.getAttribute('data-dock') === 'composer';
 
       if (multiOpen) {
-        const mRect = multiBtn.getBoundingClientRect?.() || bRect;
+        const rawMRect =
+          readUntransformedAnchorRect(multiBtn, multiBtn.getBoundingClientRect?.()) || rawBRect;
+        const mRect = scaleRectToLocal(rawMRect, portalZoom);
         const anchorRect = mRect.width > 0 || mRect.height > 0 ? mRect : bRect;
         applyAnchoredOverlayLayout(multiPanelEl, {
           anchorRect,
@@ -27435,13 +27413,18 @@ function mountWindowOverlay() {
           vh,
           minLeft,
           isDockComposer,
+          portalZoom,
         });
       }
 
-      const rightAnchorEdge =
+      const rawUpdateRect =
         !topbarUpdateBtn.hasAttribute('hidden') && topbarUpdateBtn.getBoundingClientRect
-          ? Math.max(bRect.right, topbarUpdateBtn.getBoundingClientRect().right || 0)
-          : bRect.right;
+          ? readUntransformedAnchorRect(topbarUpdateBtn, topbarUpdateBtn.getBoundingClientRect())
+          : null;
+      const rawRightAnchorEdge = rawUpdateRect
+        ? Math.max(rawBRect.right, rawUpdateRect.right || 0)
+        : rawBRect.right;
+      const rightAnchorEdge = rawRightAnchorEdge / portalZoom;
 
       if (popoverOpen) {
         const maxPopCardW = Math.max(120, Math.min(vw - 24, vw - minLeft - 12));
@@ -27468,27 +27451,13 @@ function mountWindowOverlay() {
             const tableEl = pane.querySelector?.('.steps-data-table') || pane.firstElementChild;
             if (!tableEl) continue;
             const paneClientW = Number(pane.clientWidth || 0);
+            const popScaleX = readElementAxisScale(popoverEl, 'x', pane);
             const curPopW = Number(
               popoverEl.offsetWidth ||
-                popoverEl.getBoundingClientRect?.().width ||
+                (Number(popoverEl.getBoundingClientRect?.().width || 0) / popScaleX) ||
                 POPOVER_BASE_WIDTH
             );
-            let naturalTableW = 0;
-            if (tableEl.style) {
-              const prevW = tableEl.style.width || '';
-              tableEl.style.width = 'max-content';
-              naturalTableW = Math.ceil(
-                Number(
-                  tableEl.getBoundingClientRect?.().width ||
-                    tableEl.scrollWidth ||
-                    tableEl.offsetWidth ||
-                    0
-                )
-              );
-              tableEl.style.width = prevW;
-            } else {
-              naturalTableW = Math.ceil(Number(tableEl.scrollWidth || tableEl.offsetWidth || 0));
-            }
+            const naturalTableW = measureNaturalStepTableWidth(tableEl, pane, popoverEl);
             if (naturalTableW > 0) {
               const chromeW =
                 paneClientW > 0 && curPopW >= paneClientW
@@ -27515,7 +27484,9 @@ function mountWindowOverlay() {
           vh,
           minLeft,
           isDockComposer,
+          portalZoom,
         });
+        lastObservedPopoverH = Number(popoverEl.offsetHeight || 0);
       }
 
       if (tooltipOpen && !popoverOpen && !multiOpen) {
@@ -27529,6 +27500,7 @@ function mountWindowOverlay() {
           vh,
           minLeft,
           isDockComposer,
+          portalZoom,
         });
       }
     } catch {
@@ -27566,6 +27538,35 @@ function mountWindowOverlay() {
   }
 
   let resizeObserver = null;
+  let popoverHeightObserver = null;
+  let lastObservedPopoverH = 0;
+  let popoverRepositionRafId = 0;
+
+  if (typeof ResizeObserver === 'function') {
+    popoverHeightObserver = new ResizeObserver(() => {
+      if (disposed || floating || !popoverOpen) return;
+      if (!popoverEl.classList?.contains?.('is-above')) return;
+      const curH = Number(popoverEl.offsetHeight || 0);
+      if (!(curH > 0) || Math.abs(curH - lastObservedPopoverH) < 1) return;
+      lastObservedPopoverH = curH;
+      if (typeof requestAnimationFrame === 'function') {
+        if (popoverRepositionRafId) return;
+        popoverRepositionRafId = requestAnimationFrame(() => {
+          popoverRepositionRafId = 0;
+          if (!disposed && !floating && popoverOpen) {
+            positionFloatingElements();
+          }
+        });
+      } else {
+        positionFloatingElements();
+      }
+    });
+    try {
+      popoverHeightObserver.observe(popoverEl);
+    } catch {
+      // ignore mock DOM observer setup errors
+    }
+  }
 
   function ensureCapsuleDocked() {
     if (disposed) return false;
@@ -28467,6 +28468,10 @@ function mountWindowOverlay() {
         cancelAnimationFrame(dockRafId);
         dockRafId = 0;
       }
+      if (popoverRepositionRafId && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(popoverRepositionRafId);
+        popoverRepositionRafId = 0;
+      }
       if (hostDomRafId) {
         const cancelRaf =
           (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function'
@@ -28484,6 +28489,9 @@ function mountWindowOverlay() {
       uiStore.setState({ monitorVisible: false }, { sync: true });
       try {
         resizeObserver?.disconnect();
+      } catch {}
+      try {
+        popoverHeightObserver?.disconnect();
       } catch {}
       try {
         hostDomObserver?.disconnect();
@@ -28536,7 +28544,7 @@ function mountWindowOverlay() {
   window[WINDOW_OVERLAY_KEY] = handle;
   return handle;
 }
-return { mountWindowOverlay };
+return { readUntransformedAnchorRect, measureNaturalStepTableWidth, mountWindowOverlay };
 })();
 
 // --- src/main.js ---

@@ -187,13 +187,14 @@ export const CustomSelect = defineComponent({
       return new Set(normalizeMultiSelection(modelValue, options, allValue));
     }
 
-    function positionMenu() {
+    function positionMenu({ closeIfOutOfBounds = false } = {}) {
       if (!isOpen) return;
       positionAnchoredPopup(rootEl, triggerBtn, menuEl, {
         margin: 6,
         gap: 4,
         maxHeight: isSearchActiveForOptions(getProps().options || []) ? 268 : 220,
         minFlipSpace: 140,
+        onOutOfBounds: closeIfOutOfBounds ? () => toggleOpen(false) : null,
       });
     }
 
@@ -202,7 +203,7 @@ export const CustomSelect = defineComponent({
       if (active) {
         if (disposeReposition) return;
         disposeReposition = bindAnchoredPopupPositioning(rootEl, () => {
-          if (isOpen) positionMenu();
+          if (isOpen) positionMenu({ closeIfOutOfBounds: true });
         }, {
           ignoreScrollTargets: [menuEl, optionsListEl],
         });
