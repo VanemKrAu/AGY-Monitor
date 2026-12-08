@@ -46,11 +46,11 @@ export function normalizeClientUiTheme(raw) {
   if (val === 'liquid_glass' || val === 'liquid-glass' || val === 'liquidglass' || val === 'glass') {
     return 'liquid_glass';
   }
-  return 'default';
+  return 'liquid_glass';
 }
 
 export function resolveSettingsUiTheme(settings) {
-  if (!settings || typeof settings !== 'object') return 'default';
+  if (!settings || typeof settings !== 'object') return 'liquid_glass';
   return normalizeClientUiTheme(settings.uiTheme);
 }
 
@@ -534,6 +534,62 @@ export function applyAppearanceToRoot(targetEl, settings, { includeFontScale = t
 }
 
 /**
+ * Reads an element's effective CSS scale on an axis by comparing viewport bounds
+ * against unscaled layout size; falls back to `1` in headless mock DOMs.
+ */
+export function readElementAxisScale(el, axis = 'x', fallbackEl = null, knownRect = null) {
+  const candidates = fallbackEl && fallbackEl !== el ? [el, fallbackEl] : [el];
+  for (let i = 0; i < candidates.length; i++) {
+    const node = candidates[i];
+    if (!node) continue;
+    const layoutSize = Number(axis === 'x' ? node.offsetWidth : node.offsetHeight);
+    if (!(layoutSize > 0)) continue;
+    const rect = i === 0 && knownRect ? knownRect : node.getBoundingClientRect?.();
+    const rectSize = Number(axis === 'x' ? rect?.width : rect?.height);
+    if (!(rectSize > 0)) continue;
+    const ratio = rectSize / layoutSize;
+    if (Number.isFinite(ratio) && ratio > 0.1 && ratio < 10) {
+      return ratio;
+    }
+  }
+  return 1;
+}
+
+/**
+ * Reads an element's accumulated CSS `zoom` factor without being skewed by
+ * transient `transform: scale(...)` animations; falls back to `1` in mock DOMs.
+ */
+export function readElementCssZoom(el) {
+  if (!el) return 1;
+  const nativeZoom = Number(el.currentCSSZoom);
+  if (Number.isFinite(nativeZoom) && nativeZoom > 0.1 && nativeZoom < 10) {
+    return nativeZoom;
+  }
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    let acc = 1;
+    let cur = el;
+    let depth = 0;
+    while (cur && depth < 16) {
+      try {
+        const raw = window.getComputedStyle(cur)?.zoom;
+        const parsed = Number.parseFloat(raw);
+        if (Number.isFinite(parsed) && parsed > 0.1 && parsed < 10) {
+          acc *= parsed;
+        }
+      } catch {
+        // Ignore mock DOM style lookup errors.
+      }
+      cur = cur.parentElement || (cur.parentNode?.nodeType === 1 ? cur.parentNode : null);
+      depth += 1;
+    }
+    if (Number.isFinite(acc) && acc > 0.1 && acc < 10) {
+      return acc;
+    }
+  }
+  return 1;
+}
+
+/**
  * Attach cursor-tracking specular sheen coordinates (`--lg-mx`, `--lg-my`) onto
  * Liquid Glass cards inside `rootEl`. Active only when `data-ui-theme="liquid-glass"`.
  *
@@ -552,8 +608,10 @@ export function attachLiquidGlassSheen(rootEl) {
     if (!activeCard || !activeCard.style) return;
     const rect = activeCard.getBoundingClientRect?.();
     if (!rect || rect.width <= 0 || rect.height <= 0) return;
-    const rx = Math.round(pendingX - rect.left);
-    const ry = Math.round(pendingY - rect.top);
+    const scaleX = readElementAxisScale(activeCard, 'x', null, rect);
+    const scaleY = readElementAxisScale(activeCard, 'y', null, rect);
+    const rx = Math.round((pendingX - rect.left) / scaleX);
+    const ry = Math.round((pendingY - rect.top) / scaleY);
     activeCard.style.setProperty?.('--lg-mx', `${rx}px`);
     activeCard.style.setProperty?.('--lg-my', `${ry}px`);
   };
@@ -561,7 +619,14 @@ export function attachLiquidGlassSheen(rootEl) {
   const onPointerMove = (e) => {
     if (!isLiquidGlassActiveForElement(rootEl)) return;
     const target = e?.target;
-    const card = target?.closest?.('.panel, .matrix-cell, .live-task-card');
+    let card = target?.closest?.('.panel, .matrix-cell, .live-task-card');
+    if (card?.classList?.contains?.('matrix-cell')) {
+      const summaryPanel = card.closest?.('.session-summary-panel');
+      if (summaryPanel) card = summaryPanel;
+    } else if (card?.classList?.contains?.('panel')) {
+      const outerPanel = card.parentNode?.closest?.('.panel');
+      if (outerPanel) card = outerPanel;
+    }
     if (!card || !rootEl.contains?.(card)) {
       activeCard = null;
       return;

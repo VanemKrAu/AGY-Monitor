@@ -17,6 +17,7 @@ import {
   DEFAULT_STEP_TOKEN_COMBO_FORMAT,
   DEFAULT_TOPBAR_SLOTS,
   DEFAULT_UI_THEME,
+  DEFAULT_WINDOW_MOUNT_MODE,
   FONT_SCALE_KEYS,
   MAX_CLI_STATUSLINE_SLOTS,
   MAX_POPOVER_WIDTH,
@@ -71,6 +72,7 @@ export {
   DEFAULT_STEP_TOKEN_COMBO_FORMAT,
   DEFAULT_TOPBAR_SLOTS,
   DEFAULT_UI_THEME,
+  DEFAULT_WINDOW_MOUNT_MODE,
   FONT_SCALE_KEYS,
   MAX_CLI_STATUSLINE_SLOTS,
   MAX_POPOVER_WIDTH,
@@ -112,11 +114,21 @@ export {
   resolveEffectiveCliStatusLineSlots,
 };
 
+export const CURRENT_SETTINGS_SCHEMA_VERSION = 2;
+
 function isSchemaPlainObject(v) {
   return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 }
 
+export function normalizeSettingsSchemaVersion(rawValue) {
+  if (typeof rawValue === 'number' && Number.isInteger(rawValue) && rawValue >= 1) {
+    return rawValue;
+  }
+  return CURRENT_SETTINGS_SCHEMA_VERSION;
+}
+
 export const DEFAULT_SETTINGS_SCHEMA = Object.freeze({
+  settingsSchemaVersion: CURRENT_SETTINGS_SCHEMA_VERSION,
   language: 'auto',
   uiTheme: DEFAULT_UI_THEME,
   themeAccent: 'host',
@@ -128,7 +140,7 @@ export const DEFAULT_SETTINGS_SCHEMA = Object.freeze({
   orchestratorIdMode: 'compact',
   pluginUpdateMode: 'manual',
   autoUpdatePlugin: false,
-  windowMountMode: 'dual',
+  windowMountMode: DEFAULT_WINDOW_MOUNT_MODE,
   enableWindowOverlay: true,
   popoverWidthMode: 'auto',
   popoverWidth: DEFAULT_POPOVER_WIDTH,
@@ -144,7 +156,6 @@ export const DEFAULT_SETTINGS_SCHEMA = Object.freeze({
   showStepTurnRail: false,
   showStepAgentBadge: true,
   showStepSpeedColor: false,
-  showStepFilterToolbar: false,
   stepTokenComboFormat: DEFAULT_STEP_TOKEN_COMBO_FORMAT,
   stepTableColumns: DEFAULT_STEP_TABLE_COLUMNS,
 });
@@ -181,9 +192,16 @@ export function normalizeFullSettings(rawInput) {
   );
   const modernUi =
     safeRaw.modernUi !== undefined ? normalizeModernUi(safeRaw.modernUi) : true;
+  const uiTheme =
+    safeRaw.uiTheme !== undefined
+      ? normalizeUiTheme(safeRaw.uiTheme)
+      : modernUi
+        ? DEFAULT_UI_THEME
+        : 'default';
   return {
+    settingsSchemaVersion: normalizeSettingsSchemaVersion(safeRaw.settingsSchemaVersion),
     language: normalizeLanguageSetting(safeRaw.language),
-    uiTheme: normalizeUiTheme(safeRaw.uiTheme),
+    uiTheme,
     themeAccent: normalizeThemeAccent(safeRaw.themeAccent),
     fontScale: normalizeFontScale(safeRaw.fontScale),
     modernUi,
@@ -209,8 +227,54 @@ export function normalizeFullSettings(rawInput) {
     showStepTurnRail: safeRaw.showStepTurnRail === true,
     showStepAgentBadge: safeRaw.showStepAgentBadge !== false,
     showStepSpeedColor: safeRaw.showStepSpeedColor === true,
-    showStepFilterToolbar: safeRaw.showStepFilterToolbar === true,
     stepTokenComboFormat: normalizeStepTokenComboFormat(safeRaw.stepTokenComboFormat),
     stepTableColumns: normalizeStepTableColumns(safeRaw.stepTableColumns),
+  };
+}
+
+/**
+ * 对磁盘上持久化的原始用户设置执行一次性 Schema 迁移，并返回归一化结果及是否需要写回磁盘。
+ *
+ * - `v1 -> v2`（v1.3.1）：仅针对缺失 `settingsSchemaVersion >= 2` 且仍停留在非液态玻璃主题
+ *   （`uiTheme: 'default'` 或 `modernUi: false`）的旧版持久化配置，一次性切换至新版
+ *   `liquid_glass` 并写入 `settingsSchemaVersion: 2`；后续无论用户切回经典主题还是升级
+ *   新版本，都会严格继承用户本地选择。
+ *
+ * @param {unknown} rawInput
+ * @returns {{ settings: ReturnType<typeof normalizeFullSettings>, migrated: boolean }}
+ */
+export function migratePersistedSettings(rawInput) {
+  if (!isSchemaPlainObject(rawInput) || Object.keys(rawInput).length === 0) {
+    return { settings: normalizeFullSettings(rawInput), migrated: false };
+  }
+  const rawVer =
+    typeof rawInput.settingsSchemaVersion === 'number' &&
+    Number.isInteger(rawInput.settingsSchemaVersion) &&
+    rawInput.settingsSchemaVersion >= 1
+      ? rawInput.settingsSchemaVersion
+      : 1;
+  if (rawVer < 2) {
+    const hasLegacyNonGlassTheme =
+      (rawInput.uiTheme !== undefined && normalizeUiTheme(rawInput.uiTheme) !== DEFAULT_UI_THEME) ||
+      (rawInput.modernUi !== undefined && !normalizeModernUi(rawInput.modernUi));
+    if (hasLegacyNonGlassTheme) {
+      return {
+        settings: normalizeFullSettings({
+          ...rawInput,
+          uiTheme: DEFAULT_UI_THEME,
+          modernUi: true,
+          experimentalModernUi: true,
+          settingsSchemaVersion: CURRENT_SETTINGS_SCHEMA_VERSION,
+        }),
+        migrated: true,
+      };
+    }
+  }
+  return {
+    settings: normalizeFullSettings({
+      ...rawInput,
+      settingsSchemaVersion: Math.max(rawVer, CURRENT_SETTINGS_SCHEMA_VERSION),
+    }),
+    migrated: false,
   };
 }

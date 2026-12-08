@@ -6,6 +6,7 @@
 
 import { defineComponent } from '../../core/component.js';
 import {
+  bindAnchoredPopupPositioning,
   h,
   isEventInside,
   patchAttr,
@@ -186,34 +187,29 @@ export const CustomSelect = defineComponent({
       return new Set(normalizeMultiSelection(modelValue, options, allValue));
     }
 
-    function positionMenu() {
+    function positionMenu({ closeIfOutOfBounds = false } = {}) {
       if (!isOpen) return;
       positionAnchoredPopup(rootEl, triggerBtn, menuEl, {
         margin: 6,
         gap: 4,
         maxHeight: isSearchActiveForOptions(getProps().options || []) ? 268 : 220,
         minFlipSpace: 140,
+        onOutOfBounds: closeIfOutOfBounds ? () => toggleOpen(false) : null,
       });
     }
 
-    let boundReposition = false;
-    function handleViewportChange(e) {
-      if (!isOpen) return;
-      if (e?.type === 'scroll' && (e.target === menuEl || e.target === optionsListEl)) return;
-      positionMenu();
-    }
-
+    let disposeReposition = null;
     function setRepositionListeners(active) {
-      if (active === boundReposition) return;
-      boundReposition = active;
-      if (typeof window !== 'undefined' && window.addEventListener) {
-        if (active) {
-          window.addEventListener('resize', handleViewportChange, { passive: true });
-          window.addEventListener('scroll', handleViewportChange, true);
-        } else {
-          window.removeEventListener('resize', handleViewportChange);
-          window.removeEventListener('scroll', handleViewportChange, true);
-        }
+      if (active) {
+        if (disposeReposition) return;
+        disposeReposition = bindAnchoredPopupPositioning(rootEl, () => {
+          if (isOpen) positionMenu({ closeIfOutOfBounds: true });
+        }, {
+          ignoreScrollTargets: [menuEl, optionsListEl],
+        });
+      } else if (disposeReposition) {
+        disposeReposition();
+        disposeReposition = null;
       }
     }
 

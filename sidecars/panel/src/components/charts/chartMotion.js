@@ -7,6 +7,7 @@ import {
   patchAttr,
   patchClasses,
   patchStyleVar,
+  readElementAxisScale,
   resolvePopupBoundaryRect,
 } from '../../core/domPatch.js';
 
@@ -601,13 +602,15 @@ export function createFloatingChartTooltipController({
     remeasureTip = false,
   }) {
     const wrapRect = getWrapRect();
+    const scaleX = readElementAxisScale(containerEl, 'x', null, wrapRect);
+    const scaleY = readElementAxisScale(containerEl, 'y', null, wrapRect);
     const wrapW =
       wrapRect && wrapRect.width > 0
-        ? wrapRect.width
+        ? wrapRect.width / scaleX
         : Number(containerEl.clientWidth || viewWidth || defaultViewWidth);
     const wrapH =
       wrapRect && wrapRect.height > 0
-        ? wrapRect.height
+        ? wrapRect.height / scaleY
         : Number(containerEl.offsetHeight || viewHeight || defaultViewHeight);
 
     if (remeasureTip || !(cachedTipW > 0) || !(cachedTipH > 0)) {
@@ -625,8 +628,8 @@ export function createFloatingChartTooltipController({
       wrapRect.width > 0 &&
       wrapRect.height > 0;
 
-    const anchorX = hasPointer ? Number(pointer.clientX) - wrapRect.left : fallbackX;
-    const anchorY = hasPointer ? Number(pointer.clientY) - wrapRect.top : fallbackY;
+    const anchorX = hasPointer ? (Number(pointer.clientX) - wrapRect.left) / scaleX : fallbackX;
+    const anchorY = hasPointer ? (Number(pointer.clientY) - wrapRect.top) / scaleY : fallbackY;
 
     if (cachedClipRect === undefined) {
       const intersected = resolvePopupBoundaryRect(containerEl, {
@@ -643,12 +646,14 @@ export function createFloatingChartTooltipController({
     }
     const hasClip =
       clipRect?.width > 0 && clipRect.height > 0 && wrapRect?.width > 0 && wrapRect.height > 0;
-    const minX = hasClip ? Math.max(4, clipRect.left - wrapRect.left + 6) : 4;
+    const minX = hasClip ? Math.max(4, (clipRect.left - wrapRect.left) / scaleX + 6) : 4;
     const availableRight = hasClip
-      ? Math.min(wrapW - 4, clipRect.right - wrapRect.left - 6)
+      ? Math.min(wrapW - 4, (clipRect.right - wrapRect.left) / scaleX - 6)
       : wrapW - 4;
-    const minY = hasClip ? clipRect.top - wrapRect.top + 6 : -tipH - 16;
-    const availableBottom = hasClip ? clipRect.bottom - wrapRect.top - 6 : wrapH + tipH + 16;
+    const minY = hasClip ? (clipRect.top - wrapRect.top) / scaleY + 6 : -tipH - 16;
+    const availableBottom = hasClip
+      ? (clipRect.bottom - wrapRect.top) / scaleY - 6
+      : wrapH + tipH + 16;
     if (hasClip && (availableRight - minX < tipW || availableBottom - minY < tipH)) {
       hide();
       return false;

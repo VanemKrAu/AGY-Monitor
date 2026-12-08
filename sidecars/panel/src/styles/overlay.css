@@ -16,7 +16,7 @@
   pointer-events: auto;
   user-select: none;
   font-family: "Google Sans Flex", "Google Sans", system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  font-size: 12px;
+  font-size: var(--fs-md);
   font-weight: 450;
   font-stretch: 100%;
   font-variation-settings: normal;
@@ -107,7 +107,7 @@
   box-shadow: none;
   border-radius: var(--radius-sm);
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--fs-md);
   font-weight: 450;
   line-height: 18px;
   letter-spacing: 0.015em;
@@ -186,7 +186,7 @@
   box-shadow: none;
   border-radius: var(--radius-sm);
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--fs-md);
   font-weight: 450;
   line-height: 18px;
   letter-spacing: 0.015em;
@@ -407,7 +407,7 @@
   border: 1px solid color-mix(in srgb, var(--accent-primary) 24%, transparent);
   border-radius: var(--radius-pill);
   font-family: inherit;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   line-height: 18px;
   letter-spacing: 0.01em;
@@ -580,10 +580,12 @@
 }
 
 .wm-popover-panel .app-shell {
+  width: 100%;
   height: auto;
   max-height: inherit;
   min-height: 0;
   max-width: none;
+  align-self: stretch;
 }
 
 .wm-popover-panel .view-pane {
@@ -598,7 +600,7 @@
 
 .wm-popover-panel.is-floating .app-shell {
   flex: 1;
-  width: auto;
+  width: 100%;
   height: auto;
   min-height: 0;
 }
@@ -607,14 +609,6 @@
 .wm-popover-panel.is-floating .view-pane {
   flex: 1;
   min-height: 0;
-}
-
-.wm-popover-panel.is-floating .viewport-stage {
-  container-type: size;
-}
-
-.wm-popover-panel.is-floating .steps-embedded-panel > .table-scroll-host {
-  max-height: clamp(200px, 76cqh, 640px);
 }
 
 .wm-floating-bar,
@@ -638,6 +632,7 @@
 
 .wm-floating-brand {
   display: inline-flex;
+  flex: 0 1 auto;
   align-items: center;
   gap: 5px;
   min-width: 0;
@@ -661,11 +656,45 @@
 
 .wm-floating-summary {
   display: inline-flex;
+  flex: 0 1 auto;
   align-items: center;
   gap: 4px;
   min-width: 0;
   overflow: hidden;
   font-size: var(--fs-sm);
+}
+
+.wm-floating-summary .wm-cap-slot {
+  height: calc(18px * var(--ui-font-scale, 1));
+  line-height: calc(18px * var(--ui-font-scale, 1));
+}
+
+.wm-floating-summary .wm-slot-text {
+  line-height: calc(18px * var(--ui-font-scale, 1));
+}
+
+.wm-floating-summary .wm-ring-svg {
+  width: calc(14px * var(--ui-font-scale, 1));
+  height: calc(14px * var(--ui-font-scale, 1));
+}
+
+.wm-floating-summary .wm-ctx-seg {
+  width: auto;
+  min-width: calc(58px * var(--ui-font-scale, 1));
+}
+
+.wm-floating-summary .wm-ctx-pct {
+  min-width: calc(28px * var(--ui-font-scale, 1));
+}
+
+.wm-floating-summary .wm-seg-speed,
+.wm-floating-summary .wm-speed-text {
+  width: auto;
+  min-width: calc(58px * var(--ui-font-scale, 1));
+}
+
+.wm-floating-summary .wm-sep {
+  height: calc(12px * var(--ui-font-scale, 1));
 }
 
 .wm-floating-summary.is-running .wm-multi-dot {
@@ -787,6 +816,8 @@
   top: 42px;
   left: 12px;
   width: min(calc(522px * var(--ui-panel-scale, 1)), calc(100vw - 24px));
+  container-type: inline-size;
+  container-name: agy-panel;
   max-height: calc(100vh - 54px);
   padding: var(--space-3) var(--space-4);
   display: flex;

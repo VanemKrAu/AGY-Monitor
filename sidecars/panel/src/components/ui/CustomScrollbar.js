@@ -5,7 +5,12 @@
  */
 
 import { defineComponent } from '../../core/component.js';
-import { h, patchClasses, patchStyleVar } from '../../core/domPatch.js';
+import {
+  h,
+  patchClasses,
+  patchStyleVar,
+  readElementAxisScale,
+} from '../../core/domPatch.js';
 
 export const CustomScrollbar = defineComponent({
   name: 'CustomScrollbar',
@@ -83,7 +88,8 @@ export const CustomScrollbar = defineComponent({
       const thumbHeight = Math.max(24, Math.round((clientHeight / scrollHeight) * railHeight));
       const maxThumbTop = Math.max(1, railHeight - thumbHeight);
 
-      const deltaY = (e.clientY || 0) - dragStartY;
+      const scaleY = readElementAxisScale(railEl, 'y', hostEl);
+      const deltaY = ((e.clientY || 0) - dragStartY) / scaleY;
       const scrollDelta = (deltaY / maxThumbTop) * overflow;
       contentEl.scrollTop = Math.max(0, Math.min(overflow, dragStartScrollTop + scrollDelta));
       syncThumb();

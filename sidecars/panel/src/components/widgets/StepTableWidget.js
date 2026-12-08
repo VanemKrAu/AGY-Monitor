@@ -13,6 +13,7 @@ import {
   patchKeyedList,
   patchStyleVar,
   patchText,
+  readElementAxisScale,
 } from '../../core/domPatch.js';
 import {
   buildStepAnomalyDiagnostic,
@@ -441,6 +442,7 @@ export const StepTableWidget = defineComponent({
   name: 'StepTableWidget',
   setup({ props, onCleanup }) {
     const standalone = Boolean(props.standalone);
+    const scrollViewport = props.scrollViewport;
     const interactiveBadges = props.interactiveBadges !== false;
     const onSelectAgentScopes =
       typeof props.onSelectAgentScopes === 'function' ? props.onSelectAgentScopes : null;
@@ -535,15 +537,27 @@ export const StepTableWidget = defineComponent({
       stepsTbody,
     ]);
     const stepsTablePane = h('div', { className: 'table-viewport is-step-table' }, [stepsTableEl]);
+    const scrollEl = scrollViewport || stepsTablePane;
 
     const turnTipEl = h('div', {
       className: 'turn-prompt-tip',
       role: 'tooltip',
       hidden: true,
     });
-    const hideTurnTip = () => patchAttr(turnTipEl, 'hidden', true);
+    const hideTurnTip = () => {
+      patchAttr(turnTipEl, 'hidden', true);
+      if (turnTipEl.style) {
+        turnTipEl.style.maxHeight = '';
+        turnTipEl.style.maxWidth = '';
+      }
+    };
 
-    const anomalyTipTitleEl = h('div', { className: 'step-anomaly-tip-title' });
+    const anomalyTipStepEl = h('span', { className: 'step-anomaly-tip-step text-mono', hidden: true });
+    const anomalyTipTitleTextEl = h('span', { className: 'step-anomaly-tip-title-text' });
+    const anomalyTipTitleEl = h('div', { className: 'step-anomaly-tip-title' }, [
+      anomalyTipStepEl,
+      anomalyTipTitleTextEl,
+    ]);
     const anomalyTipSubEl = h('div', { className: 'step-anomaly-tip-sub text-mono', hidden: true });
     const anomalyTipHeadEl = h('div', { className: 'step-anomaly-tip-head' }, [
       anomalyTipTitleEl,
@@ -560,7 +574,21 @@ export const StepTableWidget = defineComponent({
       },
       [anomalyTipHeadEl, anomalyTipListEl, anomalyTipHintEl]
     );
-    const hideAnomalyTip = () => patchAttr(anomalyTipEl, 'hidden', true);
+    let activeAnomalyRow = null;
+    const hideAnomalyTip = () => {
+      activeAnomalyRow = null;
+      patchAttr(anomalyTipEl, 'hidden', true);
+      patchClasses(anomalyTipEl, { 'is-scrollable': false, 'is-constrained': false });
+      if (anomalyTipEl.scrollTop) anomalyTipEl.scrollTop = 0;
+      if (anomalyTipEl.style) {
+        anomalyTipEl.style.maxHeight = '';
+        anomalyTipEl.style.maxWidth = '';
+      }
+    };
+    const isPointerMovingIntoAnomalyTip = (event) => {
+      const target = event?.relatedTarget;
+      return Boolean(target && (target === anomalyTipEl || anomalyTipEl.contains?.(target)));
+    };
 
     const standaloneHostEl = standalone
       ? h('div', { className: 'step-table-preview-host' }, [
@@ -581,6 +609,13 @@ export const StepTableWidget = defineComponent({
       }
     }
 
+    function isTableHidden() {
+      for (let cur = stepsTablePane; cur; cur = cur.parentNode) {
+        if (cur.hasAttribute?.('hidden')) return true;
+      }
+      return false;
+    }
+
     function positionFloatingTip(tipEl, anchorEl) {
       const boundsEl = boundsContainerGetter?.();
       if (
@@ -593,19 +628,63 @@ export const StepTableWidget = defineComponent({
       const panelRect = boundsEl.getBoundingClientRect();
       const anchorRect = anchorEl.getBoundingClientRect();
       if (!(panelRect.width > 0 && panelRect.height > 0)) return;
-      const tipH = tipEl.offsetHeight || 56;
-      const tipW = tipEl.offsetWidth || 220;
-      const placeAbove =
-        panelRect.bottom - anchorRect.bottom < tipH + 10 &&
-        anchorRect.top - panelRect.top > tipH + 6;
-      const topPx = placeAbove
-        ? Math.max(4, Math.round(anchorRect.top - panelRect.top - tipH - 5))
-        : Math.round(anchorRect.bottom - panelRect.top + 5);
-      const maxLeft = Math.max(6, Math.round(panelRect.width - tipW - 8));
-      const leftPx = Math.min(
-        maxLeft,
-        Math.max(6, Math.round(anchorRect.left - panelRect.left))
-      );
+      const viewportRect = scrollViewport?.getBoundingClientRect?.() || panelRect;
+      const visibleTop = Math.max(panelRect.top, viewportRect.top);
+      const visibleBottom = Math.min(panelRect.bottom, viewportRect.bottom);
+      const visibleLeft = Math.max(panelRect.left, viewportRect.left);
+      const visibleRight = Math.min(panelRect.right, viewportRect.right);
+      if (visibleBottom <= visibleTop || visibleRight <= visibleLeft) {
+        patchAttr(tipEl, 'hidden', true);
+        return;
+      }
+      if (tipEl.style) {
+        tipEl.style.maxHeight = '';
+        tipEl.style.maxWidth = '';
+      }
+      if (tipEl === anomalyTipEl) {
+        patchClasses(anomalyTipEl, { 'is-scrollable': false, 'is-constrained': false });
+      }
+      const scaleX = readElementAxisScale(boundsEl, 'x', null, panelRect);
+      const scaleY = readElementAxisScale(boundsEl, 'y', null, panelRect);
+      const visTop = (visibleTop - panelRect.top) / scaleY;
+      const visBottom = (visibleBottom - panelRect.top) / scaleY;
+      const visLeft = (visibleLeft - panelRect.left) / scaleX;
+      const visRight = (visibleRight - panelRect.left) / scaleX;
+      const availVisW = Math.max(80, Math.floor(visRight - visLeft - 14));
+      const availVisH = Math.max(36, Math.floor(visBottom - visTop - 8));
+      const naturalW = tipEl.offsetWidth || 220;
+      if (tipEl.style && naturalW > availVisW) {
+        tipEl.style.maxWidth = `${availVisW}px`;
+      }
+      let naturalH =
+        Math.max(Number(tipEl.scrollHeight || 0), Number(tipEl.offsetHeight || 0)) || 56;
+      if (tipEl === anomalyTipEl && naturalH > availVisH) {
+        patchClasses(anomalyTipEl, { 'is-constrained': true });
+        if (tipEl.style && availVisW > 300) {
+          tipEl.style.maxWidth = `${Math.min(availVisW, 440)}px`;
+        }
+        naturalH =
+          Math.max(Number(tipEl.scrollHeight || 0), Number(tipEl.offsetHeight || 0)) || naturalH;
+      }
+      if (tipEl.style && naturalH > availVisH) {
+        tipEl.style.maxHeight = `${availVisH}px`;
+        if (tipEl === anomalyTipEl && naturalH > availVisH + 1) {
+          patchClasses(anomalyTipEl, { 'is-scrollable': true });
+        }
+      }
+      const tipW = Math.min(tipEl.offsetWidth || naturalW, availVisW);
+      const tipH = Math.min(tipEl.offsetHeight || naturalH, availVisH);
+      const anchorTop = (anchorRect.top - panelRect.top) / scaleY;
+      const anchorBottom = (anchorRect.bottom - panelRect.top) / scaleY;
+      const anchorLeft = (anchorRect.left - panelRect.left) / scaleX;
+      const spaceBelow = visBottom - anchorBottom;
+      const spaceAbove = anchorTop - visTop;
+      const placeAbove = spaceBelow < Math.min(tipH, availVisH) + 10 && spaceAbove > spaceBelow;
+      const tipTop = placeAbove ? anchorTop - tipH - 5 : anchorBottom + 5;
+      const topPx = Math.round(Math.max(visTop + 4, Math.min(tipTop, visBottom - tipH - 4)));
+      const minLeft = Math.round(visLeft + 6);
+      const maxLeft = Math.max(minLeft, Math.round(visRight - tipW - 8));
+      const leftPx = Math.min(maxLeft, Math.max(minLeft, Math.round(anchorLeft)));
       tipEl.style.top = `${topPx}px`;
       tipEl.style.left = `${leftPx}px`;
     }
@@ -628,12 +707,19 @@ export const StepTableWidget = defineComponent({
         return;
       }
       hideTurnTip();
+      activeAnomalyRow =
+        String(anchorEl.tagName || '').toUpperCase() === 'TR'
+          ? anchorEl
+          : anchorEl.parentNode || anchorEl;
       patchClasses(anomalyTipEl, {
         'is-danger': diag.severity === 'danger',
         'is-compaction': diag.severity === 'compaction',
         'is-timing': diag.severity === 'timing',
       });
-      patchText(anomalyTipTitleEl, diag.title);
+      const stepBadge = String(diag.stepBadge || '');
+      patchAttr(anomalyTipStepEl, 'hidden', !stepBadge);
+      patchText(anomalyTipStepEl, stepBadge);
+      patchText(anomalyTipTitleTextEl, diag.title);
       patchAttr(anomalyTipSubEl, 'hidden', !diag.sub);
       if (diag.sub) patchText(anomalyTipSubEl, diag.sub);
 
@@ -701,6 +787,7 @@ export const StepTableWidget = defineComponent({
     let scrollRafId = 0;
     let calibrateRafId = 0;
     let lastFontScale = 1;
+    let pendingFontScaleAnchor = null;
     let calibratedSingleRowH = 0;
     let calibratedReasonRowH = 0;
     let lockedColKey = '';
@@ -741,13 +828,14 @@ export const StepTableWidget = defineComponent({
         unlockColumnWidths();
       }
 
+      const scaleX = readElementAxisScale(stepsTablePane, 'x');
       const widths = [];
       for (let i = 0; i < colCount; i++) {
-        const w = Number(ths[i]?.getBoundingClientRect?.()?.width || 0);
+        const w = Number(ths[i]?.getBoundingClientRect?.()?.width || 0) / scaleX;
         if (!Number.isFinite(w) || w <= 0) return;
         widths.push(w);
       }
-      const tableW = Number(stepsTableEl.getBoundingClientRect?.()?.width || 0);
+      const tableW = Number(stepsTableEl.getBoundingClientRect?.()?.width || 0) / scaleX;
       if (!Number.isFinite(tableW) || tableW <= 0) return;
 
       for (let i = 0; i < colCount; i++) {
@@ -817,6 +905,77 @@ export const StepTableWidget = defineComponent({
         else hi = mid - 1;
       }
       return lo;
+    }
+
+    function readBodyViewport() {
+      const height = scrollEl.clientHeight || FALLBACK_VIEWPORT_H;
+      if (scrollViewport) {
+        // The rect difference accounts for scrollTop and for content above the table.
+        const viewportRect = scrollEl.getBoundingClientRect?.();
+        const bodyRect = stepsTbody.getBoundingClientRect?.();
+        const scaleY = readElementAxisScale(scrollEl, 'y', stepsTablePane, viewportRect);
+        const top =
+          ((viewportRect?.top || 0) - (bodyRect?.top || 0)) / scaleY +
+          (scrollEl.clientTop || 0);
+        return { top, height };
+      }
+      const rawTheadH = stepsThead.getBoundingClientRect?.()?.height;
+      const theadH =
+        stepsThead.offsetHeight ||
+        (rawTheadH > 0 ? rawTheadH / readElementAxisScale(stepsThead, 'y', stepsTablePane) : 0) ||
+        getEstRowHeights().single;
+      return { top: Math.max(0, (scrollEl.scrollTop || 0) - theadH), height };
+    }
+
+    function captureVisibleStepAnchor() {
+      if (!activeDataset?.isVirtualized || !activeDataset.tableSteps?.length) return null;
+      const curScrollTop = Number(scrollEl.scrollTop || 0);
+      if (!(curScrollTop > 0)) return null;
+      const { top } = readBodyViewport();
+      if (!(top > 0)) return null;
+      const { tableSteps, rowTops, cascadeId } = activeDataset;
+      const idx = findRowIndexAtOffset(rowTops, tableSteps.length, top);
+      const rowStart = rowTops[idx] || 0;
+      const rowH = Math.max(1, (rowTops[idx + 1] || rowStart) - rowStart);
+      return {
+        idx,
+        rowKey: getStepSelectionKey(tableSteps[idx], cascadeId),
+        frac: Math.max(0, Math.min(1, (top - rowStart) / rowH)),
+        lastSetScrollTop: null,
+      };
+    }
+
+    function resolveAnchoredScrollTop(anchor, ds) {
+      if (!anchor || !ds?.isVirtualized || !ds.rowTops || !ds.tableSteps?.length) return null;
+      const { tableSteps, rowTops, cascadeId } = ds;
+      let targetIdx = -1;
+      if (
+        anchor.idx >= 0 &&
+        anchor.idx < tableSteps.length &&
+        getStepSelectionKey(tableSteps[anchor.idx], cascadeId) === anchor.rowKey
+      ) {
+        targetIdx = anchor.idx;
+      } else {
+        for (let i = 0; i < tableSteps.length; i++) {
+          if (getStepSelectionKey(tableSteps[i], cascadeId) === anchor.rowKey) {
+            targetIdx = i;
+            break;
+          }
+        }
+      }
+      if (targetIdx < 0) return null;
+      const rowStart = rowTops[targetIdx] || 0;
+      const rowH = Math.max(1, (rowTops[targetIdx + 1] || rowStart) - rowStart);
+      const nextViewTop = rowStart + anchor.frac * rowH;
+      // Compute offset dynamically from live DOM geometry so sibling cards resizing above the table stay aligned
+      const curBodyOffset = scrollViewport
+        ? Number(scrollEl.scrollTop || 0) - readBodyViewport().top
+        : Number(
+            stepsThead.offsetHeight ||
+              stepsThead.getBoundingClientRect?.()?.height ||
+              getEstRowHeights().single
+          );
+      return Math.max(0, Math.round((curBodyOffset + nextViewTop) * 100) / 100);
     }
 
     function syncFontScaleIfChanged() {
@@ -902,7 +1061,8 @@ export const StepTableWidget = defineComponent({
     function moveAlongTurnRail(event) {
       const { badge, prompt, rowDiagGetter, timingDiagGetter } = hoverRows.get(this);
       const rect = this.getBoundingClientRect?.();
-      const relX = rect ? (event?.clientX ?? 0) - rect.left : 0;
+      const scaleX = rect ? readElementAxisScale(this, 'x', null, rect) : 1;
+      const relX = rect ? ((event?.clientX ?? 0) - rect.left) / scaleX : 0;
       if (event?.target !== badge && relX <= 18) {
         showTurnTip(this, prompt);
       } else {
@@ -921,7 +1081,7 @@ export const StepTableWidget = defineComponent({
       hideTurnTip();
       if (entry?.rowDiagGetter && entry.tr && event?.relatedTarget && entry.tr.contains?.(event.relatedTarget)) {
         showAnomalyTip(entry.rowAnchorEl || this, entry.rowDiagGetter());
-      } else if (entry?.timingDiagGetter) {
+      } else if (entry?.timingDiagGetter && !isPointerMovingIntoAnomalyTip(event)) {
         hideAnomalyTip();
       }
     }
@@ -944,6 +1104,9 @@ export const StepTableWidget = defineComponent({
 
     function leaveTimingCell(event) {
       const entry = timingHoverRows.get(this);
+      if (isPointerMovingIntoAnomalyTip(event)) {
+        return;
+      }
       if (
         entry?.rowDiagGetter &&
         entry.tr &&
@@ -972,13 +1135,17 @@ export const StepTableWidget = defineComponent({
 
     function calibrateRowHeights() {
       calibrateRafId = 0;
-      if (!activeDataset?.isVirtualized) return;
-      if (Number(stepsTablePane.clientHeight || 0) <= 0) return;
+      if (!activeDataset?.isVirtualized || isTableHidden()) return;
+      if (!(stepsTablePane.clientHeight > 0) || !(scrollEl.clientHeight > 0)) return;
       lockColumnWidthsIfNeeded();
       const needSingle = calibratedSingleRowH <= 0;
       const needReason = calibratedReasonRowH <= 0 && activeDataset.hasAnyReason;
-      if (!needSingle && !needReason) return;
+      if (!needSingle && !needReason) {
+        pendingFontScaleAnchor = null;
+        return;
+      }
 
+      const scaleY = readElementAxisScale(scrollEl, 'y', stepsTablePane);
       let measuredSingle = 0;
       let measuredReason = 0;
       // Measure contiguous run of normal rows to eliminate single-row subpixel/border-collapse drift.
@@ -998,7 +1165,8 @@ export const StepTableWidget = defineComponent({
         const isReason = tr.dataset?.hasReason === '1';
         if (!isReason && needSingle) {
           const rect = tr.getBoundingClientRect?.();
-          const hVal = Number(rect?.height || tr.offsetHeight || 0);
+          const rectH = Number(rect?.height || 0);
+          const hVal = rectH > 0 ? rectH / scaleY : Number(tr.offsetHeight || 0);
           if (hVal >= 14 && hVal <= 120) {
             if (!measuredSingle) measuredSingle = hVal;
             if (rect && Number.isFinite(rect.top) && Number.isFinite(rect.bottom) && rect.bottom > rect.top) {
@@ -1008,7 +1176,7 @@ export const StepTableWidget = defineComponent({
               runEndBottom = rect.bottom;
               runCount += 1;
               if (runCount > bestRunCount && runCount >= 2) {
-                const stride = (runEndBottom - runStartTop) / runCount;
+                const stride = (runEndBottom - runStartTop) / runCount / scaleY;
                 if (stride >= 14 && stride <= 120) {
                   bestRunCount = runCount;
                   bestRunStride = stride;
@@ -1019,7 +1187,8 @@ export const StepTableWidget = defineComponent({
         } else {
           runCount = 0;
           if (isReason && needReason && !measuredReason) {
-            const hVal = Number(tr.getBoundingClientRect?.()?.height || tr.offsetHeight || 0);
+            const rectH = Number(tr.getBoundingClientRect?.()?.height || 0);
+            const hVal = rectH > 0 ? rectH / scaleY : Number(tr.offsetHeight || 0);
             if (hVal >= 18 && hVal <= 160) measuredReason = hVal;
           }
         }
@@ -1045,21 +1214,35 @@ export const StepTableWidget = defineComponent({
       }
 
       if (changed && activeDataset) {
+        const fsAnchor = pendingFontScaleAnchor;
+        pendingFontScaleAnchor = null;
         const prevTops = activeDataset.rowTops;
-        const anchorIdx = renderedSliceStart > 0 ? renderedSliceStart : 0;
-        const prevAnchorTop = prevTops ? prevTops[anchorIdx] : 0;
+        const anchorIdx = renderedSliceStart;
+        const { top } = readBodyViewport();
         const rebuilt = buildRowTops(activeDataset.tableSteps.length, activeDataset.hasReasonFlags);
         activeDataset.rowTops = rebuilt.rowTops;
         activeDataset.totalBodyH = rebuilt.totalBodyH;
-        const curScrollTop = Number(stepsTablePane.scrollTop || 0);
-        if (anchorIdx > 0 && curScrollTop > 0) {
-          const delta = rebuilt.rowTops[anchorIdx] - prevAnchorTop;
-          if (Math.abs(delta) >= 0.5) {
-            stepsTablePane.scrollTop = Math.max(0, curScrollTop + delta);
-          }
+        const fsScrollTop = fsAnchor ? resolveAnchoredScrollTop(fsAnchor, activeDataset) : null;
+        if (fsScrollTop !== null) {
+          renderCurrentWindow({ force: true, anchorScrollTop: fsScrollTop });
+        } else {
+          const actualMountedEnd =
+            anchorIdx >= 0 && renderedSliceEnd > anchorIdx
+              ? prevTops[anchorIdx] + (rebuilt.rowTops[renderedSliceEnd] - rebuilt.rowTops[anchorIdx])
+              : 0;
+          // Adjust the spacer ahead of the mounted rows only while they cover the viewport top.
+          const canAnchor = anchorIdx > 0 && (scrollViewport
+            ? top >= prevTops[anchorIdx] && top < actualMountedEnd
+            : scrollEl.scrollTop > 0);
+          const delta = canAnchor ? rebuilt.rowTops[anchorIdx] - prevTops[anchorIdx] : 0;
+          const anchorScrollTop = Math.abs(delta) >= 0.5
+            ? Math.max(0, scrollEl.scrollTop + delta)
+            : null;
+          renderCurrentWindow({ force: true, anchorScrollTop });
         }
-        renderCurrentWindow({ force: true, enteringRowKeys: null });
         onVirtualHeightChange?.();
+      } else {
+        pendingFontScaleAnchor = null;
       }
     }
 
@@ -1081,7 +1264,7 @@ export const StepTableWidget = defineComponent({
       }
     }
 
-    function renderCurrentWindow({ force = false, enteringRowKeys = null } = {}) {
+    function renderCurrentWindow({ force = false, enteringRowKeys = null, anchorScrollTop = null } = {}) {
       const ds = activeDataset;
       if (!ds) return;
       const {
@@ -1112,15 +1295,10 @@ export const StepTableWidget = defineComponent({
       let bottomSpacerH = 0;
 
       if (isVirtualized) {
-        const scrollTop = syncScrollHeaderState();
-        const rawClientH = Number(stepsTablePane.clientHeight || 0);
-        const viewportH = rawClientH > 0 ? rawClientH : FALLBACK_VIEWPORT_H;
-        const rawTheadH = Number(
-          stepsThead.offsetHeight || stepsThead.getBoundingClientRect?.()?.height || 0
-        );
-        const theadH = rawTheadH > 0 ? rawTheadH : getEstRowHeights().single;
-        const viewTop = Math.max(0, scrollTop - theadH);
-        const viewBottom = viewTop + viewportH;
+        const { top, height } = readBodyViewport();
+        const rawViewTop = anchorScrollTop === null ? top : top + anchorScrollTop - scrollEl.scrollTop;
+        const viewTop = Math.min(rawViewTop, Math.max(0, totalBodyH - height));
+        const viewBottom = viewTop + height;
         const firstVis = findRowIndexAtOffset(rowTops, n, viewTop);
         const lastVis = findRowIndexAtOffset(rowTops, n, viewBottom);
 
@@ -1528,7 +1706,9 @@ export const StepTableWidget = defineComponent({
             tr.onmouseenter = () => {
               showAnomalyTip(anchorEl, rowDiagGetter());
             };
-            tr.onmouseleave = hideAnomalyTip;
+            tr.onmouseleave = (event) => {
+              if (!isPointerMovingIntoAnomalyTip(event)) hideAnomalyTip();
+            };
           } else {
             tr.onmouseenter = null;
             tr.onmouseleave = null;
@@ -1635,6 +1815,8 @@ export const StepTableWidget = defineComponent({
       renderedTopSpacerH = topSpacerH;
       renderedBottomSpacerH = bottomSpacerH;
 
+      // Apply the anchor after the spacers establish the new scroll range.
+      if (anchorScrollTop !== null) scrollEl.scrollTop = anchorScrollTop;
       // Replacing rows or spacers can clamp scrollTop before a scroll event arrives.
       syncScrollHeaderState();
       if (isVirtualized) {
@@ -1643,54 +1825,144 @@ export const StepTableWidget = defineComponent({
     }
 
     function refreshViewport() {
+      if (isTableHidden()) return;
       if (!activeDataset?.isVirtualized) {
         syncScrollHeaderState();
         return;
       }
+      const preScaleAnchor =
+        Math.abs(readUiFontScale() - lastFontScale) >= 0.005 ? captureVisibleStepAnchor() : null;
       const scaleChanged = syncFontScaleIfChanged();
+      const anchorScrollTop = scaleChanged
+        ? resolveAnchoredScrollTop(preScaleAnchor, activeDataset)
+        : null;
       const paneW = Number(stepsTablePane.clientWidth || 0);
       if (lockedColKey && paneW > 0 && Math.abs(paneW - lockedPaneWidth) >= 1) {
         unlockColumnWidths();
       }
-      renderCurrentWindow({ force: scaleChanged, enteringRowKeys: null });
+      renderCurrentWindow({
+        force: scaleChanged,
+        enteringRowKeys: null,
+        anchorScrollTop,
+      });
+      if (scaleChanged) {
+        pendingFontScaleAnchor =
+          preScaleAnchor && anchorScrollTop !== null
+            ? { ...preScaleAnchor, lastSetScrollTop: Number(scrollEl.scrollTop || 0) }
+            : null;
+      }
       scheduleCalibrateRowHeights();
     }
 
     function syncScrollHeaderState() {
+      if (scrollViewport) return;
       const scrollTop = Math.max(0, stepsTablePane.scrollTop || 0);
       patchClasses(stepsTablePane, { 'is-scrolled': scrollTop > 0 });
       patchStyleVar(stepsTbody, '--step-scroll-top', scrollTop > 0 ? `${scrollTop}px` : null);
-      return scrollTop;
     }
 
-    function onPaneScroll() {
+    function onViewportScroll() {
       syncScrollHeaderState();
-      hideTurnTip();
-      hideAnomalyTip();
-      if (!activeDataset?.isVirtualized) return;
+      hideFloatingTips();
+      if (
+        pendingFontScaleAnchor &&
+        Math.abs(Number(scrollEl.scrollTop || 0) - Number(pendingFontScaleAnchor.lastSetScrollTop || 0)) > 2
+      ) {
+        pendingFontScaleAnchor = null;
+      }
+      if (!activeDataset?.isVirtualized || isTableHidden()) return;
       if (typeof requestAnimationFrame === 'function') {
         if (scrollRafId) return;
         scrollRafId = requestAnimationFrame(() => {
           scrollRafId = 0;
-          renderCurrentWindow({ force: false, enteringRowKeys: null });
+          if (!isTableHidden()) renderCurrentWindow();
         });
       } else {
-        renderCurrentWindow({ force: false, enteringRowKeys: null });
+        renderCurrentWindow();
       }
     }
 
-    function onTbodyLeave() {
+    function hideFloatingTips() {
       hideTurnTip();
       hideAnomalyTip();
     }
 
-    stepsTablePane.addEventListener('scroll', onPaneScroll, { passive: true });
-    stepsTbody.addEventListener('mouseleave', onTbodyLeave);
+    function onTbodyMouseLeave(event) {
+      hideTurnTip();
+      if (!isPointerMovingIntoAnomalyTip(event)) {
+        hideAnomalyTip();
+      }
+    }
 
-    let paneResizeObs = null;
-    if (typeof ResizeObserver === 'function') {
-      paneResizeObs = new ResizeObserver(refreshViewport);
-      paneResizeObs.observe(stepsTablePane);
+    function onAnomalyTipMouseLeave(event) {
+      const target = event?.relatedTarget;
+      if (
+        activeAnomalyRow &&
+        target &&
+        (target === activeAnomalyRow || activeAnomalyRow.contains?.(target))
+      ) {
+        return;
+      }
+      hideAnomalyTip();
+    }
+
+    function stopTipWheelPropagation(event) {
+      event?.stopPropagation?.();
+    }
+
+    scrollEl.addEventListener('scroll', onViewportScroll, { passive: true });
+    if (scrollViewport) stepsTablePane.addEventListener('scroll', hideFloatingTips, { passive: true });
+    stepsTbody.addEventListener('mouseleave', onTbodyMouseLeave);
+    anomalyTipEl.addEventListener?.('mouseleave', onAnomalyTipMouseLeave);
+    anomalyTipEl.addEventListener?.('wheel', stopTipWheelPropagation, { passive: true });
+
+    const paneResizeObs = typeof ResizeObserver === 'function'
+      ? new ResizeObserver((entries) => {
+          if (
+            Array.isArray(entries) &&
+            entries.length > 0 &&
+            entries.every(
+              (entry) =>
+                entry?.contentRect &&
+                entry.contentRect.width === 0 &&
+                entry.contentRect.height === 0
+            )
+          ) {
+            return;
+          }
+          refreshViewport();
+          if (scrollViewport) onVirtualHeightChange?.();
+        })
+      : null;
+    paneResizeObs?.observe(stepsTablePane);
+    if (scrollViewport) paneResizeObs?.observe(scrollViewport);
+
+    let lastWindowDpr = Number(globalThis.window?.devicePixelRatio) || 1;
+    let onWinZoomResize = null;
+    const winRef =
+      typeof globalThis.window?.addEventListener === 'function' ? globalThis.window : null;
+    if (winRef) {
+      onWinZoomResize = () => {
+        const nextDpr = Number(winRef.devicePixelRatio) || 1;
+        if (Math.abs(nextDpr - lastWindowDpr) < 0.001) return;
+        lastWindowDpr = nextDpr;
+        if (!activeDataset?.isVirtualized || isTableHidden()) return;
+        const zoomAnchor = captureVisibleStepAnchor();
+        calibratedSingleRowH = 0;
+        calibratedReasonRowH = 0;
+        unlockColumnWidths();
+        const rebuilt = buildRowTops(activeDataset.tableSteps.length, activeDataset.hasReasonFlags);
+        activeDataset.rowTops = rebuilt.rowTops;
+        activeDataset.totalBodyH = rebuilt.totalBodyH;
+        const anchorScrollTop = resolveAnchoredScrollTop(zoomAnchor, activeDataset);
+        renderCurrentWindow({ force: true, enteringRowKeys: null, anchorScrollTop });
+        pendingFontScaleAnchor =
+          zoomAnchor && anchorScrollTop !== null
+            ? { ...zoomAnchor, lastSetScrollTop: Number(scrollEl.scrollTop || 0) }
+            : null;
+        scheduleCalibrateRowHeights();
+      };
+      winRef.addEventListener('resize', onWinZoomResize, { passive: true });
     }
 
     function renderStepTable(
@@ -1714,8 +1986,11 @@ export const StepTableWidget = defineComponent({
       } = {}
     ) {
       const normCascadeId = String(cascadeId || '');
+      const switchedConversation =
+        !normCascadeId || trackedCascadeId === null || normCascadeId !== trackedCascadeId;
       let enteringRowKeys = null;
-      if (!normCascadeId || trackedCascadeId === null || normCascadeId !== trackedCascadeId) {
+      if (switchedConversation) {
+        pendingFontScaleAnchor = null;
         trackedCascadeId = normCascadeId || null;
         lastAbsorbedAllSteps = null;
         seenStepKeys.clear();
@@ -1794,6 +2069,10 @@ export const StepTableWidget = defineComponent({
         return;
       }
 
+      const preScaleAnchor =
+        !switchedConversation && Math.abs(readUiFontScale() - lastFontScale) >= 0.005
+          ? captureVisibleStepAnchor()
+          : null;
       syncFontScaleIfChanged();
       const wantedSet = new Set(colKeys);
       syncTableHeaderColumns(colKeys, {
@@ -1890,14 +2169,27 @@ export const StepTableWidget = defineComponent({
       renderedTopSpacerH = -1;
       renderedBottomSpacerH = -1;
 
-      renderCurrentWindow({ force: true, enteringRowKeys });
+      const anchorScrollTop = preScaleAnchor
+        ? resolveAnchoredScrollTop(preScaleAnchor, activeDataset)
+        : null;
+      renderCurrentWindow({ force: true, enteringRowKeys, anchorScrollTop });
+      if (preScaleAnchor) {
+        pendingFontScaleAnchor =
+          anchorScrollTop !== null
+            ? { ...preScaleAnchor, lastSetScrollTop: Number(scrollEl.scrollTop || 0) }
+            : null;
+      }
       lastRenderOptions = renderOptions;
       lastRenderedRows = tableSteps;
     }
 
     onCleanup(() => {
-      stepsTablePane.removeEventListener('scroll', onPaneScroll);
-      stepsTbody.removeEventListener('mouseleave', onTbodyLeave);
+      pendingFontScaleAnchor = null;
+      scrollEl.removeEventListener('scroll', onViewportScroll);
+      if (scrollViewport) stepsTablePane.removeEventListener('scroll', hideFloatingTips);
+      stepsTbody.removeEventListener('mouseleave', onTbodyMouseLeave);
+      anomalyTipEl.removeEventListener?.('mouseleave', onAnomalyTipMouseLeave);
+      anomalyTipEl.removeEventListener?.('wheel', stopTipWheelPropagation);
       if (scrollRafId && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(scrollRafId);
         scrollRafId = 0;
@@ -1907,7 +2199,9 @@ export const StepTableWidget = defineComponent({
         calibrateRafId = 0;
       }
       paneResizeObs?.disconnect();
-      paneResizeObs = null;
+      if (winRef && onWinZoomResize) {
+        winRef.removeEventListener?.('resize', onWinZoomResize);
+      }
       rowPool.length = 0;
       for (const tr of [...activeEnterTimers.keys()]) {
         clearRowEnterState(tr);

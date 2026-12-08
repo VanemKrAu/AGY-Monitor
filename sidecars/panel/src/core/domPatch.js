@@ -3,6 +3,10 @@
  * Prevents full innerHTML replacements and preserves active DOM element state.
  */
 
+import { readElementAxisScale } from './appearance.js';
+
+export { readElementAxisScale };
+
 export function h(tag, props = {}, children = []) {
   const el = document.createElement(tag);
   if (props) {
@@ -330,19 +334,27 @@ export function resolvePopupBoundaryRect(
 
 /**
  * 为锚定在触发器上的绝对定位下拉浮层执行水平/垂直碰撞检测与边界夹紧：
- * - 水平方向优先左对齐，右侧溢出时切右对齐，仍越界则直接夹紧在容器可视安全区内；
- * - 垂直方向底部空间不足且上方更宽裕时自动向上翻转（追加 `.is-above`），并按可用空间收紧 `max-height`。
+ * - 支持 CSS zoom / transform 缩放，将视口测量换算回定位基准容器的局部坐标；
+ * - 水平方向支持左对齐或右对齐首选并在越界时翻转/夹紧到可视安全区内；
+ * - 垂直方向底部空间不足且上方更宽裕时自动向上翻转（追加 `.is-above`），并始终把 `max-height` 限制在可用空间内。
  *
  * @param {HTMLElement} rootEl 定位基准容器 (`position: relative`)
  * @param {HTMLElement} triggerEl 触发按钮
  * @param {HTMLElement} popupEl 下拉浮层 (`position: absolute`)
- * @param {{ margin?: number, gap?: number, maxHeight?: number, minFlipSpace?: number }} [opts]
+ * @param {{ margin?: number, gap?: number, maxHeight?: number, minFlipSpace?: number, preferredAlign?: 'left' | 'right' }} [opts]
  */
 export function positionAnchoredPopup(
   rootEl,
   triggerEl,
   popupEl,
-  { margin = 6, gap = 4, maxHeight = 220, minFlipSpace = 140 } = {}
+  {
+    margin = 6,
+    gap = 4,
+    maxHeight = 220,
+    minFlipSpace = 140,
+    preferredAlign = 'left',
+    onOutOfBounds = null,
+  } = {}
 ) {
   if (!rootEl || !triggerEl || !popupEl || !popupEl.style) return;
   if (popupEl.hasAttribute?.('hidden')) return;
@@ -360,6 +372,42 @@ export function positionAnchoredPopup(
   const bound = resolvePopupBoundaryRect(rootEl);
   if (!bound) return;
 
+  if (
+    triggerRect.bottom <= bound.top + 1 ||
+    triggerRect.top >= bound.bottom - 1 ||
+    triggerRect.right <= bound.left + 1 ||
+    triggerRect.left >= bound.right - 1
+  ) {
+    if (typeof onOutOfBounds === 'function') {
+      onOutOfBounds();
+      return false;
+    }
+  }
+
+  const scaleX = readElementAxisScale(rootEl, 'x', triggerEl, rootRect);
+  const scaleY = readElementAxisScale(rootEl, 'y', triggerEl, rootRect);
+  const originX = Number(rootRect.left || 0);
+  const originY = Number(rootRect.top || 0);
+  const localBound = {
+    left: (bound.left - originX) / scaleX,
+    right: (bound.right - originX) / scaleX,
+    top: (bound.top - originY) / scaleY,
+    bottom: (bound.bottom - originY) / scaleY,
+    width: bound.width / scaleX,
+    height: bound.height / scaleY,
+  };
+  const localTrigger = {
+    left: (triggerRect.left - originX) / scaleX,
+    right: (triggerRect.right - originX) / scaleX,
+    top: (triggerRect.top - originY) / scaleY,
+    bottom: (triggerRect.bottom - originY) / scaleY,
+    width: triggerRect.width / scaleX,
+    height: triggerRect.height / scaleY,
+  };
+
+  // Preserve existing scrollTop across layout measurement before clearing and reapplying maxHeight
+  const prevScrollTop = Number(popupEl.scrollTop || 0);
+
   // 清除旧的动态夹紧值以便读取自然布局宽度
   popupEl.style.left = '';
   popupEl.style.right = '';
@@ -369,7 +417,7 @@ export function positionAnchoredPopup(
   popupEl.style.maxWidth = '';
   popupEl.style.maxHeight = '';
 
-  const availWidth = Math.max(120, Math.floor(bound.width - margin * 2));
+  const availWidth = Math.max(24, Math.floor(localBound.width - margin * 2));
   let cssMaxW = NaN;
   if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
     try {
@@ -383,41 +431,53 @@ export function positionAnchoredPopup(
   }
   const effectiveMaxW =
     Number.isFinite(cssMaxW) && cssMaxW > 0
-      ? Math.max(120, Math.min(availWidth, Math.floor(cssMaxW)))
+      ? Math.min(availWidth, Math.floor(cssMaxW))
       : availWidth;
   popupEl.style.maxWidth = `${effectiveMaxW}px`;
 
   const rawRect = popupEl.getBoundingClientRect?.();
+  const rawLeft = Number(rawRect?.left);
+  const rawRight = Number(rawRect?.right);
+  const hasRawBox = Number.isFinite(rawLeft) && Number.isFinite(rawRight) && rawRight > rawLeft;
+  const localRawWidth = hasRawBox ? (rawRight - rawLeft) / scaleX : 0;
+  const localRawHeight = Number(rawRect?.height || 0) / scaleY;
   // 优先读取 offsetWidth，避免入场动画 scale(0.975) 导致测宽偏小
-  const naturalW = Math.max(
-    Number(popupEl.offsetWidth || 0),
-    Math.ceil(Number(rawRect?.width || 0))
-  );
+  const naturalW = Math.max(Number(popupEl.offsetWidth || 0), Math.ceil(localRawWidth));
   if (naturalW > effectiveMaxW) {
     popupEl.style.minWidth = '0px';
   }
   const popupW = Math.min(
     effectiveMaxW,
-    naturalW > 0 ? naturalW : Math.max(triggerRect.width, 210)
+    naturalW > 0 ? naturalW : Math.max(localTrigger.width, 210)
   );
 
-  const safeLeft = bound.left + margin;
-  const safeRight = bound.right - margin;
-  const rawLeft = Number(rawRect?.left);
-  const rawRight = Number(rawRect?.right);
-  const hasRawBox = Number.isFinite(rawLeft) && Number.isFinite(rawRight) && rawRight > rawLeft;
+  const safeLeft = localBound.left + margin;
+  const safeRight = localBound.right - margin;
+  const localRawLeft = hasRawBox ? (rawLeft - originX) / scaleX : localTrigger.left;
+  const localRawRight = hasRawBox ? (rawRight - originX) / scaleX : localTrigger.left + popupW;
   // 若入场缩放动画（如 scale(0.975)）正在首帧生效，按对称补偿还原终态边界再判断是否越界
-  const scalePadX = hasRawBox ? Math.max(0, (popupW - (rawRight - rawLeft)) / 2) : 0;
-  const naturalLeft = hasRawBox ? rawLeft - scalePadX : triggerRect.left;
+  const scalePadX = hasRawBox ? Math.max(0, (popupW - localRawWidth) / 2) : 0;
+  const naturalLeft = hasRawBox ? localRawLeft - scalePadX : localTrigger.left;
   const naturalRight = hasRawBox
-    ? Math.max(rawRight + scalePadX, naturalLeft + popupW)
+    ? Math.max(localRawRight + scalePadX, naturalLeft + popupW)
     : naturalLeft + popupW;
   const fitsAsDefault = hasRawBox && naturalLeft >= safeLeft && naturalRight <= safeRight;
 
   if (!fitsAsDefault) {
-    let targetLeft = triggerRect.left;
-    if (targetLeft + popupW > safeRight) {
-      const rightAlignedLeft = triggerRect.right - popupW;
+    let targetLeft = preferredAlign === 'right' ? localTrigger.right - popupW : localTrigger.left;
+    if (preferredAlign === 'right') {
+      if (targetLeft < safeLeft) {
+        const leftAlignedRight = localTrigger.left + popupW;
+        targetLeft =
+          leftAlignedRight <= safeRight
+            ? localTrigger.left
+            : Math.min(safeLeft, safeRight - popupW);
+      }
+      if (targetLeft + popupW > safeRight) {
+        targetLeft = Math.max(safeLeft, safeRight - popupW);
+      }
+    } else if (targetLeft + popupW > safeRight) {
+      const rightAlignedLeft = localTrigger.right - popupW;
       if (rightAlignedLeft >= safeLeft) {
         targetLeft = rightAlignedLeft;
       } else {
@@ -428,34 +488,109 @@ export function positionAnchoredPopup(
       targetLeft = safeLeft;
     }
 
-    const offsetLeft = Math.round(targetLeft - rootRect.left);
+    const offsetLeft = Math.round(targetLeft);
     popupEl.style.left = `${offsetLeft}px`;
     popupEl.style.right = 'auto';
   }
 
-  const spaceBelow = Math.max(0, bound.bottom - triggerRect.bottom - gap - margin);
-  const spaceAbove = Math.max(0, triggerRect.top - bound.top - gap - margin);
+  const spaceBelow = Math.max(0, localBound.bottom - localTrigger.bottom - gap - margin);
+  const spaceAbove = Math.max(0, localTrigger.top - localBound.top - gap - margin);
   const naturalH = Math.max(
     Number(popupEl.scrollHeight || 0),
     Number(popupEl.offsetHeight || 0),
-    Math.ceil(Number(rawRect?.height || 0))
+    Math.ceil(localRawHeight)
   );
   const desiredH = maxHeight > 0 ? Math.min(maxHeight, naturalH || maxHeight) : naturalH || 240;
   const shouldOpenAbove =
     spaceBelow < Math.min(desiredH, minFlipSpace) && spaceAbove > spaceBelow;
 
   patchClasses(popupEl, { 'is-above': shouldOpenAbove });
+  const availSideSpace = Math.max(0, Math.floor(shouldOpenAbove ? spaceAbove : spaceBelow));
   if (shouldOpenAbove) {
     popupEl.style.top = 'auto';
     popupEl.style.bottom = `calc(100% + ${gap}px)`;
-    if (maxHeight > 0) {
-      popupEl.style.maxHeight = `${Math.max(88, Math.floor(Math.min(maxHeight, spaceAbove)))}px`;
-    }
   } else {
     popupEl.style.top = `calc(100% + ${gap}px)`;
     popupEl.style.bottom = 'auto';
-    if (maxHeight > 0) {
-      popupEl.style.maxHeight = `${Math.max(88, Math.floor(Math.min(maxHeight, spaceBelow)))}px`;
-    }
   }
+
+  if (maxHeight > 0) {
+    const capped = Math.min(maxHeight, availSideSpace);
+    popupEl.style.maxHeight = `${Math.max(Math.min(88, availSideSpace), capped)}px`;
+  } else if (Number.isFinite(bound.top) && Number.isFinite(bound.bottom)) {
+    popupEl.style.maxHeight = `${availSideSpace}px`;
+  }
+
+  if (prevScrollTop > 0 && popupEl.scrollTop !== prevScrollTop) {
+    popupEl.scrollTop = prevScrollTop;
+  }
+}
+
+/**
+ * Attaches Shadow-DOM-aware scroll and ResizeObserver listeners while an anchored
+ * popup is open so floating panel resizes and inner scroll containers trigger repositioning.
+ *
+ * @param {HTMLElement} rootEl
+ * @param {() => void} onUpdate
+ * @param {{ ignoreScrollTargets?: any[], extraClipSelector?: string }} [opts]
+ * @returns {() => void}
+ */
+export function bindAnchoredPopupPositioning(
+  rootEl,
+  onUpdate,
+  { ignoreScrollTargets = [], extraClipSelector = '' } = {}
+) {
+  if (!rootEl || typeof onUpdate !== 'function') return () => {};
+  const ignoreSet = new Set(ignoreScrollTargets.filter(Boolean));
+  const clipAncestors = collectPopupClipAncestors(rootEl, extraClipSelector);
+  const rootNode = rootEl.getRootNode?.();
+  const cleanups = [];
+
+  let lastHandledEvent = null;
+  const handleViewportChange = (e) => {
+    if (e && e === lastHandledEvent) return;
+    if (e?.type === 'scroll' && ignoreSet.has(e.target)) return;
+    lastHandledEvent = e || null;
+    onUpdate();
+  };
+
+  const winRef = typeof window !== 'undefined' && window.addEventListener ? window : null;
+  if (winRef) {
+    winRef.addEventListener('resize', handleViewportChange, { passive: true });
+    winRef.addEventListener('scroll', handleViewportChange, true);
+    cleanups.push(() => {
+      winRef.removeEventListener?.('resize', handleViewportChange);
+      winRef.removeEventListener?.('scroll', handleViewportChange, true);
+    });
+  }
+
+  // DOM `scroll` events do not compose across ShadowRoot boundaries; listen directly.
+  if (rootNode && rootNode !== rootEl && rootNode !== (typeof document !== 'undefined' ? document : null)) {
+    rootNode.addEventListener?.('scroll', handleViewportChange, true);
+    cleanups.push(() => rootNode.removeEventListener?.('scroll', handleViewportChange, true));
+  }
+  for (const anc of clipAncestors) {
+    anc.addEventListener?.('scroll', handleViewportChange, { passive: true });
+    cleanups.push(() => anc.removeEventListener?.('scroll', handleViewportChange));
+  }
+
+  if (typeof globalThis.ResizeObserver === 'function') {
+    const ro = new globalThis.ResizeObserver(() => onUpdate());
+    const observed = new Set([rootEl, ...clipAncestors]);
+    for (const target of observed) {
+      if (!target) continue;
+      try {
+        ro.observe(target);
+      } catch {
+        // 忽略无效观察目标
+      }
+    }
+    cleanups.push(() => ro.disconnect());
+  }
+
+  return () => {
+    while (cleanups.length > 0) {
+      cleanups.pop()();
+    }
+  };
 }

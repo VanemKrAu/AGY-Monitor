@@ -19,13 +19,18 @@ import {
   CACHE_RUNNING_SAVE_INTERVAL_MS,
   createTrajectoryCacheStore,
 } from './trajectory-cache-store.mjs';
-import { normalizeFullSettings } from './settings-schema.mjs';
+import {
+  CURRENT_SETTINGS_SCHEMA_VERSION,
+  migratePersistedSettings,
+  normalizeFullSettings,
+} from './settings-schema.mjs';
 
 export { CACHE_RUNNING_SAVE_INTERVAL_MS, isPlainObject };
 
 export {
   CLI_STATUSLINE_PRESETS,
   CONTEXT_AGENT_MODES,
+  CURRENT_SETTINGS_SCHEMA_VERSION,
   DEFAULT_CLI_STATUSLINE_SLOTS,
   DEFAULT_CONTEXT_AGENT_MODE,
   DEFAULT_HOVER_MODULES,
@@ -36,6 +41,7 @@ export {
   DEFAULT_STEP_TABLE_COLUMNS,
   DEFAULT_STEP_TOKEN_COMBO_FORMAT,
   DEFAULT_TOPBAR_SLOTS,
+  DEFAULT_WINDOW_MOUNT_MODE,
   FONT_SCALE_KEYS,
   MAX_CLI_STATUSLINE_SLOTS,
   MAX_POPOVER_WIDTH,
@@ -50,6 +56,7 @@ export {
   THEME_ACCENT_KEYS,
   TOPBAR_SLOT_KEYS,
   createDefaultSettingsObject,
+  migratePersistedSettings,
   normalizeCliStatusLineSlots,
   normalizeContextAgentMode,
   normalizeFontScale,
@@ -406,10 +413,72 @@ export function saveJson(filePath, data) {
 }
 
 /**
- * 读取用户设置并通过统一 Schema 归一化合并默认值，自动迁移旧版字段。
+ * 读取最新磁盘配置、应用构建函数、自动保留未来 v3+ 未知 JSON 字段（含 `"__proto__"` 等特殊键）并原子写盘。
+ * 供 `executeSettingsAction`、`executeResetSettingsAction`、`force_install` 等所有写路径共用。
+ *
+ * @param {(current: ReturnType<typeof normalizeFullSettings>) => ReturnType<typeof normalizeFullSettings>} buildNextFn
+ * @param {{ preserveFutureFields?: boolean }} [options={}]
+ */
+export function saveSettingsObject(buildNextFn, { preserveFutureFields = true } = {}) {
+  const rawOnDisk = loadJson(SETTINGS_FILE, {});
+  const current = migratePersistedSettings(rawOnDisk).settings;
+  const onDiskSchemaVer =
+    isPlainObject(rawOnDisk) &&
+    typeof rawOnDisk.settingsSchemaVersion === 'number' &&
+    Number.isInteger(rawOnDisk.settingsSchemaVersion)
+      ? rawOnDisk.settingsSchemaVersion
+      : 0;
+  const nextCandidate = buildNextFn(current);
+  const preservedVersion = preserveFutureFields
+    ? Math.max(onDiskSchemaVer, CURRENT_SETTINGS_SCHEMA_VERSION)
+    : CURRENT_SETTINGS_SCHEMA_VERSION;
+  const normalizedUpdated = normalizeFullSettings({
+    ...nextCandidate,
+    settingsSchemaVersion: preservedVersion,
+  });
+  let updated = normalizedUpdated;
+  if (
+    preserveFutureFields &&
+    onDiskSchemaVer > CURRENT_SETTINGS_SCHEMA_VERSION &&
+    isPlainObject(rawOnDisk)
+  ) {
+    const merged = {};
+    let hasExtra = false;
+    for (const [k, v] of Object.entries(rawOnDisk)) {
+      if (!Object.prototype.hasOwnProperty.call(normalizedUpdated, k)) {
+        Object.defineProperty(merged, k, {
+          value: v,
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
+        hasExtra = true;
+      }
+    }
+    if (hasExtra) {
+      for (const [k, v] of Object.entries(normalizedUpdated)) {
+        Object.defineProperty(merged, k, {
+          value: v,
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
+      }
+      updated = merged;
+    }
+  }
+  const ok = saveJson(SETTINGS_FILE, updated);
+  return { ok, current, updated };
+}
+
+/**
+ * 纯只读加载用户设置并通过统一 Schema 归一化合并默认值；
+ * 对缺失 `settingsSchemaVersion >= 2` 的旧版配置在内存中一次性迁移至新版液态玻璃，
+ * 不在读取阶段写盘（杜绝跨进程启动迁移覆写或截断风险），用户后续任意保存都会落盘
+ * `settingsSchemaVersion: 2` 并永久保留其选择。
  */
 export function loadSettings() {
-  return normalizeFullSettings(loadJson(SETTINGS_FILE, {}));
+  return migratePersistedSettings(loadJson(SETTINGS_FILE, {})).settings;
 }
 
 /**

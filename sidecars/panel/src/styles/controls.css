@@ -32,8 +32,40 @@
 .steps-inline-model-select .select-menu {
   left: auto;
   right: 0;
-  min-width: 220px;
+  min-width: 204px;
   max-width: min(320px, calc(100vw - 24px));
+  padding: 5px;
+}
+
+.steps-inline-scope-select .select-options-list,
+.steps-inline-model-select .select-options-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.steps-inline-scope-select .select-option,
+.steps-inline-model-select .select-option {
+  padding: 6px 8px;
+  gap: 8px;
+  font-size: var(--fs-base-sm);
+}
+
+.steps-inline-scope-select .select-option.is-selected,
+.steps-inline-model-select .select-option.is-selected {
+  font-weight: 500;
+}
+
+.steps-inline-scope-select .select-option.has-divider-after,
+.steps-inline-model-select .select-option.has-divider-after {
+  margin-bottom: 7px;
+}
+
+.steps-inline-scope-select .select-option.has-divider-after::after,
+.steps-inline-model-select .select-option.has-divider-after::after {
+  left: 8px;
+  right: 8px;
+  bottom: -5px;
 }
 
 .session-left {
@@ -583,12 +615,18 @@
 }
 
 .select-option-meta {
-  font-size: var(--fs-md);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  color: var(--text-muted);
   flex-shrink: 0;
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
   text-align: right;
   white-space: nowrap;
+}
+
+.select-option.is-selected .select-option-meta {
+  color: var(--text-secondary);
 }
 
 .select-option-meta.is-dim {
@@ -599,25 +637,32 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 13px;
-  height: 13px;
-  border-radius: 3px;
-  border: 1px solid var(--border-strong);
+  width: 14px;
+  height: 14px;
+  border-radius: 4.5px;
+  border: 1.25px solid color-mix(in srgb, var(--text-primary) 24%, transparent);
   background: transparent;
   color: var(--text-inverse);
   flex-shrink: 0;
   transition:
     background-color var(--dur-instant) var(--ease-fast),
-    border-color var(--dur-instant) var(--ease-fast);
+    border-color var(--dur-instant) var(--ease-fast),
+    box-shadow var(--dur-instant) var(--ease-fast);
 }
 
 .select-checkbox[hidden] {
   display: none !important;
 }
 
+.select-option:hover .select-checkbox:not(.is-checked),
+.select-option.is-focused .select-checkbox:not(.is-checked) {
+  border-color: color-mix(in srgb, var(--text-primary) 40%, transparent);
+}
+
 .select-checkbox.is-checked {
   background: var(--accent-primary);
   border-color: var(--accent-primary);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--accent-primary) 28%, transparent);
 }
 
 .select-checkbox .svg-icon {
@@ -653,10 +698,14 @@
 }
 
 .dt-popover {
+  box-sizing: border-box;
   position: absolute;
   top: calc(100% + 4px);
   left: 0;
   width: 248px;
+  max-width: calc(100vw - 12px);
+  overflow-x: hidden;
+  overflow-y: auto;
   background: var(--surface-panel);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-xs);
@@ -666,32 +715,55 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+  transform-origin: top center;
   animation: anim-popover-in var(--dur-fast) var(--ease-fast);
+}
+
+.dt-popover.is-above {
+  top: auto;
+  bottom: calc(100% + 4px);
+  transform-origin: bottom center;
 }
 
 .dt-nav {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
   font-weight: 600;
   font-size: var(--fs-base);
+}
+
+.dt-nav > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
 }
 
 .dt-weekdays,
 .dt-days {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 2px;
   text-align: center;
 }
 
 .dt-weekday {
+  min-width: 0;
+  overflow: hidden;
   font-size: var(--fs-sm);
   color: var(--text-secondary);
   padding: 2px 0;
 }
 
 .dt-day {
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
   min-height: calc(22px * var(--ui-font-scale, 1));
   border: none;
   background: transparent;
@@ -717,9 +789,11 @@
 
 .dt-time-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
+  min-width: 0;
   padding-top: var(--space-2);
   border-top: 1px solid var(--border-hairline);
   font-size: var(--fs-base-sm);
@@ -727,14 +801,19 @@
 
 .dt-time-controls {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .dt-mini-step {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  min-width: 0;
+  max-width: 100%;
   background: var(--surface-panel);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-xs);
@@ -1097,6 +1176,9 @@
   top: calc(100% + 4px);
   z-index: 45;
   min-width: 152px;
+  max-width: calc(100vw - 12px);
+  overflow-x: hidden;
+  overflow-y: auto;
   padding: 4px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-hairline);
@@ -1105,6 +1187,11 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.action-menu-popover.is-above {
+  top: auto;
+  bottom: calc(100% + 4px);
 }
 
 .action-menu-popover.align-right {

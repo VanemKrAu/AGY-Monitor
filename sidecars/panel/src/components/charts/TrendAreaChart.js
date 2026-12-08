@@ -13,6 +13,7 @@ import {
   patchClasses,
   patchStyleVar,
   patchText,
+  readElementAxisScale,
 } from '../../core/domPatch.js';
 import {
   formatDateSpanBadge,
@@ -785,9 +786,10 @@ export function createTrendAreaChart({ onSelectSlot = null } = {}) {
     }
 
     const wrapRect = (ensureResizeObserved(), tooltipCtrl.getWrapRect());
+    const scaleX = readElementAxisScale(chartWrap, 'x', null, wrapRect);
     const wrapW =
       wrapRect && wrapRect.width > 0
-        ? wrapRect.width
+        ? wrapRect.width / scaleX
         : Number(chartWrap.clientWidth || viewW || DEFAULT_VIEW_W);
     const fallbackX = (pt.x / Math.max(1, viewW)) * wrapW;
     const fallbackY = pt.y + 6;
@@ -858,9 +860,11 @@ export function createTrendAreaChart({ onSelectSlot = null } = {}) {
 
     const wrapRect = (ensureResizeObserved(), tooltipCtrl.getWrapRect());
     const cellRect = targetCell.getBoundingClientRect?.() || null;
+    const scaleX = readElementAxisScale(chartWrap, 'x', null, wrapRect);
+    const scaleY = readElementAxisScale(chartWrap, 'y', null, wrapRect);
     const wrapW =
       wrapRect && wrapRect.width > 0
-        ? wrapRect.width
+        ? wrapRect.width / scaleX
         : Number(chartWrap.clientWidth || viewW || DEFAULT_VIEW_W);
     let fallbackX =
       currentHeatmapWeeks > 0 ? ((col + 0.5) / currentHeatmapWeeks) * wrapW : wrapW / 2;
@@ -873,8 +877,8 @@ export function createTrendAreaChart({ onSelectSlot = null } = {}) {
         cellRect.width < wrapRect.width
     );
     if (hasValidCellRect) {
-      fallbackX = cellRect.left + cellRect.width / 2 - wrapRect.left;
-      fallbackY = cellRect.top + cellRect.height / 2 - wrapRect.top;
+      fallbackX = (cellRect.left + cellRect.width / 2 - wrapRect.left) / scaleX;
+      fallbackY = (cellRect.top + cellRect.height / 2 - wrapRect.top) / scaleY;
     }
 
     const rawPtr = pointer || lastPointer;

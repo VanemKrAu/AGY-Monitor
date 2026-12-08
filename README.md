@@ -6,7 +6,7 @@
 
 **Local real-time telemetry & token analytics plugin for Google Antigravity**
 
-Switchable Default & Liquid Glass UI · 2×2 four-metric live trends · Pure Decode TPS · Zero npm dependencies · Zero credential access
+Default Liquid Glass & Classic dual themes · Composer & Titlebar mount · 2×2 four-metric live trends · Pure Decode TPS · Zero npm dependencies · Zero credential access
 
 [![Release](https://img.shields.io/github/v/release/infinitex233/AGY-Monitor?style=flat-square&color=007aff&label=release)](https://github.com/infinitex233/AGY-Monitor/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/infinitex233/AGY-Monitor/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/infinitex233/AGY-Monitor/actions/workflows/ci.yml)
@@ -50,18 +50,18 @@ When working inside Antigravity, two questions matter most: **how fast is the cu
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="assets/screenshots/capsule-hover.png" alt="Topbar Capsule and Hover Preview" width="100%" />
+      <img src="assets/screenshots/capsule-hover.png" alt="Composer Capsule and Hover Preview" width="100%" />
       <br />
-      <b>Topbar Capsule &amp; Hover Card</b>
+      <b>Composer Capsule &amp; Hover Card</b>
       <br />
-      <sub>Customizable topbar capsule slots (Live Speed, TTFT, Live Cache Hit, Context Ring, etc.) — plus core KPIs &amp; context breakdown on hover</sub>
+      <sub>Live speed, TTFT, cache hit, and context ring mounted in the composer toolbar (or titlebar) — hover for 4 KPI cards &amp; 10-channel context bar</sub>
     </td>
     <td align="center" width="50%">
       <img src="assets/screenshots/popover-live.png" alt="Live Monitor Popover" width="100%" />
       <br />
       <b>Live Monitor Popover</b>
       <br />
-      <sub>Pure Decode TPS, 10-channel context bar, active task status, and table / dot-matrix / curve switch</sub>
+      <sub>Unified single-scroll overview with Pure Decode TPS, 10-channel context bar, inline model filter, centered sortable step table, and 2×2 dot-matrix / curve switch</sub>
     </td>
   </tr>
   <tr>
@@ -70,14 +70,14 @@ When working inside Antigravity, two questions matter most: **how fast is the cu
       <br />
       <b>Usage Analytics</b>
       <br />
-      <sub>Today / 24h / 6-month heatmap windows, color-coded token legend dots, and smooth trend curve</sub>
+      <sub>Today / 24h / 7d / 14d / 30d / 26-week heatmap / custom windows, token composition bar, smooth trend curve, and sortable model breakdown</sub>
     </td>
     <td align="center" width="50%">
       <img src="assets/screenshots/sidebar-live.png" alt="Auxiliary Sidebar View" width="100%" />
       <br />
       <b>Auxiliary Sidebar View</b>
       <br />
-      <sub>Full-height sidebar layout showing session overview, context breakdown, and step details</sub>
+      <sub>Full-height sidebar layout showing session overview, context breakdown, and centered step details table</sub>
     </td>
   </tr>
 </table>
@@ -86,25 +86,25 @@ When working inside Antigravity, two questions matter most: **how fast is the cu
 
 ## Features
 
-### 1. Topbar Capsule, Quick Hover Card & Floating Window
+### 1. Composer / Titlebar Capsule, Quick Hover Card & Floating Window
 - **Non-Invasive Mounting**: Injects overlays cleanly in memory over local CDP — **never modifies** the host `app.asar` bundle.
-- **Customizable Capsule & Hover Card**: Configure 1–5 topbar capsule slots (speed, TTFT, cache hit, cost, context ring, etc.); hover for a customizable 4-card snapshot and context channel bar, click to toggle the 3-tab popover, or right-click to refresh.
+- **Composer-First Capsule & Hover Preview**: Mounts by default in the Antigravity composer toolbar (**Composer Mount**) or docks to the titlebar (**Dual Mount**), showing live decode speed, TTFT, cache hit rate, and context ring; hover for a 4-card live snapshot and 10-channel context bar, click to toggle the 3-tab popover, or right-click to refresh.
 - **In-Page Floating Window & Pill Badge**: Pin the full 3-tab panel directly inside the page with titlebar dragging, edge/corner resizing, position & size lock/reset, and one-click collapse into a draggable floating pill showing live status, speed, and context usage.
 
 ### 2. Live Monitor: Pure Decode TPS, Context Channels & 2×2 Trend Switch
 - **Pure Decode TPS & Median Aggregation**: Excludes native TTFT, ultra-short decodes, buffered bursts, and extreme outliers, aggregating valid steps via **median** alongside TTFT, cache hit rate, and estimated cost.
 - **10-Channel Context Window**: Visualizes how context capacity is divided across model replies, tool outputs, user turns, subagent notices, compaction summaries, system prompts, system tools, MCP tools, skills, and user rules — with interactive hover dimming and inline readout pill.
-- **Call Details & 2×2 Trend Switch (`List / Dots / Curve`)**: Defaults to a sortable step table (with filtering, sorting, and `.xlsx` / Markdown export) and switches seamlessly to synchronized 2×2 dot-matrix or curve trends for the latest 24 steps.
+- **Unified Scroll & Call Details (`List / Dots / Curve`)**: Merges session overview and embedded call details into a single scroll container; defaults to a centered, sortable step table (with inline agent-scope & model multi-select filters and `.xlsx` / Markdown export) and switches seamlessly to synchronized 2×2 dot-matrix or curve trends for the latest 24 steps.
 - **Version-First Compact Model Labels**: Cleaner short identifiers like `4-hydrogen-high` and `4-neon-high`.
 
-### 3. Analytics: Trends, Full-Fit 6-Month Heatmap & Leaderboards
+### 3. Analytics: Trends, Full-Fit 6-Month Heatmap & Sortable Model Table
 - **Preset & Custom Windows**: Inspect **Today**, **24h**, **7d**, **14d**, **30d**, **All**, or custom date spans.
 - **Token Composition & Breakdown Bar**: Input, cache read, and output totals paired with color-coded legend dots and a proportional segment bar.
 - **Full-Fit 6-Month Calendar Heatmap**: Selecting **All** renders a 26-week daily activity heatmap scaled cleanly to the panel width with zero edge clipping or horizontal scrolling; shorter windows display smooth trend curves with peak callouts.
-- **Multi-Dimensional Rankings**: Compare usage, estimated USD cost, cache hit %, speed, and TTFT across models, project workspaces, and sessions, with `.xlsx` and Markdown export support.
+- **Sortable Model Breakdown & Export**: Compare share, total tokens, estimated USD cost, cache hit %, average speed, TTFT, and call count across models with 3-state click and keyboard sorting (`Tab` / `Enter` / `Space`), plus one-click `.xlsx` and Markdown report export.
 
 ### 4. Streamlined Single-Page Preferences
-- Configure language (`Auto` / `简体中文` / `English`), **UI Style (`Default` / `Liquid Glass`)**, accent theme, font scale (`sm / md / lg / xl`), model name formatting, mount mode (`Dual` / `Composer` / `Floating` / `Sidebar`), pricing catalog sync, update checks, and local cache rebuild on a single clean page.
+- Configure language (`Auto` / `简体中文` / `English`), **UI Style (`Liquid Glass` by default / `Classic`)**, accent theme, font scale (`sm / md / lg / xl`), model name formatting, **Mount Mode (`Composer` by default / `Dual` / `Floating` / `Sidebar`)**, pricing catalog sync, update checks, and local cache rebuild on a single clean page.
 
 ---
 
@@ -112,8 +112,8 @@ When working inside Antigravity, two questions matter most: **how fast is the cu
 
 | Client / Environment | Status Bar / Capsule | Monitor Panel | Offline History | Modifies `app.asar` |
 | :--- | :---: | :---: | :---: | :---: |
-| **Antigravity 2.0 Desktop** | Titlebar / Composer | Hover Popover + Auxiliary Pane | Yes | No |
-| **Antigravity IDE** | Titlebar / Composer | Capsule Popover | Yes | No |
+| **Antigravity 2.0 Desktop** | Composer / Titlebar | Hover Popover + Auxiliary Pane | Yes | No |
+| **Antigravity IDE** | Composer / Titlebar | Capsule Popover | Yes | No |
 | **Antigravity CLI (`agy`) / ACP** | Terminal `statusLine` | Standalone Web (`--port`) | Yes | No |
 | **SSH Remote / Headless** | Isolated per endpoint | Popover / `--token` Web UI | Yes | No |
 
@@ -155,7 +155,7 @@ git clone --filter=blob:none --single-branch https://github.com/infinitex233/AGY
 ### Enable & Standalone Web Mode
 
 1. Open **Customizations → Installed** in Antigravity and enable **AGY Monitor** (`agy-monitor`).
-2. For **Antigravity IDE**, restart the IDE once after enabling to mount the titlebar capsule.
+2. For **Antigravity IDE**, restart the IDE once after enabling to mount the capsule in the composer toolbar by default (or switch to **Dual Mount** in Preferences to dock it in the titlebar).
 3. For headless/remote environments, launch the built-in standalone server (non-loopback bindings require `--token <secret>` or `USAGE_MONITOR_STANDALONE_TOKEN`):
 
 ```bash

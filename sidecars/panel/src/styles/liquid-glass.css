@@ -95,7 +95,7 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
     transform 320ms var(--lg-spring-bounce);
 }
 
-/* Inside floating Liquid Glass overlay shells, use extra-crystalline glass & avoid nested Chromium double-blur muddying so real host backdrop shines crisply through */
+/* Use stronger card fills inside floating overlays and apply backdrop blur only on the shell. */
 [data-ui-theme="liquid-glass"].wm-popover-panel,
 [data-ui-theme="liquid-glass"].wm-popover-panel .app-shell,
 [data-ui-theme="liquid-glass"].wm-hover-tip,
@@ -122,7 +122,37 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
   -webkit-backdrop-filter: none;
 }
 
-/* Surface specular liquid sheen rendered via ::after so children never create z-index traps */
+/* Cursor-tracking 1px specular border refraction (::before, border-only via mask)
+ * paired with a whisper-thin top surface glass glaze (::after) so text stays crisp. */
+[data-ui-theme="liquid-glass"] .panel::before,
+[data-ui-theme="liquid-glass"] .live-task-card::before,
+[data-ui-theme="liquid-glass"] .matrix-cell::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    240px circle at var(--lg-mx, 50%) var(--lg-my, 50%),
+    var(--lg-sheen-rim) 0%,
+    var(--lg-sheen-rim-tint) 38%,
+    transparent 72%
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  transition: opacity 280ms var(--lg-spring);
+}
+
+[data-ui-theme="liquid-glass"] .panel:hover::before,
+[data-ui-theme="liquid-glass"] .live-task-card:hover::before,
+[data-ui-theme="liquid-glass"] .matrix-cell:hover::before {
+  opacity: 0.95;
+}
+
 [data-ui-theme="liquid-glass"] .panel::after,
 [data-ui-theme="liquid-glass"] .live-task-card::after,
 [data-ui-theme="liquid-glass"] .matrix-cell::after {
@@ -133,9 +163,9 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
   pointer-events: none;
   opacity: 0;
   background: radial-gradient(
-    260px circle at var(--lg-mx, 50%) var(--lg-my, 50%),
-    var(--lg-sheen),
-    transparent 72%
+    230px circle at var(--lg-mx, 50%) var(--lg-my, 50%),
+    var(--lg-sheen) 0%,
+    transparent 68%
   );
   transition: opacity 280ms var(--lg-spring);
 }
@@ -143,7 +173,7 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
 [data-ui-theme="liquid-glass"] .panel:hover::after,
 [data-ui-theme="liquid-glass"] .live-task-card:hover::after,
 [data-ui-theme="liquid-glass"] .matrix-cell:hover::after {
-  opacity: 0.85;
+  opacity: 1;
 }
 
 /* Lift any glass panel / form row containing ANY open popover, dropdown, calendar, or hover tooltip above later siblings */
@@ -177,8 +207,6 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
 
 [data-ui-theme="liquid-glass"] .panel-title {
   color: var(--lg-ink-1);
-  font-weight: 600;
-  letter-spacing: -0.01em;
 }
 
 [data-ui-theme="liquid-glass"] .panel-title .svg-icon {
@@ -195,6 +223,7 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
   border-radius: 12px;
 }
 
+[data-ui-theme="liquid-glass"] .panel .panel::before,
 [data-ui-theme="liquid-glass"] .panel .panel::after {
   display: none;
 }
@@ -233,7 +262,6 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
 [data-ui-theme="liquid-glass"] .status-tag.state-running {
   background: var(--lg-accent-soft);
   color: var(--lg-accent);
-  font-weight: 600;
 }
 
 [data-ui-theme="liquid-glass"] .status-tag.state-synced {
@@ -457,16 +485,18 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
   transform: none;
 }
 
+[data-ui-theme="liquid-glass"] .telemetry-matrix .matrix-cell::before {
+  inset: 0;
+  padding: 1px;
+}
+
+[data-ui-theme="liquid-glass"] .session-summary-panel .telemetry-matrix .matrix-cell::before,
 [data-ui-theme="liquid-glass"] .session-summary-panel .telemetry-matrix .matrix-cell::after {
   display: none;
 }
 
 [data-ui-theme="liquid-glass"] .session-summary-panel .telemetry-matrix .cell-label {
   justify-content: center;
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  line-height: 1.3;
   text-align: center;
   color: var(--lg-ink-2);
 }
@@ -477,10 +507,6 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
 
 [data-ui-theme="liquid-glass"] .telemetry-matrix .cell-label {
   justify-content: space-between;
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  line-height: 1.3;
   color: var(--lg-ink-2);
 }
 
@@ -493,17 +519,13 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
   color: var(--lg-accent);
 }
 
-/* KPI Numerals with Semantic Tiers (Crisp tabular numerals + subordinate baseline unit) */
+/* KPI Numerals with Semantic Tiers (inherit Default/Modern UI typography weights & sizes) */
 [data-ui-theme="liquid-glass"] .telemetry-matrix .cell-value {
   display: flex;
   align-items: baseline;
   color: var(--lg-ink-1);
-  font-size: calc(var(--fs-lg) * 1.12);
-  font-weight: 600;
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;
-  letter-spacing: -0.015em;
-  line-height: 1.15;
 }
 
 [data-ui-theme="liquid-glass"] .telemetry-matrix .cell-value .cell-num {
@@ -515,9 +537,6 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
 [data-ui-theme="liquid-glass"] .telemetry-matrix .cell-value .cell-unit {
   flex-shrink: 0;
   margin-left: 1px;
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  letter-spacing: 0;
   color: var(--lg-ink-2);
 }
 
@@ -578,8 +597,6 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
 }
 
 [data-ui-theme="liquid-glass"] .ctx-summary-pct {
-  font-weight: 600;
-  letter-spacing: -0.025em;
   color: var(--lg-ink-1);
 }
 
@@ -711,7 +728,6 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
 
 [data-ui-theme="liquid-glass"] .legend-item strong {
   color: var(--lg-ink-1);
-  font-weight: 600;
 }
 
 /* --- 7. Live Running Activity Card --- */
@@ -826,7 +842,12 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
   z-index: 4;
 }
 
-[data-ui-theme="liquid-glass"] .data-table thead::before {
+[data-ui-theme="liquid-glass"] .steps-embedded-panel .data-table thead {
+  position: relative;
+}
+
+/* Use ::after (not ::before) so thead > tr remains the first row for table-layout: fixed (.is-cols-locked). */
+[data-ui-theme="liquid-glass"] .data-table thead::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -835,7 +856,7 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
   box-shadow: inset 0 -1px 0 var(--lg-divider);
 }
 
-[data-ui-theme="liquid-glass"] .table-viewport.is-scrolled .data-table thead::before {
+[data-ui-theme="liquid-glass"] .table-viewport.is-scrolled .data-table thead::after {
   background: var(--lg-seg-bg);
   border-radius: 9px;
   box-shadow: none;
@@ -877,29 +898,15 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
   color: var(--lg-ink-1);
 }
 
-/* Semantic color tiers for table values (TPS & cache hit rates) */
+/* Semantic color tiers for table values (TPS & cache hit rates; preserve Default .cell-value weight) */
 [data-ui-theme="liquid-glass"] .data-table td .tone-good,
 [data-ui-theme="liquid-glass"] .data-table td.tone-good {
   color: var(--lg-green-text);
-  font-weight: 500;
 }
 
 [data-ui-theme="liquid-glass"] .data-table td .tone-info,
 [data-ui-theme="liquid-glass"] .data-table td.tone-info {
   color: var(--lg-teal-text);
-  font-weight: 500;
-}
-
-[data-ui-theme="liquid-glass"] .data-table td[data-col="tps"].tone-good,
-[data-ui-theme="liquid-glass"] .data-table td[data-col="tps"] .tone-good {
-  color: var(--lg-green-text);
-  font-weight: 600;
-}
-
-[data-ui-theme="liquid-glass"] .data-table td[data-col="tps"].tone-info,
-[data-ui-theme="liquid-glass"] .data-table td[data-col="tps"] .tone-info {
-  color: var(--lg-teal-text);
-  font-weight: 600;
 }
 
 [data-ui-theme="liquid-glass"] .data-table td.tone-warn,
@@ -944,10 +951,6 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
   background: var(--rail-dot);
 }
 
-[data-ui-theme="liquid-glass"] .steps-anomaly-filterbar {
-  background: var(--lg-amber-soft);
-}
-
 /* --- 9. Usage Analytics View (Restrained Monochrome KPIs + Apple Blue Trend Curve) --- */
 [data-ui-theme="liquid-glass"] .cons-split-4 {
   gap: 10px;
@@ -956,6 +959,12 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
 @media (min-width: 521px) {
   [data-ui-theme="liquid-glass"] .cons-split-4 {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@container agy-panel (max-width: 520px) {
+  [data-ui-theme="liquid-glass"] .cons-split-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -1016,6 +1025,14 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
   border-bottom-color: var(--lg-divider);
 }
 
+[data-ui-theme="liquid-glass"] .cons-models-table thead th.is-sortable:hover {
+  color: var(--lg-ink-1);
+}
+
+[data-ui-theme="liquid-glass"] .cons-models-table thead th.is-sorted {
+  color: var(--lg-accent);
+}
+
 [data-ui-theme="liquid-glass"] .cons-models-table tbody td {
   color: var(--lg-ink-2);
   border-bottom-color: var(--lg-divider);
@@ -1070,7 +1087,6 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
   border: 1px solid var(--lg-rim-edge);
 }
 
-[data-ui-theme="liquid-glass"] .steps-chip-btn:not(.is-active):hover,
 [data-ui-theme="liquid-glass"] .btn-ghost-sm:hover:not(:disabled),
 [data-ui-theme="liquid-glass"] .theme-host-chip:not(.is-active):hover {
   background: var(--lg-control-hover);
@@ -1089,10 +1105,22 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
   color: var(--lg-ink-1);
 }
 
+[data-ui-theme="liquid-glass"] .steps-inline-scope-select .select-trigger,
+[data-ui-theme="liquid-glass"] .steps-inline-model-select .select-trigger {
+  box-shadow: inset 0 0 0 0.5px var(--lg-divider);
+}
+
 [data-ui-theme="liquid-glass"] .form-row > .custom-select > .select-trigger:hover,
 [data-ui-theme="liquid-glass"] .steps-inline-scope-select .select-trigger:hover,
 [data-ui-theme="liquid-glass"] .steps-inline-model-select .select-trigger:hover {
   background: var(--lg-card-hover);
+}
+
+[data-ui-theme="liquid-glass"] .form-row > .custom-select.is-open > .select-trigger,
+[data-ui-theme="liquid-glass"] .steps-inline-scope-select.is-open .select-trigger,
+[data-ui-theme="liquid-glass"] .steps-inline-model-select.is-open .select-trigger {
+  background: var(--lg-seg-pill);
+  box-shadow: var(--lg-shadow-pill);
 }
 
 [data-ui-theme="liquid-glass"] .select-menu,
@@ -1107,8 +1135,28 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
   backdrop-filter: blur(18px) saturate(185%);
   -webkit-backdrop-filter: blur(18px) saturate(185%);
   border: 1px solid var(--lg-rim-edge);
-  box-shadow: var(--lg-shadow-popover);
+  box-shadow: var(--lg-shadow-popover), 0 0 0 0.5px var(--lg-rim-outer);
   z-index: 80;
+}
+
+/* Floating overlay popovers sit inside a blurred shell where Chromium skips nested blur; use near-opaque tint to prevent table ghosting. */
+[data-ui-theme="liquid-glass"].wm-popover-panel .select-menu,
+[data-ui-theme="liquid-glass"].wm-popover-panel .action-menu-popover,
+[data-ui-theme="liquid-glass"].wm-popover-panel .dt-popover,
+[data-ui-theme="liquid-glass"].wm-popover-panel .trend-tooltip,
+[data-ui-theme="liquid-glass"].wm-popover-panel .step-trend-tooltip,
+[data-ui-theme="liquid-glass"].wm-popover-panel .step-anomaly-tip,
+[data-ui-theme="liquid-glass"].wm-popover-panel .turn-prompt-tip,
+:host([data-ui-theme="liquid-glass"]) .wm-popover-panel .select-menu,
+:host([data-ui-theme="liquid-glass"]) .wm-popover-panel .action-menu-popover,
+:host([data-ui-theme="liquid-glass"]) .wm-popover-panel .dt-popover,
+:host([data-ui-theme="liquid-glass"]) .wm-popover-panel .trend-tooltip,
+:host([data-ui-theme="liquid-glass"]) .wm-popover-panel .step-trend-tooltip,
+:host([data-ui-theme="liquid-glass"]) .wm-popover-panel .step-anomaly-tip,
+:host([data-ui-theme="liquid-glass"]) .wm-popover-panel .turn-prompt-tip {
+  background: var(--lg-overlay-popover-bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 [data-ui-theme="liquid-glass"] .step-trend-tooltip {
@@ -1121,8 +1169,22 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
   z-index: 80;
 }
 
+[data-ui-theme="liquid-glass"] .step-anomaly-tip {
+  border-radius: 14px;
+}
+
+[data-ui-theme="liquid-glass"] .step-anomaly-tip-list,
+[data-ui-theme="liquid-glass"] .step-anomaly-tip-hint {
+  border-color: var(--lg-divider);
+}
+
 [data-ui-theme="liquid-glass"] .trend-tooltip.is-rich-breakdown {
   border-radius: 12px;
+}
+
+[data-ui-theme="liquid-glass"] .steps-inline-scope-select .select-menu,
+[data-ui-theme="liquid-glass"] .steps-inline-model-select .select-menu {
+  border-radius: 14px;
 }
 
 [data-ui-theme="liquid-glass"] .select-option {
@@ -1135,7 +1197,33 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
   color: var(--lg-ink-1);
 }
 
-/* --- 11. Floating Popover & Hover Preview Shell (Crystal-Clear High-Translucency Liquid Glass) --- */
+[data-ui-theme="liquid-glass"] .select-option.is-selected:hover,
+[data-ui-theme="liquid-glass"] .select-option.is-selected.is-focused {
+  background: var(--lg-accent-soft-hover);
+}
+
+[data-ui-theme="liquid-glass"] .select-option.has-divider-after::after {
+  background: var(--lg-divider);
+}
+
+[data-ui-theme="liquid-glass"] .select-checkbox {
+  border-color: color-mix(in srgb, var(--lg-ink-2) 32%, transparent);
+}
+
+[data-ui-theme="liquid-glass"] .select-option:hover .select-checkbox:not(.is-checked),
+[data-ui-theme="liquid-glass"] .select-option.is-focused .select-checkbox:not(.is-checked) {
+  border-color: color-mix(in srgb, var(--lg-ink-2) 52%, transparent);
+}
+
+[data-ui-theme="liquid-glass"] .select-checkbox.is-checked {
+  background: var(--lg-accent);
+  border-color: var(--lg-accent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 1px 3px color-mix(in srgb, var(--lg-accent) 32%, transparent);
+}
+
+/* --- 11. Floating Popover & Hover Preview Shell --- */
 @keyframes anim-lg-spring-pop {
   from {
     opacity: 0;
@@ -1161,23 +1249,22 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
 [data-ui-theme="liquid-glass"].wm-popover-panel,
 [data-ui-theme="liquid-glass"].wm-hover-tip,
 :host([data-ui-theme="liquid-glass"]) .wm-popover-panel,
-:host([data-ui-theme="liquid-glass"]) .wm-hover-tip {
-  border-radius: 24px;
+:host([data-ui-theme="liquid-glass"]) .wm-hover-tip,
+:host([data-ui-theme="liquid-glass"]) .wm-floating-pill {
   background-color: var(--lg-wash-overlay);
   background-image: var(--lg-overlay-sheen);
-  backdrop-filter: blur(9px) saturate(185%);
-  -webkit-backdrop-filter: blur(9px) saturate(185%);
+  backdrop-filter: blur(28px) saturate(155%);
+  -webkit-backdrop-filter: blur(28px) saturate(155%);
+}
+
+[data-ui-theme="liquid-glass"].wm-popover-panel,
+[data-ui-theme="liquid-glass"].wm-hover-tip,
+:host([data-ui-theme="liquid-glass"]) .wm-popover-panel,
+:host([data-ui-theme="liquid-glass"]) .wm-hover-tip {
+  border-radius: 24px;
   border: 1px solid var(--lg-rim-edge);
   box-shadow: var(--lg-shadow-overlay), 0 0 0 0.5px var(--lg-rim-outer);
   animation: anim-lg-spring-pop 280ms var(--lg-spring-bounce);
-}
-
-[data-ui-theme="liquid-glass"][data-color-scheme="dark"].wm-popover-panel,
-[data-ui-theme="liquid-glass"][data-color-scheme="dark"].wm-hover-tip,
-:host([data-ui-theme="liquid-glass"][data-color-scheme="dark"]) .wm-popover-panel,
-:host([data-ui-theme="liquid-glass"][data-color-scheme="dark"]) .wm-hover-tip {
-  backdrop-filter: blur(11px) saturate(180%);
-  -webkit-backdrop-filter: blur(11px) saturate(180%);
 }
 
 [data-ui-theme="liquid-glass"].wm-popover-panel.is-above,
@@ -1201,17 +1288,8 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
 }
 
 :host([data-ui-theme="liquid-glass"]) .wm-floating-pill {
-  background-color: var(--lg-wash-overlay);
-  background-image: var(--lg-overlay-sheen);
-  backdrop-filter: blur(9px) saturate(185%);
-  -webkit-backdrop-filter: blur(9px) saturate(185%);
   border-color: var(--lg-rim-edge);
   box-shadow: var(--lg-shadow-overlay);
-}
-
-:host([data-ui-theme="liquid-glass"][data-color-scheme="dark"]) .wm-floating-pill {
-  backdrop-filter: blur(11px) saturate(180%);
-  -webkit-backdrop-filter: blur(11px) saturate(180%);
 }
 
 :host([data-ui-theme="liquid-glass"]) .wm-floating-pill:hover {
@@ -1244,7 +1322,9 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
   -webkit-backdrop-filter: none;
 }
 
+[data-ui-theme="liquid-glass"].wm-multi-panel .live-task-card::before,
 [data-ui-theme="liquid-glass"].wm-multi-panel .live-task-card::after,
+:host([data-ui-theme="liquid-glass"]) .wm-multi-panel .live-task-card::before,
 :host([data-ui-theme="liquid-glass"]) .wm-multi-panel .live-task-card::after {
   display: none;
 }
@@ -1349,7 +1429,7 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
 :host(.wm-capsule-host[data-ui-theme="liquid-glass"]) .wm-seg-speed.state-running:not([class*="tone-"]) .wm-slot-text,
 [data-ui-theme="liquid-glass"] .wm-seg-speed.state-running:not([class*="tone-"]) .wm-slot-text {
   color: var(--lg-accent);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 :host(.wm-capsule-host[data-ui-theme="liquid-glass"]) .wm-cap-slot.tone-warn,
@@ -1365,7 +1445,7 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
 [data-ui-theme="liquid-glass"] .wm-cap-slot.tone-danger,
 [data-ui-theme="liquid-glass"] .wm-cap-slot.tone-danger .wm-slot-text {
   color: var(--lg-danger);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 :host(.wm-capsule-host[data-ui-theme="liquid-glass"]) .wm-ring-track,
@@ -1391,5 +1471,14 @@ html[data-standalone="true"][data-ui-theme="liquid-glass"] #app-root,
 @media (prefers-reduced-motion: reduce) {
   [data-ui-theme="liquid-glass"] .progress-track.ctx-segment-meter.is-shimmer::after {
     animation: none !important;
+  }
+
+  [data-ui-theme="liquid-glass"] .panel::before,
+  [data-ui-theme="liquid-glass"] .panel::after,
+  [data-ui-theme="liquid-glass"] .live-task-card::before,
+  [data-ui-theme="liquid-glass"] .live-task-card::after,
+  [data-ui-theme="liquid-glass"] .matrix-cell::before,
+  [data-ui-theme="liquid-glass"] .matrix-cell::after {
+    transition: none !important;
   }
 }

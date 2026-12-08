@@ -14,8 +14,9 @@ export const THEME_ACCENT_KEYS = Object.freeze([
   'rose',
 ]);
 
-export const UI_THEME_KEYS = Object.freeze(['default', 'liquid_glass']);
-export const DEFAULT_UI_THEME = 'default';
+export const UI_THEME_KEYS = Object.freeze(['liquid_glass', 'default']);
+export const DEFAULT_UI_THEME = 'liquid_glass';
+export const DEFAULT_WINDOW_MOUNT_MODE = 'composer';
 
 export const FONT_SCALE_KEYS = Object.freeze(['sm', 'md', 'lg', 'xl']);
 
@@ -180,7 +181,7 @@ export function normalizeThemeAccent(accent) {
 }
 
 /**
- * 归一化界面视觉主题（`'default'` | `'liquid_glass'`，默认 `'default'`）。
+ * 归一化界面视觉主题（`'liquid_glass'` | `'default'`，默认 `'liquid_glass'`）。
  *
  * @param {unknown} theme
  * @returns {'liquid_glass'|'default'}
@@ -320,7 +321,8 @@ export function normalizeWindowMountMode(mode, legacyEnableOverlay) {
   if (m === 'sidebar' || m === 'sidebar_only' || m === 'off') return 'sidebar';
   if (m === 'dual' || m === 'topbar') return 'dual';
   if (legacyEnableOverlay === false) return 'sidebar';
-  return 'dual';
+  if (legacyEnableOverlay === true) return 'dual';
+  return DEFAULT_WINDOW_MOUNT_MODE;
 }
 
 /**

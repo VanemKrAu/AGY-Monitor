@@ -4,7 +4,15 @@
  */
 
 import { defineComponent } from '../../core/component.js';
-import { h, isEventInside, patchAttr, patchClasses, patchText } from '../../core/domPatch.js';
+import {
+  bindAnchoredPopupPositioning,
+  h,
+  isEventInside,
+  patchAttr,
+  patchClasses,
+  patchText,
+  positionAnchoredPopup,
+} from '../../core/domPatch.js';
 import { createSvgIcon } from '../../icons/SvgIcon.js';
 
 export const ActionMenu = defineComponent({
@@ -81,17 +89,49 @@ export const ActionMenu = defineComponent({
       });
     }
 
+    let disposeReposition = null;
+    function positionMenu({ closeIfOutOfBounds = false } = {}) {
+      if (!isOpen) return;
+      positionAnchoredPopup(rootEl, triggerBtn, menuEl, {
+        margin: 6,
+        gap: 4,
+        maxHeight: 240,
+        minFlipSpace: 140,
+        preferredAlign: align,
+        onOutOfBounds: closeIfOutOfBounds ? close : null,
+      });
+    }
+
+    function setRepositionListeners(active) {
+      if (active) {
+        if (disposeReposition) return;
+        disposeReposition = bindAnchoredPopupPositioning(
+          rootEl,
+          () => positionMenu({ closeIfOutOfBounds: true }),
+          {
+            ignoreScrollTargets: [menuEl],
+          }
+        );
+      } else if (disposeReposition) {
+        disposeReposition();
+        disposeReposition = null;
+      }
+    }
+
     function open() {
       if (isOpen) return;
       isOpen = true;
       patchClasses(rootEl, { 'is-open': true });
       patchAttr(triggerBtn, 'aria-expanded', 'true');
       patchAttr(menuEl, 'hidden', false);
+      setRepositionListeners(true);
+      positionMenu();
     }
 
     function close() {
       if (!isOpen) return;
       isOpen = false;
+      setRepositionListeners(false);
       patchClasses(rootEl, { 'is-open': false });
       patchAttr(triggerBtn, 'aria-expanded', 'false');
       patchAttr(menuEl, 'hidden', true);
@@ -121,6 +161,7 @@ export const ActionMenu = defineComponent({
     }
 
     onCleanup(() => {
+      setRepositionListeners(false);
       if (typeof document !== 'undefined') {
         document.removeEventListener?.('pointerdown', onDocPointerDown, true);
         document.removeEventListener?.('click', onDocPointerDown, true);
@@ -139,6 +180,7 @@ export const ActionMenu = defineComponent({
         close,
         setItems: (nextItems) => {
           rebuildItems(nextItems);
+          positionMenu();
         },
         setAriaLabel: (label) => {
           patchAttr(triggerBtn, 'aria-label', label);
@@ -155,6 +197,7 @@ export const ActionMenu = defineComponent({
             if (entry.label !== undefined) patchText(it.labelNode, entry.label);
             if (entry.title !== undefined) patchAttr(it.btn, 'title', entry.title);
           }
+          positionMenu();
         },
       },
     };

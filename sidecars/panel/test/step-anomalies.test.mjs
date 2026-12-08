@@ -12,7 +12,6 @@ import {
   buildStepAnomalyDiagnostic,
   buildStepCompactionDiagnostic,
   buildStepTimingDiagnostic,
-  formatAnomalyTagText,
   formatMetric,
   formatSpeedMetric,
   hasStepTimingData,
@@ -452,11 +451,13 @@ test('formatSpeedMetric drops decimals at >= 100 tok/s and STEP_COLUMN_REGISTRY.
   }
 });
 
-test('StepTableWidget tints entire anomaly rows with zero extra column width and reveals full diagnostic popover on row hover', () => {
+test('StepTableWidget tints entire anomaly rows with zero extra column width and reveals diagnostic popovers on row hover', (t) => {
   const env = installMockBrowser();
   const widget = StepTableWidget({ standalone: true });
+  const prevLang = i18nStore.getState().language;
+  t.after(() => setI18nLanguage(prevLang));
   try {
-    i18nStore.setState({ locale: 'zh-CN' });
+    setI18nLanguage('zh-CN');
 
     const colKeys = ['step', 'model', 'tps', 'ttft'];
     const steps = [
@@ -558,6 +559,14 @@ test('StepTableWidget tints entire anomaly rows with zero extra column width and
           ],
         },
       },
+      {
+        stepIndex: 4914,
+        modelShort: '4-neon',
+        isCompactionStep: true,
+        inputTokens: 0,
+        cacheReadTokens: 0,
+        outputTokens: 0,
+      },
     ];
 
     widget.refs.renderStepTable(steps, 'cid-1', colKeys, 'zh-CN', {
@@ -569,7 +578,7 @@ test('StepTableWidget tints entire anomaly rows with zero extra column width and
     // Zero extra columns and zero inline text badges added to table cells
     assert.equal(widget.refs.stepsTheadRow.children.length, colKeys.length);
     const rows = widget.refs.stepsTbody.children;
-    assert.equal(rows.length, 5);
+    assert.equal(rows.length, 6);
     assert.equal(rows[0].children.length, colKeys.length);
     assert.equal(rows[0].querySelector('.step-anomaly-tag'), null, 'No inline tag widening the #step column');
 
@@ -607,23 +616,41 @@ test('StepTableWidget tints entire anomaly rows with zero extra column width and
     rows[0].onmouseleave();
     assert.equal(tipEl.hasAttribute('hidden'), true);
 
-    // Hovering compaction row displays host-accent compaction popover matching warning popover structure
+    // A compaction with token data shows its title, model, and one summary row.
     rows[3].onmouseenter();
     assert.equal(tipEl.hasAttribute('hidden'), false);
     assert.equal(tipEl.classList.contains('is-compaction'), true);
     assert.equal(tipEl.classList.contains('is-danger'), false);
-    assert.match(tipEl.querySelector('.step-anomaly-tip-title').textContent, /#4918.*自动压缩/);
+    assert.equal(tipEl.querySelector('.step-anomaly-tip-title').textContent, '#4918 · 自动压缩');
     assert.equal(tipEl.querySelector('.step-anomaly-tip-sub').textContent, '4-neon');
-    assert.match(tipEl.querySelector('.step-anomaly-tip-row').textContent, /输入 520\.0k → 摘要输出 4\.4k/);
-    assert.equal(tipEl.querySelector('.step-anomaly-tip-detail').classList.contains('text-mono'), false);
+    const tipList = tipEl.querySelector('.step-anomaly-tip-list');
+    assert.equal(tipList.hasAttribute('hidden'), false);
+    assert.equal(tipList.children.length, 1);
+    assert.equal(tipList.querySelector('.step-anomaly-tip-row').textContent, '输入 520.0k → 摘要输出 4.4k');
+    assert.equal(tipEl.querySelector('.step-anomaly-tip-detail'), null);
     rows[3].onmouseleave();
     assert.equal(tipEl.hasAttribute('hidden'), true);
+
+    // A zero-token compaction only shows the header and clears the previous summary.
+    assert.deepEqual(buildStepCompactionDiagnostic(steps[5]).rows, []);
+    rows[5].onmouseenter();
+    assert.equal(tipEl.hasAttribute('hidden'), false);
+    assert.equal(tipEl.classList.contains('is-compaction'), true);
+    assert.equal(tipEl.querySelector('.step-anomaly-tip-title').textContent, '#4914 · 自动压缩');
+    const modelLabel = tipEl.querySelector('.step-anomaly-tip-sub');
+    assert.equal(modelLabel.hasAttribute('hidden'), false);
+    assert.equal(modelLabel.textContent, '4-neon');
+    assert.equal(tipList.hasAttribute('hidden'), true);
+    assert.equal(tipList.children.length, 0);
+    assert.equal(tipEl.querySelector('.step-anomaly-tip-hint').hasAttribute('hidden'), true);
+    rows[5].onmouseleave();
 
     // Hovering danger row sets danger style and clears compaction style on tooltip
     rows[1].onmouseenter();
     assert.equal(tipEl.hasAttribute('hidden'), false);
     assert.equal(tipEl.classList.contains('is-danger'), true);
     assert.equal(tipEl.classList.contains('is-compaction'), false);
+    assert.equal(tipList.hasAttribute('hidden'), false);
     assert.match(tipEl.querySelector('.step-anomaly-tip-detail').textContent, /429 RESOURCE_EXHAUSTED/);
     rows[1].onmouseleave();
     assert.equal(tipEl.hasAttribute('hidden'), true);
@@ -635,23 +662,58 @@ test('StepTableWidget tints entire anomaly rows with zero extra column width and
     assert.equal(tipEl.hasAttribute('hidden'), false);
     assert.equal(tipEl.classList.contains('is-compaction'), false);
     assert.match(tipEl.querySelector('.step-anomaly-tip-title').textContent, /#4916.*异常 1 次/);
-    assert.match(tipEl.querySelector('.step-anomaly-tip-hint').textContent, /自动压缩/);
+    const compactionHint = tipEl.querySelector('.step-anomaly-tip-hint');
+    assert.equal(compactionHint.hasAttribute('hidden'), false);
+    assert.equal(compactionHint.textContent, '该步骤同时为系统自动压缩步骤');
     rows[4].onmouseleave();
     assert.equal(tipEl.hasAttribute('hidden'), true);
 
     // Verify helper outputs cleanly
-    assert.equal(formatAnomalyTagText('capacity', 1), '503');
-    assert.equal(formatAnomalyTagText('capacity', 3), '503×3');
     assert.ok(buildStepAnomalyDiagnostic(steps[0]));
     assert.equal(buildStepAnomalyDiagnostic(steps[2]), null);
     assert.equal(buildStepCompactionDiagnostic(steps[3]).severity, 'compaction');
+
+    setI18nLanguage('en-US');
+    assert.deepEqual(buildStepCompactionDiagnostic({ ...steps[5], cacheReadTokens: 326900 }).rows, [
+      { text: 'Input 326.9k → Summary 0' },
+    ]);
+    assert.deepEqual(buildStepCompactionDiagnostic({ ...steps[5], outputTokens: 280 }).rows, [
+      { text: 'Input 0 → Summary 280' },
+    ]);
+    assert.deepEqual(
+      buildStepCompactionDiagnostic({
+        ...steps[5],
+        inputTokens: 1500,
+        cacheReadTokens: 'N/A',
+        outputTokens: 0,
+      }).rows,
+      [{ text: 'Input 1.5k → Summary 0' }]
+    );
+    assert.deepEqual(
+      buildStepCompactionDiagnostic({
+        ...steps[5],
+        inputTokens: 'bad',
+        cacheReadTokens: undefined,
+        outputTokens: 'N/A',
+      }).rows,
+      []
+    );
+    assert.deepEqual(
+      buildStepCompactionDiagnostic({
+        ...steps[5],
+        inputTokens: true,
+        cacheReadTokens: [8],
+        outputTokens: false,
+      }).rows,
+      []
+    );
   } finally {
     widget.destroy();
     env.restore();
   }
 });
 
-test('Compiled styles.css centers odometer capsule slot text and ships both classic & modern-ui anomaly styles', () => {
+test('Compiled styles.css centers odometer capsule slot text and ships step tooltip styles for all themes', () => {
   const builtCss = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
 
   // Capsule bar alignment fix: centered by default for fixed-width slots, flex-start for ctx-pct and multi-label
@@ -672,7 +734,8 @@ test('Compiled styles.css centers odometer capsule slot text and ships both clas
   assert.ok(classicCompactIdx > 0 && classicWarnIdx > classicCompactIdx, 'Classic tr.is-compaction precedes tr.is-anomaly-warn');
   assert.match(builtCss, /tr\.is-compaction\s*\{[^}]*var\(--accent-primary\)/);
   assert.match(builtCss, /\[data-modern-ui="true"\][\s\S]*?tr\.is-compaction[\s\S]*?var\(--accent-primary\)/);
-  assert.match(builtCss, /\.step-anomaly-tip\.is-compaction[\s\S]*?var\(--accent-primary\)/);
+  assert.match(builtCss, /^\.step-anomaly-tip\.is-compaction\s*\{[^}]*var\(--accent-primary\)[^}]*font-variant-numeric:\s*tabular-nums;/m);
+  assert.match(builtCss, /^\.step-anomaly-tip\.is-compaction \.step-anomaly-tip-row\s*\{[^}]*font-weight:\s*600;/m);
   assert.doesNotMatch(builtCss, /\.step-ttft-compaction/);
   assert.match(builtCss, /tr\.is-anomaly-warn\s*\{/);
   assert.match(builtCss, /tr\.is-anomaly-danger\s*\{/);
@@ -682,11 +745,17 @@ test('Compiled styles.css centers odometer capsule slot text and ships both clas
   assert.match(builtCss, /\.steps-inline-scope-select,\s*\.steps-inline-model-select\s*\{[\s\S]*?flex:\s*0\s+1\s+auto;/);
   assert.match(builtCss, /\.steps-inline-scope-select\s+\.select-trigger[\s\S]*?border-radius:\s*var\(--radius-pill\)/);
   assert.match(builtCss, /\[data-modern-ui="true"\]\s*\.form-row\s*>\s*\.custom-select\s*>\s*\.select-trigger,[\s\S]*?\.steps-inline-scope-select\s+\.select-trigger[\s\S]*?border-radius:\s*var\(--radius-pill\)[\s\S]*?var\(--modern-pill-select-bg\)/);
-  assert.match(builtCss, /\.step-anomaly-tip\s*\{/);
-  assert.match(builtCss, /\.steps-anomaly-filterbar\s*\{/);
+  assert.match(builtCss, /^\.step-anomaly-tip\s*\{[^}]*min-width:\s*min\(176px, calc\(100% - 16px\)\);[^}]*padding:\s*8px var\(--space-4\);[^}]*gap:\s*var\(--space-2\);[^}]*border-radius:\s*var\(--radius-sm\);/m);
+  assert.match(builtCss, /^\.step-anomaly-tip\.is-timing\s*\{[^}]*min-width:\s*min\(174px, calc\(100% - 16px\)\);/m);
+  assert.match(builtCss, /^\.step-anomaly-tip-head\s*\{[^}]*gap:\s*var\(--space-4\);/m);
+  assert.match(builtCss, /^\.step-anomaly-tip-list\s*\{[^}]*padding-top:\s*var\(--space-2\);[^}]*border-top:\s*1px solid var\(--border-hairline\);/m);
+  assert.doesNotMatch(builtCss, /\.steps-anomaly-filterbar|\.steps-filter-toolbar|\.steps-chip-btn/);
   assert.match(builtCss, /\.panel\s*>\s*\.table-scroll-host\s*\{[\s\S]*?margin-right:\s*calc\(-1\s*\*\s*var\(--space-5\)\s*\+\s*2px\)/);
   assert.match(builtCss, /\.panel\s*>\s*\.table-scroll-host\s*>\s*\.custom-scroll-content\s*\{[\s\S]*?padding-right:\s*calc\(var\(--space-5\)\s*-\s*2px\)/);
-  assert.match(builtCss, /\[data-modern-ui="true"\]\s*\.step-anomaly-tip/);
+  assert.match(builtCss, /^\[data-modern-ui="true"\] \.step-anomaly-tip\s*\{[^}]*border-radius:\s*14px;/m);
+  assert.match(builtCss, /^\[data-modern-ui="true"\] \.step-anomaly-tip-list,\s*\[data-modern-ui="true"\] \.step-anomaly-tip-hint\s*\{[^}]*border-color:\s*var\(--modern-divider\);/m);
+  assert.match(builtCss, /^\[data-ui-theme="liquid-glass"\] \.step-anomaly-tip\s*\{[^}]*border-radius:\s*14px;/m);
+  assert.match(builtCss, /^\[data-ui-theme="liquid-glass"\] \.step-anomaly-tip-list,\s*\[data-ui-theme="liquid-glass"\] \.step-anomaly-tip-hint\s*\{[^}]*border-color:\s*var\(--lg-divider\);/m);
   assert.match(builtCss, /\.progress-track\.ctx-segment-meter\s*\{[\s\S]*?height:\s*6px;/);
   assert.match(builtCss, /\.progress-track\.ctx-segment-meter\s+\.progress-seg\s*\{[\s\S]*?border-radius:\s*2px;/);
   assert.match(builtCss, /\.progress-track\.ctx-segment-meter\s+\.progress-seg\.is-active\.has-sep\s*\{[\s\S]*?margin-left:\s*2px;/);
@@ -725,24 +794,24 @@ test('buildStepTimingDiagnostic and StepTableWidget TTFT/duration hover tooltips
     assert.equal(hasStepTimingData(slowToolStep), true);
     const slowDiag = buildStepTimingDiagnostic(slowToolStep);
     assert.equal(slowDiag.severity, 'timing');
-    assert.equal(slowDiag.title, '#101 · 耗时拆解');
-    assert.equal(slowDiag.sub, '总计 119.4s');
-    assert.equal(slowDiag.rows.length, 3);
-    assert.equal(slowDiag.rows[0].value, '119.2s (100%)');
+    assert.equal(slowDiag.stepBadge, '#101');
+    assert.equal(slowDiag.title, '耗时拆解');
+    assert.equal(slowDiag.sub, '119.4s');
+    assert.equal(slowDiag.rows.length, 2);
+    assert.equal(slowDiag.rows[0].value, '119.2s');
     assert.equal(slowDiag.rows[0].toneClass, 'tone-danger');
     assert.equal(slowDiag.rows[1].value, '0.20s');
-    assert.equal(slowDiag.rows[2].value, '119.3s');
     assert.doesNotMatch(slowDiag.hint, /重叠/);
     assert.match(slowDiag.hint, /工具调用/);
 
-    // 2. Legacy step without nativeStreamSec derives after-TTFT cleanly; inconsistent timing avoids bogus share
+    // 2. Legacy step without nativeStreamSec derives after-TTFT cleanly; inconsistent timing avoids negative after-TTFT
     const legacyDiag = buildStepTimingDiagnostic({
       stepIndex: 102,
       ttftSec: 1.25,
       totalDurationSec: 5.0,
     });
     assert.equal(legacyDiag.rows.length, 2);
-    assert.equal(legacyDiag.rows[0].value, '1.25s (25%)');
+    assert.equal(legacyDiag.rows[0].value, '1.25s');
     assert.equal(legacyDiag.rows[1].text, '首字后耗时');
     assert.equal(legacyDiag.rows[1].value, '3.75s');
     assert.equal(legacyDiag.hint, '');
@@ -755,9 +824,20 @@ test('buildStepTimingDiagnostic and StepTableWidget TTFT/duration hover tooltips
     assert.equal(inconsistentDiag.rows.length, 1);
     assert.equal(inconsistentDiag.rows[0].value, '20.0s');
 
-    // 3. Step with zero timing metadata produces null
+    // 3. Step with total-only timing keeps total in header sub with empty rows; zero/thinking-only produces null
+    const totalOnlyDiag = buildStepTimingDiagnostic({
+      stepIndex: 104,
+      ttftSec: null,
+      totalDurationSec: 4.5,
+    });
+    assert.equal(totalOnlyDiag.stepBadge, '#104');
+    assert.equal(totalOnlyDiag.sub, '4.50s');
+    assert.deepEqual(totalOnlyDiag.rows, []);
+
     assert.equal(hasStepTimingData({ stepIndex: 104, ttftSec: null, totalDurationSec: null }), false);
+    assert.equal(hasStepTimingData({ stepIndex: 104, thinkingDurationSec: 2.5 }), false);
     assert.equal(buildStepTimingDiagnostic({ stepIndex: 104, ttftSec: null, totalDurationSec: null }), null);
+    assert.equal(buildStepTimingDiagnostic({ stepIndex: 104, thinkingDurationSec: 2.5 }), null);
 
     // 4. Anomaly row + normal row + compaction row in StepTableWidget
     const anomalyStep = {
@@ -817,12 +897,13 @@ test('buildStepTimingDiagnostic and StepTableWidget TTFT/duration hover tooltips
     assert.equal(tipEl.classList.contains('is-timing'), true);
     assert.equal(tipEl.classList.contains('is-danger'), false);
     assert.equal(tipEl.classList.contains('is-compaction'), false);
-    assert.equal(tipEl.querySelector('.step-anomaly-tip-title').textContent, '#101 · 耗时拆解');
-    assert.equal(tipEl.querySelector('.step-anomaly-tip-sub').textContent, '总计 119.4s');
+    assert.equal(tipEl.querySelector('.step-anomaly-tip-step').textContent, '#101');
+    assert.equal(tipEl.querySelector('.step-anomaly-tip-title-text').textContent, '耗时拆解');
+    assert.equal(tipEl.querySelector('.step-anomaly-tip-sub').textContent, '119.4s');
     const kvKeys = Array.from(tipEl.querySelectorAll('.step-anomaly-tip-k')).map((el) => el.textContent);
     const kvVals = Array.from(tipEl.querySelectorAll('.step-anomaly-tip-v')).map((el) => el.textContent);
-    assert.deepEqual(kvKeys, ['首字等待 (TTFT)', '流式返回', '原生思考计时']);
-    assert.deepEqual(kvVals, ['119.2s (100%)', '0.20s', '119.3s']);
+    assert.deepEqual(kvKeys, ['首字等待', '流式返回']);
+    assert.deepEqual(kvVals, ['119.2s', '0.20s']);
 
     slowTtftTd.onmouseleave({});
     assert.equal(tipEl.hasAttribute('hidden'), true);
@@ -843,7 +924,8 @@ test('buildStepTimingDiagnostic and StepTableWidget TTFT/duration hover tooltips
 
     anomTtftTd.onmouseenter();
     assert.equal(tipEl.classList.contains('is-timing'), true);
-    assert.equal(tipEl.querySelector('.step-anomaly-tip-title').textContent, '#105 · 耗时拆解');
+    assert.equal(tipEl.querySelector('.step-anomaly-tip-step').textContent, '#105');
+    assert.equal(tipEl.querySelector('.step-anomaly-tip-title-text').textContent, '耗时拆解');
     assert.match(tipEl.querySelector('.step-anomaly-tip-hint').textContent, /含 1 次异常 · 退避 2\.5s/);
 
     anomTtftTd.onmouseleave({ relatedTarget: anomModelTd });
@@ -870,15 +952,16 @@ test('buildStepTimingDiagnostic and StepTableWidget TTFT/duration hover tooltips
     );
     const refreshedTtftTd = widget.refs.stepsTbody.children[0].children[2];
     refreshedTtftTd.onmouseenter();
-    assert.equal(tipEl.querySelector('.step-anomaly-tip-title').textContent, '#101 · Timing Breakdown');
-    assert.equal(tipEl.querySelector('.step-anomaly-tip-sub').textContent, 'Total 4.00s');
+    assert.equal(tipEl.querySelector('.step-anomaly-tip-step').textContent, '#101');
+    assert.equal(tipEl.querySelector('.step-anomaly-tip-title-text').textContent, 'Timing Breakdown');
+    assert.equal(tipEl.querySelector('.step-anomaly-tip-sub').textContent, '4.00s');
     assert.deepEqual(
       Array.from(tipEl.querySelectorAll('.step-anomaly-tip-k')).map((el) => el.textContent),
-      ['First Token (TTFT)', 'Streaming']
+      ['First Token', 'Streaming']
     );
     assert.deepEqual(
       Array.from(tipEl.querySelectorAll('.step-anomaly-tip-v')).map((el) => el.textContent),
-      ['2.40s (60%)', '1.60s']
+      ['2.40s', '1.60s']
     );
   } finally {
     widget?.destroy();

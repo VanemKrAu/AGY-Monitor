@@ -13,6 +13,7 @@ import {
   h,
   patchAttr,
   patchText,
+  readElementAxisScale,
 } from '../../core/domPatch.js';
 import {
   formatTokens,
@@ -722,8 +723,10 @@ export const StepTrendChart = defineComponent({
       const canvasEl = entry.canvasEl;
       if (typeof canvasEl.getContext !== 'function') return;
       const rect = entry.canvasBoxEl.getBoundingClientRect?.();
-      const w = Math.round(rect?.width || 0);
-      const h = Math.round(rect?.height || 0);
+      const scaleX = readElementAxisScale(entry.canvasBoxEl, 'x', null, rect);
+      const scaleY = readElementAxisScale(entry.canvasBoxEl, 'y', null, rect);
+      const w = Math.round(Number(entry.canvasBoxEl.clientWidth || 0) || (rect?.width || 0) / scaleX);
+      const h = Math.round(Number(entry.canvasBoxEl.clientHeight || 0) || (rect?.height || 0) / scaleY);
       if (w <= 0 || h <= 0) return;
 
       const dpr = Math.min(Number(globalThis.window?.devicePixelRatio) || 1, 2);
@@ -910,9 +913,11 @@ export const StepTrendChart = defineComponent({
         if (Number.isFinite(Number(e.clientX)) && Number.isFinite(Number(e.clientY))) {
           lastPointer = { clientX: Number(e.clientX), clientY: Number(e.clientY) };
         }
+        const scaleX = readElementAxisScale(entry.canvasBoxEl, 'x', null, rect);
+        const boxW = rect.width / scaleX;
         const padX = mode === 'curve' ? 4 : 1;
-        const usableW = Math.max(1, rect.width - padX * 2);
-        const x = clamp((e.clientX ?? 0) - rect.left - padX, 0, Math.max(0, usableW - 0.01));
+        const usableW = Math.max(1, boxW - padX * 2);
+        const x = clamp(((e.clientX ?? 0) - rect.left) / scaleX - padX, 0, Math.max(0, usableW - 0.01));
         const idx =
           mode === 'curve' && series.length > 1
             ? clamp(Math.round((x / usableW) * (series.length - 1)), 0, series.length - 1)
@@ -978,10 +983,15 @@ export const StepTrendChart = defineComponent({
       ensureResizeObserved();
     }
 
+    let lastDpr = Math.min(Number(globalThis.window?.devicePixelRatio) || 1, 2);
     let onWinResize = null;
-    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-      onWinResize = handleStepViewportResize;
-      window.addEventListener('resize', onWinResize);
+    if (typeof globalThis.window?.addEventListener === 'function') {
+      onWinResize = () => {
+        const nextDpr = Math.min(Number(globalThis.window?.devicePixelRatio) || 1, 2);
+        if (nextDpr !== lastDpr) lastDpr = nextDpr;
+        handleStepViewportResize();
+      };
+      globalThis.window.addEventListener('resize', onWinResize, { passive: true });
     }
 
     let hasDocScroll = false;
@@ -1022,8 +1032,8 @@ export const StepTrendChart = defineComponent({
       resizeObserver?.disconnect();
       resizeObserver = null;
       observedResizeEls.clear();
-      if (onWinResize && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
-        window.removeEventListener('resize', onWinResize);
+      if (onWinResize && typeof globalThis.window?.removeEventListener === 'function') {
+        globalThis.window.removeEventListener('resize', onWinResize);
         onWinResize = null;
       }
       for (const scrollEl of observedScrollEls) {

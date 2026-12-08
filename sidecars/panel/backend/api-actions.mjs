@@ -22,7 +22,6 @@ import {
   collectAuthoritativeLiveCascadeIds,
 } from './local-scanner.mjs';
 import {
-  SETTINGS_FILE,
   clearRuntimeCaches,
   cloudSyncState,
   computeRuntimeCodeVersion,
@@ -31,13 +30,13 @@ import {
   isPlainObject,
   loadSettings,
   lsRuntimeEndpoint,
-  normalizeFullSettings,
   normalizeModelDisplayMode,
   normalizeModernUi,
   normalizePluginUpdateMode,
+  DEFAULT_WINDOW_MOUNT_MODE,
   normalizeWindowMountMode,
   pluginUpdateState,
-  saveJson,
+  saveSettingsObject,
 } from './config.mjs';
 import { ensureLsEndpointDiscovered } from './ls-discovery.mjs';
 import {
@@ -301,44 +300,57 @@ export async function executeTelemetryAction(data, opts = {}) {
 }
 
 export function executeSettingsAction(data) {
-  const current = loadSettings();
   const payload = isPlainObject(data) ? stripEndpointField(data) : {};
-  const nextPluginUpdateMode =
-    payload.pluginUpdateMode !== undefined
-      ? normalizePluginUpdateMode(payload.pluginUpdateMode)
-      : normalizePluginUpdateMode(current.pluginUpdateMode);
-  const prevMountMode = normalizeWindowMountMode(current.windowMountMode, current.enableWindowOverlay);
-  const nextWindowMountMode =
-    payload.windowMountMode !== undefined
-      ? normalizeWindowMountMode(payload.windowMountMode)
-      : typeof payload.enableWindowOverlay === 'boolean'
-        ? payload.enableWindowOverlay
-          ? prevMountMode === 'sidebar' ? 'dual' : prevMountMode
-          : 'sidebar'
-        : prevMountMode;
-  const nextModelDisplayMode =
-    payload.modelDisplayMode !== undefined
-      ? normalizeModelDisplayMode(payload.modelDisplayMode)
-      : typeof payload.showUpstreamModel === 'boolean'
-        ? payload.showUpstreamModel
-          ? 'upstream'
-          : 'short'
-        : normalizeModelDisplayMode(current.modelDisplayMode, current.showUpstreamModel);
-  const nextModernUi =
-    payload.modernUi !== undefined
-      ? normalizeModernUi(payload.modernUi)
-      : payload.experimentalModernUi !== undefined
-        ? normalizeModernUi(payload.experimentalModernUi)
-        : normalizeModernUi(current.modernUi);
-  const updated = normalizeFullSettings({
-    ...current,
-    ...payload,
-    modernUi: nextModernUi,
-    modelDisplayMode: nextModelDisplayMode,
-    pluginUpdateMode: nextPluginUpdateMode,
-    windowMountMode: nextWindowMountMode,
-  });
-  if (!saveJson(SETTINGS_FILE, updated)) {
+  let prevMountMode = DEFAULT_WINDOW_MOUNT_MODE;
+  const { ok, current, updated } = saveSettingsObject(
+    (currentSettings) => {
+      const nextPluginUpdateMode =
+        payload.pluginUpdateMode !== undefined
+          ? normalizePluginUpdateMode(payload.pluginUpdateMode)
+          : normalizePluginUpdateMode(currentSettings.pluginUpdateMode);
+      prevMountMode = normalizeWindowMountMode(
+        currentSettings.windowMountMode,
+        currentSettings.enableWindowOverlay
+      );
+      const nextWindowMountMode =
+        payload.windowMountMode !== undefined
+          ? normalizeWindowMountMode(payload.windowMountMode)
+          : typeof payload.enableWindowOverlay === 'boolean'
+            ? payload.enableWindowOverlay
+              ? prevMountMode === 'sidebar'
+                ? DEFAULT_WINDOW_MOUNT_MODE
+                : prevMountMode
+              : 'sidebar'
+            : prevMountMode;
+      const nextModelDisplayMode =
+        payload.modelDisplayMode !== undefined
+          ? normalizeModelDisplayMode(payload.modelDisplayMode)
+          : typeof payload.showUpstreamModel === 'boolean'
+            ? payload.showUpstreamModel
+              ? 'upstream'
+              : 'short'
+            : normalizeModelDisplayMode(
+                currentSettings.modelDisplayMode,
+                currentSettings.showUpstreamModel
+              );
+      const nextModernUi =
+        payload.modernUi !== undefined
+          ? normalizeModernUi(payload.modernUi)
+          : payload.experimentalModernUi !== undefined
+            ? normalizeModernUi(payload.experimentalModernUi)
+            : normalizeModernUi(currentSettings.modernUi);
+      return {
+        ...currentSettings,
+        ...payload,
+        modernUi: nextModernUi,
+        modelDisplayMode: nextModelDisplayMode,
+        pluginUpdateMode: nextPluginUpdateMode,
+        windowMountMode: nextWindowMountMode,
+      };
+    },
+    { preserveFutureFields: true }
+  );
+  if (!ok) {
     return {
       ok: false,
       status: 500,
@@ -359,9 +371,10 @@ export function executeSettingsAction(data) {
 }
 
 export function executeResetSettingsAction() {
-  const current = loadSettings();
-  const updated = createDefaultSettingsObject();
-  if (!saveJson(SETTINGS_FILE, updated)) {
+  const { ok, current, updated } = saveSettingsObject(() => createDefaultSettingsObject(), {
+    preserveFutureFields: false,
+  });
+  if (!ok) {
     return {
       ok: false,
       status: 500,
@@ -497,12 +510,15 @@ export function executeCliStatusLineAction(rawAction) {
 
   let current = loadSettings();
   if (action === 'force_install' && current.enableCliStatusLine === false) {
-    const nextSettings = normalizeFullSettings({
-      ...current,
-      enableCliStatusLine: true,
-    });
-    if (saveJson(SETTINGS_FILE, nextSettings)) {
-      current = nextSettings;
+    const saved = saveSettingsObject(
+      (cur) => ({
+        ...cur,
+        enableCliStatusLine: true,
+      }),
+      { preserveFutureFields: true }
+    );
+    if (saved.ok) {
+      current = saved.updated;
     }
   }
 

@@ -2,6 +2,72 @@
 
 All notable changes to **AGY Monitor** are documented in this file.
 
+## [1.3.1] - 2026-12
+
+### 更新内容
+
+- **老用户一次性升级体验优化**：
+  - 引入持久化配置版本号（`settingsSchemaVersion: 2`）：`loadSettings()` 在纯只读模式下为缺失新版本戳的旧版配置一次性启用全新 **液态玻璃（`liquid_glass`）** 主题；用户后续任意保存（含切回经典主题）都会自动写入版本戳并永久继承用户本地选择，同时在统一保存路径（`saveSettingsObject`）中前向保留未来更高版本 Schema 的未知字段。
+- **用量统计模型表排序与键盘无障碍**：
+  - 为「用量统计」视图的模型用量明细表（`.cons-models-table`）补齐全部 8 列三态排序（降序 / 升序 / 恢复默认，支持按模型、占比、Token、费用、缓存、速度、首字、次数排序，缺失与未计价项自动沉底），表头内置原生 `<button>` 控件并同步 `aria-sort` 状态，支持 `Tab / Enter / Space` 键盘操作与多语言热切换。
+- **字体缩放与文档视觉统一**：
+  - 将 [overlay.css](sidecars/panel/src/styles/overlay.css) 中最后 4 处固定像素字号统一替换为 `var(--fs-md)` / `var(--fs-xs)` 字体缩放变量（顶栏/输入框宿主仍保持紧凑防溢出，浮窗缩放态同步放大）。
+  - 全面刷新 README 中的 4 张界面预览截图（悬停预览、输入框实时浮窗、用量统计浮窗与右侧辅助栏视图）至新版液态玻璃与全列居中表格风格。
+- 将 `agy-monitor.zip` 解压至 `~/.gemini/config/plugins/` 以得到 `agy-monitor/` 目录，或在应用内更新，然后重启宿主。构建、自动化测试（302 项）和发布包打包均已通过。
+
+### What's Changed
+
+- **One-Time Liquid Glass Adoption for Existing Users**:
+  - Introduced a monotonic `settingsSchemaVersion: 2` schema marker: `loadSettings()` applies a strictly read-only one-time upgrade to the redesigned **Liquid Glass (`liquid_glass`)** theme for legacy configs lacking `settingsSchemaVersion >= 2`, while any subsequent save (including switching back to Classic) persists the version marker via a unified `saveSettingsObject` helper so user choices are permanently preserved alongside forward-compatible retention of unknown future-schema keys.
+- **Sortable & Keyboard-Accessible Consumption Model Table**:
+  - Added 3-state column sorting (`desc → asc → reset`, sinking missing/unpriced values to the bottom) across all 8 columns of the Consumption view model breakdown table (`.cons-models-table`), using native `<button>` sort triggers with `aria-sort`, `:focus-visible` outlines, and locale-safe header updates.
+- **Scalable Overlay Font Tokens & Refreshed Screenshots**:
+  - Replaced the remaining 4 hardcoded pixel font sizes in `overlay.css` with scalable `var(--fs-md)` / `var(--fs-xs)` tokens while preserving compact titlebar/composer chrome.
+  - Refreshed the remaining 4 README preview screenshots (`capsule-hover.png`, `popover-live.png`, `popover-analytics.png`, `sidebar-live.png`) to match the Liquid Glass theme and centered table layout.
+- Extract `agy-monitor.zip` into `~/.gemini/config/plugins/` to create the `agy-monitor/` directory, or update in the app, then restart the host. The build, automated tests (302 passing), and release packaging passed.
+
+[Full Changelog](https://github.com/infinitex233/AGY-Monitor/compare/v1.3.0...v1.3.1)
+
+## [1.3.0] - 2026-12
+
+### 更新内容
+
+- **默认外观与挂载体验升级**：
+  - 默认界面风格切换为 **液态玻璃（`liquid_glass`）**、默认挂载方式切换为 **输入框挂载（`composer`）**，仍可在「偏好设置」中一键切换为经典主题与双栖挂载 / 悬浮窗挂载 / 仅侧边栏。
+  - 优化液态玻璃在浅色/暗色宿主与浮窗场景下的背板对比度、防重影背景及随光标移动的边缘高光效；对齐 `StepsDetailView` 内联筛选菜单的同心圆角、无衬线等宽计数与表格排版，并将明细表及用量模型表的全部列标题与单元格统一居中对齐。
+- **单层实时概览、精简明细诊断与死代码清理**：
+  - 将实时概览与嵌入的「按步查看」整合为统一单层滚动容器（`LiveOverviewView` + `StepsDetailView`），并通过 `ResizeObserver` 同步虚拟表格视口高度。
+  - 优化明细表头代理范围与模型多选内联筛选菜单的样式、滚动定位与越界自动收起；彻底移除已下线的旧版步骤搜索/异常筛选条（`showStepFilterToolbar` 与 `.steps-anomaly-filterbar`）及未使用的历史辅助组件（`ToggleSwitch`、`resolveModelAnomalySummary`、`formatAnomalyTagText`、`computeStepTimingWaterfall`）；精简自动压缩与首字/耗时拆解悬浮提示内容。
+- **悬浮窗、缩放与窄屏自适应全面加固**：
+  - 修复虚拟化步骤表（`> 80` 步）在自动宽度模式下因列宽锁定（`.is-cols-locked` / `th.style.width`）与测宽逻辑形成正反馈导致浮窗随轮询持续变宽的问题；补偿胶囊按钮按压回弹缩放过渡避免浮窗初开右跳，统一外层浮层、悬浮窗及拖拽/缩放手柄在 CSS `zoom` 下的局部坐标换算与视口防越界夹紧，并支持输入框挂载向上展开面板在内容高度变化时即时贴边重定位。
+  - 修复受视口夹紧后拖动悬浮窗右侧/底边手柄时对侧边发生跳变的问题，并解除窄屏/宽侧栏下长宽比连带压缩另一轴可用空间的问题；放宽左侧栏避让阈值，避免窄桌面窗口下浮窗被过分挤压。
+  - 修复悬浮顶栏与折叠胶囊摘要在大字号（`lg`/`xl`）下沿用固定像素宽度导致截断的问题，并为指标矩阵补全基于面板宽度的 `@container` 2 列断点（避免宽屏桌面下窄浮窗强行 4 列溢出）。
+  - 统一 CSS `zoom` / `transform: scale` 局部坐标换算（`readElementAxisScale`）与 Shadow DOM 内嵌滚动/缩放重定位监听：覆盖下拉菜单、可翻折滚动的导出 `ActionMenu`、自适应窄列与保留滚动位置的日期时间选择器、自定义滚动条拖拽、趋势图及 `StepTrendChart` 的 `Ctrl +/-` DPR 重绘。
+  - 修复虚拟化步骤表在字体缩放（含 `sm ↔ md`、`md ↔ xl`）、表头上方卡片高度变化以及 `Ctrl +/-` 缩放重校准时丢失当前可见步骤滚动位置的问题，并支持浅面板中长诊断悬浮窗独立滚轮滚动与 18px 对话导轨缩放命中。
+- **工程化与自动化验证**：
+  - 补充 GitHub CI 工作流、贡献与安全规范、版本无关的 Issue 模板及浮窗/缩放专题回归测试。
+- 将 `agy-monitor.zip` 解压至 `~/.gemini/config/plugins/` 以得到 `agy-monitor/` 目录，或在应用内更新，然后重启宿主。构建、自动化测试（299 项）和发布包打包均已通过。
+
+### What's Changed
+
+- **Default Theme & Overlay Mount Refinement**:
+  - Updated the default UI theme to **Liquid Glass (`liquid_glass`)** and default window mount mode to **Composer (`composer`)**, while preserving instant switching to Classic UI and Dual / Floating / Sidebar mount modes in Preferences.
+  - Tuned Liquid Glass light/dark polarity surface contrast, anti-ghosting overlay backdrops, and cursor-tracking specular edge sheen; unified concentric radii and tabular counters in the inline steps filter dropdowns, and centered all column headers and cells across the step details and model consumption tables.
+- **Unified Overview Scroll, Streamlined Step Diagnostics & Cleanup**:
+  - Merged Live Overview and embedded Step Details into a single shared scroll viewport with `ResizeObserver`-synchronized virtualization.
+  - Refined inline Agent Scope + Model multi-select dropdown styling, scroll positioning, and out-of-bounds auto-closing; removed dead remnants of the legacy step filter toolbar (`showStepFilterToolbar` / `.steps-anomaly-filterbar`) and unused legacy helpers (`ToggleSwitch`, `resolveModelAnomalySummary`, `formatAnomalyTagText`, `computeStepTimingWaterfall`); simplified compaction & timing hover diagnostic cards.
+- **Floating Overlay, Viewport Clamping & Scaling Resilience**:
+  - Fixed a feedback loop where virtualized step tables (`> 80` rows) with locked column widths (`.is-cols-locked` / inline `th.style.width`) caused auto-width popovers to steadily grow wider on every telemetry poll; compensated for capsule press-scale transitions to eliminate initial open shift, unified CSS `zoom` coordinate conversion across outer anchored overlays, floating viewport bounds, and pointer drag/resize gestures, and immediately re-anchored upward-opening Composer popovers on height changes.
+  - Anchored floating panel resize gestures to the rendered opposite edge when viewport-clamped, decoupled single-axis shrinking under cramped sidebars or short windows, and relaxed the left-sidebar overlap threshold for narrow desktop windows.
+  - Scaled floating bar and collapsed pill summary slots via `--ui-font-scale` and added panel-width `@container` breakpoints so KPI grids cleanly switch to 2 columns inside narrow floating panels on wide displays.
+  - Unified CSS `zoom` and transform-scale coordinate mapping (`readElementAxisScale`) plus Shadow-DOM scroll and `ResizeObserver` repositioning across `CustomSelect`, flip/scroll-aware `ActionMenu`, narrow responsive `CustomDateTimePicker` (preserving `scrollTop`), `CustomScrollbar`, `TrendAreaChart` / `chartMotion`, Liquid Glass sheen, and `StepTrendChart` (`devicePixelRatio` zoom redraws).
+  - Preserved the visible step scroll anchor in virtualized `StepTableWidget` across font-scale changes (including `sm ↔ md` and `md ↔ xl`), sibling card height changes above the table, and `Ctrl +/-` zoom recalibration; scaled 18 px turn-rail hover hit-testing and made constrained step diagnostic tooltips independently scrollable.
+- **CI & Verification**:
+  - Added GitHub CI workflow, contributor/security docs, version-agnostic issue template placeholders, and targeted scaling/overlay regression tests.
+- Extract `agy-monitor.zip` into `~/.gemini/config/plugins/` to create the `agy-monitor/` directory, or update in the app, then restart the host. The build, automated tests (299 passing), and release packaging passed.
+
+[Full Changelog](https://github.com/infinitex233/AGY-Monitor/compare/v1.2.10...v1.3.0)
+
 ## [1.2.10] - 2026-12
 
 ### 更新内容

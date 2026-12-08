@@ -214,65 +214,11 @@ export function speedReasonText(reason) {
   return label ? t(label) : '';
 }
 
-const ANOMALY_KIND_ORDER = Object.freeze([
-  'rate_limit',
-  'timeout',
-  'capacity',
-  'disconnect',
-  'upstream',
-  'model_output',
-  'safety',
-  'auth_or_model',
-  'error',
-]);
-
 export function formatAnomalyKindLabel(kind) {
   const k = String(kind || 'error');
   const key = `steps.anomalyKind.${k}`;
   const text = t(key);
   return text === key ? t('steps.anomalyKind.error') : text;
-}
-
-export function formatAnomalyTagText(primaryKind, count = 1) {
-  const n = Math.max(1, Math.floor(Number(count) || 1));
-  const k = String(primaryKind || 'error');
-  if (k === 'capacity' && n === 1) return t('steps.anomalyTag.capacitySingle');
-  if (k === 'upstream' && n === 1) return t('steps.anomalyTag.upstreamSingle');
-  const key = `steps.anomalyTag.${k}`;
-  const formatted = t(key, { n });
-  return formatted === key ? t('steps.anomalyTag.error', { n }) : formatted;
-}
-
-export function resolveModelAnomalySummary(m) {
-  const count = Math.max(0, Number(m?.anomalyCount || 0));
-  const steps = Math.max(0, Number(m?.anomalySteps || 0));
-  if (count <= 0 && steps <= 0) return null;
-  const byKind = m?.anomalyByKind && typeof m.anomalyByKind === 'object' ? m.anomalyByKind : {};
-  const entries = Object.entries(byKind)
-    .map(([k, v]) => [k, Math.max(0, Number(v || 0))])
-    .filter(([, v]) => v > 0)
-    .sort((a, b) => {
-      if (b[1] !== a[1]) return b[1] - a[1];
-      const pa = ANOMALY_KIND_ORDER.indexOf(a[0]);
-      const pb = ANOMALY_KIND_ORDER.indexOf(b[0]);
-      return (pa < 0 ? 99 : pa) - (pb < 0 ? 99 : pb);
-    });
-  const totalCount = count || entries.reduce((sum, [, v]) => sum + v, 0) || steps;
-  const primaryKind = entries.length === 1 ? entries[0][0] : entries.length > 1 ? 'mixed' : 'error';
-  const severity =
-    Number(m?.anomalyDangerCount || 0) > 0 ||
-    entries.some(([k]) => k === 'rate_limit' || k === 'auth_or_model')
-      ? 'danger'
-      : 'warn';
-  return {
-    count: totalCount,
-    steps: steps || totalCount,
-    totalDelaySec: Math.max(0, Number(m?.anomalyTotalDelaySec || 0)),
-    primaryKind,
-    severity,
-    entries,
-    tagText: formatAnomalyTagText(primaryKind, totalCount),
-  };
 }
 
 export function buildStepAnomalyDiagnostic(st) {
@@ -309,12 +255,18 @@ export function buildStepAnomalyDiagnostic(st) {
   };
 }
 
+function finiteNonNegativeCount(val) {
+  if (typeof val !== 'number' && (typeof val !== 'string' || val.trim() === '')) return 0;
+  const num = Number(val);
+  return Number.isFinite(num) && num > 0 ? num : 0;
+}
+
 export function buildStepCompactionDiagnostic(st, displaySettings = {}) {
   if (!st || typeof st !== 'object') return null;
   const disp = resolveModelDisplayInfo(st, displaySettings, { fallback: '' });
   const promptTok =
-    Math.max(0, Number(st.inputTokens || 0)) + Math.max(0, Number(st.cacheReadTokens || 0));
-  const outTok = Math.max(0, Number(st.outputTokens || 0));
+    finiteNonNegativeCount(st.inputTokens) + finiteNonNegativeCount(st.cacheReadTokens);
+  const outTok = finiteNonNegativeCount(st.outputTokens);
   const title = t('steps.compactionStepTitle', { step: Number(st.stepIndex ?? 0) });
   const rows =
     promptTok > 0 || outTok > 0
@@ -324,18 +276,9 @@ export function buildStepCompactionDiagnostic(st, displaySettings = {}) {
               input: formatTokens(promptTok),
               output: formatTokens(outTok),
             }),
-            detail: t('steps.compactionDetailHint'),
-            mono: false,
-            danger: false,
           },
         ]
-      : [
-          {
-            text: t('steps.compactionDetailHint'),
-            detail: '',
-            danger: false,
-          },
-        ];
+      : [];
   return {
     title,
     sub: disp.baseText || '',
@@ -346,7 +289,7 @@ export function buildStepCompactionDiagnostic(st, displaySettings = {}) {
 }
 
 function finiteNonNegativeSec(val) {
-  if (val === null || val === undefined || val === '') return null;
+  if (typeof val !== 'number' && (typeof val !== 'string' || val.trim() === '')) return null;
   const num = Number(val);
   return Number.isFinite(num) && num >= 0 ? num : null;
 }
@@ -364,8 +307,7 @@ export function hasStepTimingData(st) {
   return (
     finiteNonNegativeSec(st.nativeTtftSec ?? st.ttftSec) !== null ||
     finiteNonNegativeSec(st.totalDurationSec ?? st.streamDurationSec) !== null ||
-    finiteNonNegativeSec(st.nativeStreamSec) !== null ||
-    finiteNonNegativeSec(st.thinkingDurationSec) !== null
+    finiteNonNegativeSec(st.nativeStreamSec) !== null
   );
 }
 
@@ -374,8 +316,7 @@ export function buildStepTimingDiagnostic(st) {
   const ttft = finiteNonNegativeSec(st.nativeTtftSec ?? st.ttftSec);
   const total = finiteNonNegativeSec(st.totalDurationSec ?? st.streamDurationSec);
   const nativeStream = finiteNonNegativeSec(st.nativeStreamSec);
-  const think = finiteNonNegativeSec(st.thinkingDurationSec);
-  if (ttft === null && total === null && nativeStream === null && think === null) {
+  if (ttft === null && total === null && nativeStream === null) {
     return null;
   }
 
@@ -386,14 +327,9 @@ export function buildStepTimingDiagnostic(st) {
 
   const rows = [];
   if (ttft !== null) {
-    let valText = formatTimingDetailSec(ttft);
-    if (total !== null && total > 0 && ttft <= total + 0.01) {
-      const pct = Math.min(100, Math.max(0, Math.round((ttft / total) * 100)));
-      valText = `${valText} (${pct}%)`;
-    }
     rows.push({
       text: t('steps.timingTtftLabel'),
-      value: valText,
+      value: formatTimingDetailSec(ttft),
       toneClass: getTtftToneClass(ttft),
     });
   }
@@ -406,20 +342,6 @@ export function buildStepTimingDiagnostic(st) {
     rows.push({
       text: t('steps.timingAfterTtftLabel'),
       value: formatTimingDetailSec(afterTtft),
-    });
-  }
-  if (think !== null) {
-    rows.push({
-      text: t('steps.timingThinkLabel'),
-      value: formatTimingDetailSec(think),
-    });
-  }
-
-  const showTotalInSub = total !== null && rows.length > 0;
-  if (total !== null && !showTotalInSub) {
-    rows.push({
-      text: t('steps.timingTotalLabel'),
-      value: formatTimingDetailSec(total),
     });
   }
 
@@ -445,8 +367,9 @@ export function buildStepTimingDiagnostic(st) {
   }
 
   return {
-    title: t('steps.timingStepTitle', { step: Number(st.stepIndex ?? 0) }),
-    sub: showTotalInSub ? t('steps.timingTotalSub', { sec: formatTimingDetailSec(total) }) : '',
+    stepBadge: `#${Number(st.stepIndex ?? 0)}`,
+    title: t('steps.timingStepTitle'),
+    sub: total !== null ? formatTimingDetailSec(total) : '',
     rows,
     hint: hints.join(' · '),
     severity: 'timing',

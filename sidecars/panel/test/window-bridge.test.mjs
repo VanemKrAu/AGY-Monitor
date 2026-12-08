@@ -325,7 +325,7 @@ test('Loopback HTTP bridge enforces Origin, Private Network CORS, token auth, an
       };
     },
     readAssetFn: async () => '',
-    getSettingsFn: () => ({ enableWindowOverlay: true }),
+    getSettingsFn: () => ({ enableWindowOverlay: true, windowMountMode: 'dual' }),
     getBundleVersionFn: () => 'v1',
   });
 
@@ -668,7 +668,7 @@ test('Capsule 4-stage responsive hysteresis and backend settings default/overrid
   // Backend harness verifies windowMountMode, enableWindowOverlay, showTopbarMultiSession, and topbarCapsuleSlots defaults & normalization
   const defaultEnv = backendHarness({ settings: {} });
   const defaultPayload = await defaultEnv.buildTelemetryPayloadInternal('', false, {});
-  assert.equal(defaultPayload.settings.windowMountMode, 'dual');
+  assert.equal(defaultPayload.settings.windowMountMode, 'composer');
   assert.equal(defaultPayload.settings.enableWindowOverlay, true);
   assert.equal(defaultPayload.settings.showTopbarMultiSession, true);
   assert.deepEqual(Array.from(defaultPayload.settings.topbarCapsuleSlots), [
@@ -795,7 +795,6 @@ test('Compiled app.js mounts dual Shadow DOM hosts, tracks /c/<uuid> routes, pro
     showStepTurnRail: false,
     showStepAgentBadge: true,
     showStepSpeedColor: false,
-    showStepFilterToolbar: false,
     showUpstreamModel: false,
     orchestratorIdMode: 'compact',
     weeklyLimitMode: 'official',
@@ -1530,23 +1529,23 @@ test('Compiled app.js mounts dual Shadow DOM hosts, tracks /c/<uuid> routes, pro
     assert.equal(langBtns[2].textContent, 'English');
     assert.equal(langBtns[1].classList.contains('is-active'), true, 'mockSettings language zh-CN selects index 1');
 
-    // UI Style switch: defaults to default (left), toggles cleanly to liquid-glass (right) and back across both hosts & portals
-    assert.equal(uiThemeBtns.length, 2, 'UI Style switch has 默认 / 液态玻璃');
-    assert.equal(uiThemeBtns[0].textContent, '默认');
-    assert.equal(uiThemeBtns[1].textContent, '液态玻璃');
-    assert.equal(portalHost.getAttribute('data-ui-theme'), 'default');
-    assert.equal(capsuleHost.getAttribute('data-ui-theme'), 'default');
-    assert.equal(popoverEl.getAttribute('data-ui-theme'), 'default');
+    // UI Style switch: defaults to liquid_glass (left), toggles cleanly to classic/default (right) and back across both hosts & portals
+    assert.equal(uiThemeBtns.length, 2, 'UI Style switch has 液态玻璃 / 经典');
+    assert.equal(uiThemeBtns[0].textContent, '液态玻璃');
+    assert.equal(uiThemeBtns[1].textContent, '经典');
+    assert.equal(portalHost.getAttribute('data-ui-theme'), 'liquid-glass');
+    assert.equal(capsuleHost.getAttribute('data-ui-theme'), 'liquid-glass');
+    assert.equal(popoverEl.getAttribute('data-ui-theme'), 'liquid-glass');
     uiThemeBtns[1].dispatchEvent({ type: 'click', stopPropagation() {} });
     await new Promise((r) => setTimeout(r, 30));
-    assert.equal(mockSettings.uiTheme, 'liquid_glass');
-    assert.equal(portalHost.getAttribute('data-ui-theme'), 'liquid-glass', 'Portal host switches to liquid-glass theme');
-    assert.equal(capsuleHost.getAttribute('data-ui-theme'), 'liquid-glass', 'Capsule host switches to liquid-glass theme');
-    assert.equal(popoverEl.getAttribute('data-ui-theme'), 'liquid-glass', 'Popover panel switches to liquid-glass theme');
+    assert.equal(mockSettings.uiTheme, 'default');
+    assert.equal(portalHost.getAttribute('data-ui-theme'), 'default', 'Portal host switches to classic (default) theme');
+    assert.equal(capsuleHost.getAttribute('data-ui-theme'), 'default', 'Capsule host switches to classic (default) theme');
+    assert.equal(popoverEl.getAttribute('data-ui-theme'), 'default', 'Popover panel switches to classic (default) theme');
     uiThemeBtns[0].dispatchEvent({ type: 'click', stopPropagation() {} });
     await new Promise((r) => setTimeout(r, 30));
-    assert.equal(mockSettings.uiTheme, 'default');
-    assert.equal(portalHost.getAttribute('data-ui-theme'), 'default', 'Restores default theme cleanly');
+    assert.equal(mockSettings.uiTheme, 'liquid_glass');
+    assert.equal(portalHost.getAttribute('data-ui-theme'), 'liquid-glass', 'Restores liquid-glass theme cleanly');
 
     const generalSelects = generalPane.querySelectorAll('.custom-select');
     assert.equal(generalSelects.length, 2, 'General tab has Model Display Format and Mount Mode selects');
@@ -1630,7 +1629,7 @@ test('Compiled app.js mounts dual Shadow DOM hosts, tracks /c/<uuid> routes, pro
     mountSelectEl.querySelector('.select-trigger').dispatchEvent({ type: 'click', stopPropagation() {} });
     assert.deepEqual(
       mountSelectEl.querySelectorAll('.select-option').map((option) => option.getAttribute('data-value')),
-      ['dual', 'composer', 'floating', 'sidebar']
+      ['composer', 'dual', 'floating', 'sidebar']
     );
     mountSelectEl.querySelector('[data-value="composer"]').dispatchEvent({ type: 'click', stopPropagation() {} });
     await new Promise((r) => setTimeout(r, 30));
@@ -2354,7 +2353,7 @@ test('Multi-port CDP discovery tolerates stale 2.0 DevToolsActivePort while inje
       return { status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) };
     },
     readAssetFn: async (rel) => (rel === 'styles.css' ? ':host{}' : mockAppJs),
-    getSettingsFn: () => ({ enableWindowOverlay: true }),
+    getSettingsFn: () => ({ enableWindowOverlay: true, windowMountMode: 'dual' }),
     getBundleVersionFn: () => 'ide-v1',
     env: { APPDATA: roamingDir, LOCALAPPDATA: localDir },
     platform: 'win32',
@@ -2827,6 +2826,37 @@ test('Antigravity IDE iframe route association, LS process discovery, and 0-tool
   assert.equal(exitCode, 0, 'mcp-entry exits cleanly with code 0 when host closes stdin');
 });
 
+test('resolveActiveDockTarget never picks capsuleHost itself when titlebar has no .shrink-0 group and capsuleHost is lastElementChild', async () => {
+  const { resolveActiveDockTarget } = await import('../src/components/layout/overlayHostAnchors.js');
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { body, document: mockDoc, makeElement } = createMockDom({
+    rootRect: { left: 0, right: 1280, top: 0, bottom: 800, width: 1280, height: 800 },
+    defaultRect: { left: 0, right: 1280, top: 0, bottom: 38, width: 1280, height: 38 },
+  });
+  globalThis.document = mockDoc;
+  globalThis.window = { innerWidth: 1280, innerHeight: 800, document: mockDoc };
+  try {
+    const titlebar = makeElement('div');
+    titlebar.className = 'flex items-center @container/titlebar';
+    const onlyNativeChild = makeElement('div');
+    onlyNativeChild.className = 'flex items-center gap-1';
+    const capsuleHost = makeElement('div');
+    capsuleHost.id = 'ag-usage-monitor-capsule';
+    titlebar.appendChild(onlyNativeChild);
+    titlebar.appendChild(capsuleHost);
+    body.appendChild(titlebar);
+
+    const dock = resolveActiveDockTarget({ mountMode: 'dual', capsuleNode: capsuleHost });
+    assert.ok(dock && dock.kind === 'flow');
+    assert.notEqual(dock.targetContainer, capsuleHost, 'never self-mounts capsuleHost into itself');
+    assert.equal(dock.targetContainer, titlebar, 'falls back to titlebar when only one native child exists');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
 test('Composer mount mode (输入框挂载) docks capsule immediately left of Auto button, opens popups upward, and hot-switches cleanly', async () => {
   const appJs = fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8');
   const stylesCss = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
@@ -3039,7 +3069,7 @@ test('Composer mount mode (输入框挂载) docks capsule immediately left of Au
     const generalPane = settingsRoot.querySelectorAll('.settings-tab-stack')[0];
     const mountSelectEl = generalPane.querySelectorAll('.custom-select')[1];
     mountSelectEl.querySelector('.select-trigger').dispatchEvent({ type: 'click', stopPropagation() {} });
-    mountSelectEl.querySelectorAll('.select-option')[0].dispatchEvent({ type: 'click', stopPropagation() {} });
+    mountSelectEl.querySelector('[data-value="dual"]').dispatchEvent({ type: 'click', stopPropagation() {} });
     await new Promise((r) => setTimeout(r, 30));
 
     assert.equal(mockSettings.windowMountMode, 'dual');
@@ -3056,7 +3086,7 @@ test('Composer mount mode (输入框挂载) docks capsule immediately left of Au
     toolbarRow.appendChild(sendBtn);
 
     mountSelectEl.querySelector('.select-trigger').dispatchEvent({ type: 'click', stopPropagation() {} });
-    mountSelectEl.querySelectorAll('.select-option')[1].dispatchEvent({ type: 'click', stopPropagation() {} });
+    mountSelectEl.querySelector('[data-value="composer"]').dispatchEvent({ type: 'click', stopPropagation() {} });
     await new Promise((r) => setTimeout(r, 30));
 
     assert.equal(mockSettings.windowMountMode, 'composer');
@@ -3066,7 +3096,7 @@ test('Composer mount mode (输入框挂载) docks capsule immediately left of Au
     assert.equal(capsuleHost.nextElementSibling, autoWrap);
 
     mountSelectEl.querySelector('.select-trigger').dispatchEvent({ type: 'click', stopPropagation() {} });
-    mountSelectEl.querySelectorAll('.select-option')[0].dispatchEvent({ type: 'click', stopPropagation() {} });
+    mountSelectEl.querySelector('[data-value="dual"]').dispatchEvent({ type: 'click', stopPropagation() {} });
     await new Promise((r) => setTimeout(r, 30));
     assert.equal(autoWrap.style.marginLeft, 'auto', 'Host Auto wrapper marginLeft cleanly restored when switching back to dual');
   } finally {
@@ -4224,6 +4254,8 @@ test('v1.5 feedback E2E: sticky bridge port/token across hot-reloads, CDP->HTTP 
     await new Promise((r) => setTimeout(r, 15));
 
     const tableViewport = popEl.querySelector('.table-viewport.is-step-table');
+    assert.equal(tableViewport.parentNode.classList.contains('steps-embedded-panel'), true);
+    assert.equal(popEl.querySelector('.steps-embedded-panel .scrollbar-rail'), null);
     const stepTable = tableViewport.querySelector('.steps-data-table');
     tableViewport.clientWidth = 506;
     popEl.offsetWidth = 540;
@@ -6175,7 +6207,7 @@ test('compareBundleVersions prioritizes SemVer over cross-timezone mtime and pre
     const ctrlA = createWindowBridgeController({
       handleApiRequest: async () => ({ status: 200, body: '{}' }),
       readAssetFn: async (rel) => (rel === 'styles.css' ? ':host{}' : mockAppJs),
-      getSettingsFn: () => ({ enableWindowOverlay: true }),
+      getSettingsFn: () => ({ enableWindowOverlay: true, windowMountMode: 'dual' }),
       getBundleVersionFn: () => diskVer,
       bootBundleVersion: diskVer,
       onVersionDrift: () => {
@@ -6200,7 +6232,7 @@ test('compareBundleVersions prioritizes SemVer over cross-timezone mtime and pre
     const ctrlB = createWindowBridgeController({
       handleApiRequest: async () => ({ status: 200, body: '{}' }),
       readAssetFn: async (rel) => (rel === 'styles.css' ? ':host{}' : mockAppJs),
-      getSettingsFn: () => ({ enableWindowOverlay: true }),
+      getSettingsFn: () => ({ enableWindowOverlay: true, windowMountMode: 'dual' }),
       getBundleVersionFn: () => diskVer,
       bootBundleVersion: '1.1.1:1000',
       onVersionDrift: () => {
@@ -6225,7 +6257,7 @@ test('compareBundleVersions prioritizes SemVer over cross-timezone mtime and pre
     const ctrlC = createWindowBridgeController({
       handleApiRequest: async () => ({ status: 200, body: '{}' }),
       readAssetFn: async (rel) => (rel === 'styles.css' ? ':host{}' : mockAppJs),
-      getSettingsFn: () => ({ enableWindowOverlay: true }),
+      getSettingsFn: () => ({ enableWindowOverlay: true, windowMountMode: 'dual' }),
       getBundleVersionFn: (opts) => {
         callCount += 1;
         return opts?.force ? '1.1.2:2000' : '1.1.1:1000';
