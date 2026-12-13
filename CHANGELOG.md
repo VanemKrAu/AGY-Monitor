@@ -2,6 +2,90 @@
 
 All notable changes to **AGY Monitor** are documented in this file.
 
+## [1.3.4] - 2026-12
+
+### 更新内容
+
+- **Antigravity Desktop 2.40.0 HTTP 主窗口挂载修复与安全加固**（修复 #5，感谢 @icexxl 反馈）：
+  - 兼容 Antigravity Desktop `2.40.0`（`Electron 44.9.1`）将主窗口目标地址由 `https://127.0.0.1:<port>` 切换为 `http://127.0.0.1:<port>` 的变化，`isAntigravityMainPageTarget()` 同时支持 HTTP/HTTPS 本地回环有效端口并排除 IDE 扩展聊天参数（`extensionView`/`extensionVariant`），同时优先保留显式挂载在 IDE `workbench.html` 祖先链下的子页面。
+  - 新增第二阶段桌面与无祖先 IDE 聊天目标身份核验（`isConfirmedDesktopTarget` / `isConfirmedIdeChatTarget`），在注册端点、授予动态 Origin 权限、预取首帧遥测与注入脚本前完成同源与宿主交叉印证，防止本地开发服务（如 `localhost:3000`）或伪造页面被误注入或污染 IDE 路由。
+  - 保持静态 `isAllowedBridgeOrigin()` 严格不变，按 CDP 端口归属动态管理已验证 HTTP 回环源（含单端口不可达宽限与请求期过期校验、关窗/禁用即时吊销、热重启本机 Hub 预置与单飞快速恢复）；同步加固 `stop()`、`notifySettingChanged()`、实时页面导航守卫及多隧道 SSH Tier-2 远端 RPC 按目标 Origin 校验，并按协议扩展 HTTP-only Hub 的 SSH 分类判断。
+- **2.40.0 宿主界面适配与设置页轻量诊断**：
+  - 顶栏宽度计算优先读取右侧容器实际 `paddingRight`（不再依赖已移除的 `div.h-screen.w-screen`），固定定位备用锚点兼容移除 `top-0` 的 `div.absolute.right-0` 祖先并校验视口交集；输入框挂载新增 `[data-testid="permissions-selector-trigger"]` Tier-1 精确匹配，与新版原生上下文指示器和谐共存。
+  - 保持全局横幅静默，在「偏好设置 → 显示方式」下方新增 12 秒防抖诊断提示（区分等待可挂载窗口与检测到窗口但挂载未成功），并在跨标签页切换时持续跟踪恢复状态。
+
+### What's Changed
+
+- **Antigravity Desktop 2.40.0 HTTP Main-Window Mounting Fix & Security Hardening** (fixes #5, thanks @icexxl):
+  - Restored overlay mounting on Antigravity Desktop `2.40.0` (`Electron 44.9.1`), where main window CDP targets moved from `https://127.0.0.1:<port>` to `http://127.0.0.1:<port>`: updated `isAntigravityMainPageTarget()` to accept validated HTTP/HTTPS loopback targets while excluding `extensionView`/`extensionVariant` query parameters, and preserved parent-linked IDE `workbench.html` child pages.
+  - Added Stage-2 identity verification (`isConfirmedDesktopTarget` / `isConfirmedIdeChatTarget`) before remote endpoint registration, dynamic Origin authorization, telemetry prefetch, and script injection so unrelated local HTTP dev servers (e.g. `localhost:3000`) or spoofed unanchored pages never receive tokens, telemetry, or IDE route association.
+  - Kept static `isAllowedBridgeOrigin()` strict and replaced the dynamic allowlist with per-CDP-port managed HTTP Origin entries featuring request-time grace expiry, immediate revocation on close/disable, and hot-restart recovery via live Hub seeding plus bounded single-flight discovery; hardened `stop()`, `notifySettingChanged()`, live navigation guards across all sensitive CDP operations, per-target SSH failover Origin binding, and protocol-aware HTTP-only Hub classification.
+- **2.40.0 Host DOM Hardening & Settings Mount Diagnostics**:
+  - Updated titlebar width measurement to prioritize computed `rightGroup` `paddingRight` (no longer relying on the removed `div.h-screen.w-screen`), extended `findNativeTopRightAnchor()` for `div.absolute.right-0` wrappers without `top-0` with viewport-intersection checks, and added an exact Tier-1 `[data-testid="permissions-selector-trigger"]` composer anchor coexisting cleanly with the new native context indicator.
+  - Kept the global banner quiet for `no_targets` and added a 12-second debounced diagnostic hint under Preferences → Display Mode distinguishing waiting-for-window vs. mount-failed states, tracking bridge recovery across tab switches.
+
+[Full Changelog](https://github.com/infinitex233/AGY-Monitor/compare/v1.3.3...v1.3.4)
+
+## [1.3.3] - 2026-12
+
+### 更新内容
+
+- **运行期大库 SQLite 分级节流与本地扫描 I/O 优化**（感谢 @TurnX-alt 贡献）：
+  - 依据会话 `.db` + `.db-wal` 总字节数对运行中大库的全表重扫实施分级冷却节流（1–16 MiB 未变签名 10s、16–48 MiB 8s、≥ 48 MiB 15s），大幅降低长会话持续轮询时的本地磁盘读 I/O。
+  - 节流期间通过 `readLocalSqliteLiveTail` 的 `O(1)` 尾部读取保持实时活动摘要更新，并在手动强制刷新（`forceRefresh`）、`RUNNING -> IDLE` 切换或检测到 `swarm_wait` 时立即绕过冷却完成终态全量刷新。
+  - 新增 `computeSqliteWalSigWithStats` 复用已获取的 `.db` / `.db-wal` 文件 `stat` 句柄，缓存未变更的注释目录列表与负向 Swarm 清单查询，并合并多遍缓存对账扫描以减少重复文件系统调用。
+- **节流与实时活动边界加固**：
+  - 未变签名节流期间保持独立 `transcript.jsonl` 活跃状态更新，同时按步骤序号与同一步 `CHECKPOINT` 完成态仲裁（`pickPreferredSameStepActivity`），防止旧 transcript 覆盖更新的 SQLite 活动或误停运行中会话。
+  - 为运行期 SQLite 节流与负向 Swarm 清单缓存统一补齐系统时钟回拨保护，并确保嵌套 `transcript.jsonl` 轮转至 `transcript_full.jsonl` 或删除时可即时感知。
+- 将 `agy-monitor.zip` 解压至 `~/.gemini/config/plugins/` 以得到 `agy-monitor/` 目录，或在应用内点击「更新」一键升级，然后重启宿主。构建、自动化测试（325 项）和发布包打包均已通过。
+
+### What's Changed
+
+- **Tiered Throttling for Large Running SQLite Scans & Local Scanner I/O Reduction** (thanks @TurnX-alt):
+  - Added size-tiered cooldown throttling for full-table rescans of large running `.db` + `.db-wal` conversation databases (10s for unchanged 1–16 MiB DBs, 8s for 16–48 MiB, 15s for ≥ 48 MiB), cutting sustained disk read I/O during long sessions.
+  - Preserved real-time activity freshness during cooldowns via `O(1)` `readLocalSqliteLiveTail` reads, while immediately bypassing throttling on `forceRefresh`, `RUNNING -> IDLE` transitions, or `swarm_wait` detection to flush final steps and parked state.
+  - Introduced `computeSqliteWalSigWithStats` to reuse `.db`/`.db-wal` `stat` handles across header readiness checks, memoized unchanged annotation directory listings and negative swarm manifest probes, and merged redundant cache reconciliation passes.
+- **Throttling & Live-Activity Hardening**:
+  - Kept independent transcript-only live activity updates responsive while SQLite signatures remain unchanged, using step-index tracking and shared same-step `CHECKPOINT` completion precedence (`pickPreferredSameStepActivity`) so stale transcripts never override newer SQLite activity or falsely park running sessions.
+  - Guarded both SQLite scan throttling and negative swarm-manifest caching against backward wall-clock adjustments, and ensured nested `transcript.jsonl` rotation (`transcript_full.jsonl`) and deletion are detected immediately.
+- Extract `agy-monitor.zip` into `~/.gemini/config/plugins/` to create the `agy-monitor/` directory, or click **Update** in the app, then restart the host. The build, automated tests (325 passing), and release packaging passed.
+
+[Full Changelog](https://github.com/infinitex233/AGY-Monitor/compare/v1.3.2...v1.3.3)
+
+## [1.3.2] - 2026-12
+
+### 更新内容
+
+- **液态玻璃光学质感与悬浮窗交互升级**：
+  - 升级悬浮窗与浮层的液态玻璃光学材质：浅色模式采用高通透半透明玻璃背板、斜向 Fresnel 亮边与轻柔文字对比护晕；暗色模式优化克制单层细边框、移除左侧接缝伪影，并拆分独立热力图月界线令牌（`--lg-hm-month-edge`）确保暗色浮层下月界线清晰可见。
+  - 悬浮窗挂载模式默认改为右下角紧凑尺寸（`420×620`），新增 `top` / `left` / `top-left` / `bottom-left` 向内缩放手柄，支持跨重启持久化保存位置、尺寸、折叠与锁定状态至后端 `settings.json`（含离线本地兜底、恢复后空闲轮询自动补写、切模式保活队列、重置全部设置同步清理本地缓存）。
+  - 悬浮窗顶栏与折叠胶囊改用清晰静态数字渲染，消除滚动数字轮在紧凑标题栏中的发虚与字距偏宽问题。
+- **明细视图与偏好设置精简统一**：
+  - 「按步明细」切换顺序调整为 **列表 / 曲线 / 点阵**，与默认使用习惯保持一致。
+  - 「模型名称格式」收口为二选一：**简洁（如 `4-neon-high`）** 与 **完整（如 `gemini-4-neon-high`）**；完整模式自动保留思考强度后缀（`-xhigh` / `-high` / `-medium` / `-low` 等）同时在悬停提示中保留原始上游响应 ID，历史 `upstream_compact` 配置自动平滑迁移至完整模式。
+  - 精炼中英文「偏好设置」文案并同步更新双语 README 术语。
+- **全仓审计修复与底层稳定性加固**：
+  - **后端与数据持久化**：修复延迟恢复旧版 JSON 迁移时覆盖 SQLite 新数据的风险并支持归档重命名失败后启动重试；为旧版 JSON 缓存复用校验增加 SHA-256 摘要，消除 Windows NTFS 粗粒度时间戳同 tick 覆盖误复用；加固端点切换与远程 SSH/LS 路由、原子写入与跨平台快捷方式/启动器配置。
+  - **前端与桥接一致性**：修复端点切换期间排队的 CDP 动作误发往新端点、重复触发宿主重启、用量范围切换与导出/强制刷新错位、图表/热力图下钻时间边界多含下一分钟、切端点后实时总览残留旧会话读数、关闭最后一个 IDE 聊天窗后跟随当前窗口卡死等审计问题。
+- 将 `agy-monitor.zip` 解压至 `~/.gemini/config/plugins/` 以得到 `agy-monitor/` 目录，或在应用内点击「更新」一键升级，然后重启宿主。构建、自动化测试（321 项）和发布包打包均已通过。
+
+### What's Changed
+
+- **Liquid Glass Optics & Floating Window Upgrades**:
+  - Refined Liquid Glass overlay optics across light and dark polarities: crisp translucent frosted glass with diagonal Fresnel specular rims and subtle text legibility halos in light mode, restrained single-stroke borders without left-edge seams in dark mode, and a dedicated `--lg-hm-month-edge` token so Consumption heatmap month boundaries remain clearly visible in dark overlays.
+  - Updated Floating mount mode to anchor compactly at the bottom-right (`420×620`), added inward `top` / `left` / `top-left` / `bottom-left` resize handles, and persisted floating geometry, collapsed, and lock state across host restarts via `settings.json` (with offline `localStorage` fallback, idle-poll retry on recovery, mode-switch write queue preservation, gesture-safe external sync, and `localStorage` cleanup on Reset All Settings).
+  - Switched floating titlebar and collapsed pill summary slots to crisp static numerals, eliminating odometer reel blur and uneven spacing in compact headers.
+- **Step Details Order, Model Display & Preferences Polish**:
+  - Reordered the embedded Step Details view switcher to **Table / Curve / Dots**.
+  - Consolidated **Model Name Format** to two clear options — **Short (e.g. `4-neon-high`)** and **Full (e.g. `gemini-4-neon-high`)** — preserving thinking-effort suffixes in Full mode while keeping raw upstream response IDs in hover tooltips and seamlessly normalizing legacy `upstream_compact` configs to `upstream`.
+  - Refined bilingual Preferences copy and synced `README.md` / `README.zh-CN.md` terminology.
+- **Full-Repo Audit Fixes & Storage Hardening**:
+  - **Backend & Storage**: Prevented delayed legacy JSON migrations from overwriting newer SQLite rows and added retryable legacy archival (`legacy_json_archive_pending`); added SHA-256 verification to `trajectory-cache-file.mjs` to eliminate coarse-tick NTFS same-length overwrite collisions; hardened endpoint routing, atomic writes, and Windows/desktop launcher provisioning.
+  - **Frontend & Bridge Consistency**: Fixed cross-endpoint CDP action bleed on endpoint switch, duplicate host relaunch fallback triggers, Consumption range/export races, exclusive-end drill-down off-by-one boundaries, stale Live Overview widgets during endpoint resets, and pinned closed-chat routes in IDE follow mode.
+- Extract `agy-monitor.zip` into `~/.gemini/config/plugins/` to create the `agy-monitor/` directory, or click **Update** in the app, then restart the host. The build, automated tests (321 passing), and release packaging passed.
+
+[Full Changelog](https://github.com/infinitex233/AGY-Monitor/compare/v1.3.1...v1.3.2)
+
 ## [1.3.1] - 2026-12
 
 ### 更新内容

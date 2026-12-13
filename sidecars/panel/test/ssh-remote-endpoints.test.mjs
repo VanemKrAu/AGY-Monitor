@@ -88,6 +88,39 @@ test('Window classification strictly distinguishes local Desktop/IDE windows fro
   });
   assert.equal(loneLocalWin.isRemote, false);
 
+  // Antigravity 2.40.0 HTTP desktop window matching local httpPort -> local (with or without csrfToken)
+  const localHttp240 = classifyWindowTargetEndpoint({
+    target: { url: 'http://127.0.0.1:41000/c/55555555-5555-5555-5555-555555555555' },
+    probedInfo: { origin: 'http://127.0.0.1:41000', csrfToken: '', appConfig: {} },
+    localHubInfo: httpOnlyHubInfo,
+    confirmedLocalPorts: new Set(),
+  });
+  assert.equal(localHttp240.isRemote, false);
+  assert.equal(localHttp240.endpointId, LOCAL_ENDPOINT_ID);
+
+  // HTTP-only Hub: different HTTP forwarded port (no csrfToken) -> remote SSH
+  const sshHttp240 = classifyWindowTargetEndpoint({
+    target: { url: 'http://127.0.0.1:52009/c/66666666-6666-6666-6666-666666666666' },
+    probedInfo: { origin: 'http://127.0.0.1:52009', csrfToken: '', appConfig: {} },
+    localHubInfo: httpOnlyHubInfo,
+    confirmedLocalPorts: new Set(),
+  });
+  assert.equal(sshHttp240.isRemote, true);
+  assert.equal(sshHttp240.hostLabel, 'SSH:52009');
+
+  // Explicit SSH flag takes precedence even if port matches localHubInfo
+  const explicitSshSamePort = classifyWindowTargetEndpoint({
+    target: { url: 'http://127.0.0.1:41000/c/77777777-7777-7777-7777-777777777777' },
+    probedInfo: {
+      origin: 'http://127.0.0.1:41000',
+      csrfToken: 'local-csrf',
+      appConfig: { isRemoteControl: true, sshHost: 'remote-dev' },
+    },
+    localHubInfo: httpOnlyHubInfo,
+  });
+  assert.equal(explicitSshSamePort.isRemote, true);
+  assert.equal(explicitSshSamePort.hostLabel, 'remote-dev');
+
   // extractRemoteHostMetadata cleans ssh-remote+ prefixes and title tags safely
   const meta = extractRemoteHostMetadata({ remoteAuthority: 'ssh-remote+gpu-node-1' }, 'Antigravity');
   assert.equal(meta.hasExplicitRemoteFlag, true);
@@ -546,6 +579,19 @@ test('CDP bridge classifies local + SSH windows simultaneously, prefetches per-e
     assert.equal(sshBridge.initialTelemetry.endpoint.id, sshBridge[WINDOW_BRIDGE_ENDPOINT_KEY]);
     assert.ok(getRegisteredRemoteEndpoint(sshBridge[WINDOW_BRIDGE_ENDPOINT_KEY]));
 
+    const previousCalls = apiCalls.length;
+    const remoteId = sshBridge[WINDOW_BRIDGE_ENDPOINT_KEY];
+    sshBridge[WINDOW_BRIDGE_ENDPOINT_KEY] = LOCAL_ENDPOINT_ID;
+    sshBridge.rpcQueue = [{ id: 'before-rebind', method: 'GET', path: '/api/telemetry' }];
+    await controller.syncAllWindows();
+    assert.equal(sshBridge[WINDOW_BRIDGE_ENDPOINT_KEY], remoteId);
+    assert.equal(sshBridge.rpcQueue.length, 0);
+    assert.equal(apiCalls.length, previousCalls, 'discard requests captured before the rebind');
+    sshBridge.rpcQueue.push({ id: 'after-rebind', method: 'GET', path: '/api/telemetry' });
+    await controller.syncAllWindows();
+    assert.equal(apiCalls.length, previousCalls + 1);
+    assert.equal(apiCalls.at(-1).endpointId, remoteId);
+
     // 3. HTTP bridge routes X-Usage-Monitor-Endpoint header to the remote endpoint
     const { port, token } = controller.getBridgeInfo();
     const httpRes = await fetch(`http://127.0.0.1:${port}/api/telemetry?range=today`, {
@@ -678,6 +724,12 @@ test('Multi-window same-SSH-host preserves Tier-2 circuit breaker, clears stale 
   h.pruneStaleRemoteEndpoints(new Set(), 1000);
   assert.ok(h.getRegisteredRemoteEndpoint(ep1.id));
   h.trackEndpointRequestEnd(ep1);
+  let flushOk = false;
+  ep1.store.hasPendingTrajectoryCacheSave = () => true;
+  ep1.store.flushTrajectoryCacheNow = () => flushOk;
+  h.pruneStaleRemoteEndpoints(new Set(), 1000);
+  assert.equal(h.getRegisteredRemoteEndpoint(ep1.id), ep1, 'retry dirty data on the next prune');
+  flushOk = true;
   h.pruneStaleRemoteEndpoints(new Set(), 1000);
   assert.equal(h.getRegisteredRemoteEndpoint(ep1.id), null);
 });

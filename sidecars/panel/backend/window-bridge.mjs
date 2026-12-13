@@ -569,10 +569,51 @@ export function parseDevToolsPortFile(rawText) {
 
 const IDE_WORKBENCH_URL_RE =
   /^vscode-file:\/\/vscode-app\/.+\/workbench(?:\.esm|-jetski-agent)?\.html(?:[?#]|$)/i;
+const LOOPBACK_HTTP_AUTHORITY_RE =
+  /^(https?):\/\/(127\.0\.0\.1|localhost|\[::1\]):(\d+)(?:[/?#]|$)/i;
+const LOOPBACK_WS_AUTHORITY_RE =
+  /^ws:\/\/(127\.0\.0\.1|localhost|\[::1\]):(\d+)\//i;
+
+function parseLoopbackHttpUrl(rawUrl) {
+  const text = String(rawUrl || '').trim();
+  if (!text) return null;
+  const authMatch = text.match(LOOPBACK_HTTP_AUTHORITY_RE);
+  if (!authMatch) return null;
+  const portNum = Number(authMatch[3]);
+  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return null;
+  try {
+    const parsed = new URL(text);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const hostLower = parsed.hostname.toLowerCase();
+    if (hostLower !== '127.0.0.1' && hostLower !== 'localhost' && hostLower !== '[::1]') {
+      return null;
+    }
+    return {
+      url: text,
+      origin: parsed.origin,
+      protocol: parsed.protocol,
+      hostname: hostLower,
+      portNum,
+      pathname: parsed.pathname || '/',
+      search: parsed.search || '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function isLoopbackWsUrl(rawWsUrl) {
+  const text = String(rawWsUrl || '').trim();
+  const m = text.match(LOOPBACK_WS_AUTHORITY_RE);
+  if (!m) return false;
+  const portNum = Number(m[2]);
+  return Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535;
+}
 
 /**
- * 判断 CDP `/json/list` 返回的目标是否为 Antigravity 2.0 或 Antigravity IDE 主窗口页面，
- * 严格排除 `vscode-webview://` 子视图、`sharedProcess.html`、DevTools 面板与非本机回环地址。
+ * 判断 CDP `/json/list` 返回的目标是否为 Antigravity 2.0（含 2.40.0+ HTTP 回环）或 Antigravity IDE 主窗口页面，
+ * 严格排除 IDE 扩展聊天参数 (`extensionView`/`extensionVariant`)、`vscode-webview://` 子视图、
+ * `sharedProcess.html`、`data:` 启动页、DevTools 面板与非本机回环地址。
  *
  * @param {object} target
  * @returns {boolean}
@@ -582,12 +623,15 @@ export function isAntigravityMainPageTarget(target) {
   if (target.type !== 'page') return false;
   const url = String(target.url || '').trim();
   const wsUrl = String(target.webSocketDebuggerUrl || '').trim();
-  const isLoopbackAppPage = /^https:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+(?:\/|$)/i.test(url);
+  const parsedLoopback = parseLoopbackHttpUrl(url);
+  const isLoopbackAppPage = Boolean(
+    parsedLoopback && !/[?&]extension(?:View|Variant)=/i.test(parsedLoopback.search)
+  );
   const isIdeWorkbenchPage = IDE_WORKBENCH_URL_RE.test(url);
   if (!isLoopbackAppPage && !isIdeWorkbenchPage) {
     return false;
   }
-  if (!/^ws:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+\//i.test(wsUrl)) {
+  if (!isLoopbackWsUrl(wsUrl)) {
     return false;
   }
   return true;
@@ -623,13 +667,13 @@ export function extractIdeExtensionCascadeId(rawUrl) {
  * @param {string} [lsAddr='']
  * @returns {boolean}
  */
-export function isIdeExtensionChatTarget(target, lsAddr = '') {
+export function isIdeExtensionChatTarget(target, lsAddr = '', options = undefined) {
   if (!target || typeof target !== 'object') return false;
-  if (isAntigravityMainPageTarget(target)) return false;
+  if (!options?.allowMainPageShape && isAntigravityMainPageTarget(target)) return false;
   const type = String(target.type || '').trim().toLowerCase();
   if (type !== 'iframe' && type !== 'webview' && type !== 'page') return false;
   const url = String(target.url || '').trim();
-  if (!/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+(?:\/|$)/i.test(url)) {
+  if (!parseLoopbackHttpUrl(url)) {
     return false;
   }
   if (/[?&]extension(?:View|Variant)=/i.test(url)) {
@@ -655,8 +699,9 @@ export function isIdeExtensionChatTarget(target, lsAddr = '') {
 }
 
 /**
- * 将同一调试端口下的扩展聊天子 iframe 会话路由与可注入聊天目标（按 `parentId` 树隔离，单窗口缺省时安全兜底）
+ * 将同一调试端口下的扩展聊天子视图会话路由与可注入聊天目标（按 `parentId` 树隔离，单窗口缺省时安全兜底）
  * 关联到对应的 Antigravity IDE `workbench.html` 主窗口目标上。
+ * 显式挂载在 IDE `workbench.html` 祖先链下的 HTTP 子页面优先归属 IDE 聊天视图，不误归为独立 Desktop 窗口。
  *
  * @param {Array<object>} rawTargets
  * @param {Array<object>} mainTargets
@@ -679,6 +724,35 @@ export function associateIdeIframeRoutes(rawTargets, mainTargets, options = unde
     IDE_WORKBENCH_URL_RE.test(String(t?.url || '').trim())
   );
   const mainIdeIds = new Set(ideTargets.map((t) => String(t?.id || '')).filter(Boolean));
+  const resolveAncestorIdeWorkbenchId = (target) => {
+    let curId = String(target?.parentId || '').trim();
+    const visited = new Set();
+    while (curId && !visited.has(curId)) {
+      visited.add(curId);
+      if (mainIdeIds.has(curId)) {
+        return curId;
+      }
+      const parentTarget = byId.get(curId);
+      curId = parentTarget ? String(parentTarget.parentId || '').trim() : '';
+    }
+    return '';
+  };
+
+  // 若非 workbench 的 page 目标具有明确的 IDE workbench 祖先链，则归属 IDE 子视图而非独立 Desktop 主窗口
+  const ideOwnedMainIds = new Set();
+  for (const t of mainTargets) {
+    if (!t || typeof t !== 'object') continue;
+    if (IDE_WORKBENCH_URL_RE.test(String(t.url || '').trim())) continue;
+    if (resolveAncestorIdeWorkbenchId(t)) {
+      if (t.id) ideOwnedMainIds.add(String(t.id));
+    }
+  }
+  const effectiveMainTargets = mainTargets.filter((t) => {
+    if (!t || typeof t !== 'object') return false;
+    if (IDE_WORKBENCH_URL_RE.test(String(t.url || '').trim())) return true;
+    return !resolveAncestorIdeWorkbenchId(t) && (!t.id || !ideOwnedMainIds.has(String(t.id)));
+  });
+
   const routeByMainId = new Map();
   const unanchoredRoutes = [];
   const chatTargetsByMainId = new Map();
@@ -686,24 +760,19 @@ export function associateIdeIframeRoutes(rawTargets, mainTargets, options = unde
 
   for (const t of allList) {
     if (!t || typeof t !== 'object') continue;
-    if (t.type !== 'iframe' && isAntigravityMainPageTarget(t)) continue;
+    if (IDE_WORKBENCH_URL_RE.test(String(t.url || '').trim())) continue;
 
-    const isChatFrame = isIdeExtensionChatTarget(t, lsAddr);
+    const matchedMainId = resolveAncestorIdeWorkbenchId(t);
+    const hasVerifiedIdeAncestry = Boolean(matchedMainId);
+    if (!hasVerifiedIdeAncestry && t.type !== 'iframe' && isAntigravityMainPageTarget(t)) {
+      continue;
+    }
+
+    const isChatFrame = isIdeExtensionChatTarget(t, lsAddr, {
+      allowMainPageShape: hasVerifiedIdeAncestry,
+    });
     const cascadeId = extractIdeExtensionCascadeId(t.url);
     if (!cascadeId && !isChatFrame) continue;
-
-    let matchedMainId = '';
-    let curId = String(t.parentId || '').trim();
-    const visited = new Set();
-    while (curId && !visited.has(curId)) {
-      visited.add(curId);
-      if (mainIdeIds.has(curId)) {
-        matchedMainId = curId;
-        break;
-      }
-      const parentTarget = byId.get(curId);
-      curId = parentTarget ? String(parentTarget.parentId || '').trim() : '';
-    }
 
     if (cascadeId) {
       if (matchedMainId) {
@@ -719,17 +788,13 @@ export function associateIdeIframeRoutes(rawTargets, mainTargets, options = unde
       const rawUrl = String(t.url || '').trim();
       const rawWs = String(t.webSocketDebuggerUrl || '').trim();
       let wsUrl = '';
-      if (/^ws:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+\//i.test(rawWs)) {
+      if (isLoopbackWsUrl(rawWs)) {
         wsUrl = rawWs;
       } else if (cdpPort > 0 && t.id) {
         wsUrl = `ws://127.0.0.1:${cdpPort}/devtools/page/${encodeURIComponent(String(t.id))}`;
       }
-      let origin = '';
-      try {
-        origin = new URL(rawUrl).origin;
-      } catch {
-        // 忽略非法 URL
-      }
+      const parsedChatUrl = parseLoopbackHttpUrl(rawUrl);
+      const origin = parsedChatUrl?.origin || '';
       const fallbackUuidMatch = rawUrl.match(
         /\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[/?#]|$)/i
       );
@@ -740,6 +805,9 @@ export function associateIdeIframeRoutes(rawTargets, mainTargets, options = unde
         cascadeId: cascadeId || (fallbackUuidMatch ? fallbackUuidMatch[1] : ''),
         webSocketDebuggerUrl: wsUrl,
         isIdeChatFrame: true,
+        hasVerifiedIdeAncestry,
+        targetType: String(t.type || '').trim().toLowerCase(),
+        cdpPort: cdpPort > 0 ? cdpPort : 0,
       };
       if (matchedMainId) {
         if (!chatTargetsByMainId.has(matchedMainId)) {
@@ -752,18 +820,21 @@ export function associateIdeIframeRoutes(rawTargets, mainTargets, options = unde
     }
   }
 
-  return mainTargets.map((t) => {
+  return effectiveMainTargets.map((t) => {
     const isIde = IDE_WORKBENCH_URL_RE.test(String(t?.url || '').trim());
+    const targetCdpPort = cdpPort > 0 ? cdpPort : Number(t?.cdpPort || 0);
     if (!isIde) {
       return {
         ...t,
+        cdpPort: targetCdpPort,
         isIdeWorkbench: false,
         ideRouteCascadeId: '',
         ideChatTargets: [],
       };
     }
     const tid = String(t?.id || '');
-    let routeId = (tid && routeByMainId.get(tid)) || '';
+    const verifiedRouteId = (tid && routeByMainId.get(tid)) || '';
+    let routeId = verifiedRouteId;
     if (!routeId && ideTargets.length === 1 && unanchoredRoutes.length > 0) {
       routeId = unanchoredRoutes[0];
     }
@@ -773,8 +844,10 @@ export function associateIdeIframeRoutes(rawTargets, mainTargets, options = unde
     }
     return {
       ...t,
+      cdpPort: targetCdpPort,
       isIdeWorkbench: true,
       ideRouteCascadeId: routeId,
+      verifiedRouteCascadeId: verifiedRouteId,
       ideChatTargets: chatTargets,
     };
   });
@@ -823,12 +896,182 @@ export function extractRemoteHostMetadata(appConfig, title = '') {
 }
 
 /**
+ * 第二阶段桌面窗口身份确认：防止放宽 HTTP 回环目标后把内置浏览器预览、本地开发服务或独立面板误判为
+ * Antigravity Desktop 主窗口并向其写入桥接令牌与首帧遥测。
+ *
+ * @param {{
+ *   target: object,
+ *   probedInfo?: {
+ *     origin?: string,
+ *     search?: string,
+ *     title?: string,
+ *     csrfToken?: string,
+ *     appConfig?: object|null,
+ *     hostDom?: {
+ *       hasTitlebar?: boolean,
+ *       hasAgentInputBox?: boolean,
+ *       hasAppLogoMenu?: boolean,
+ *       hasConversationView?: boolean,
+ *     }|null,
+ *   }|null,
+ *   localHubInfo?: {
+ *     allPorts?: Set<number>,
+ *     httpPorts?: Set<number>,
+ *     httpsPorts?: Set<number>,
+ *     csrfTokens?: Set<string>,
+ *   }|null,
+ * }} params
+ * @returns {boolean}
+ */
+export function isConfirmedDesktopTarget({
+  target,
+  probedInfo = null,
+  localHubInfo = null,
+} = {}) {
+  if (!target || typeof target !== 'object' || target.isIdeWorkbench) {
+    return false;
+  }
+  const targetParsed = parseLoopbackHttpUrl(target.url);
+  if (!targetParsed) return false;
+  if (/[?&]extension(?:View|Variant)=/i.test(targetParsed.search)) {
+    return false;
+  }
+
+  const liveOriginRaw = String(probedInfo?.origin || '').trim();
+  const liveSearch = String(probedInfo?.search || '').trim();
+  if (liveSearch && /[?&]extension(?:View|Variant)=/i.test(liveSearch)) {
+    return false;
+  }
+  if (liveOriginRaw) {
+    const liveParsed = parseLoopbackHttpUrl(liveOriginRaw);
+    if (!liveParsed || liveParsed.origin !== targetParsed.origin) {
+      return false;
+    }
+  }
+
+  // 兼容旧版 HTTPS Desktop 客户端（含缺少 __APP_CONFIG__ 字段的历史构建）
+  if (targetParsed.protocol === 'https:') {
+    return true;
+  }
+
+  // HTTP 回环目标必须通过实时页面探测确认同源与 Antigravity 宿主身份
+  if (!probedInfo || typeof probedInfo !== 'object' || !liveOriginRaw) {
+    return false;
+  }
+
+  const cfg =
+    probedInfo.appConfig && typeof probedInfo.appConfig === 'object' ? probedInfo.appConfig : null;
+  const hostDom =
+    probedInfo.hostDom && typeof probedInfo.hostDom === 'object' ? probedInfo.hostDom : null;
+  const hasHostDomSignal = Boolean(
+    hostDom?.hasTitlebar ||
+      hostDom?.hasAgentInputBox ||
+      hostDom?.hasAppLogoMenu ||
+      hostDom?.hasConversationView
+  );
+  const csrfToken = String(probedInfo.csrfToken || '').trim();
+  const productName = String(cfg?.productName || '').trim();
+  const appVersion = String(cfg?.appVersion || '').trim();
+  const hasKnownProductName = /antigravity/i.test(productName);
+  const hasSemverAppVersion = /^\d+\.\d+/.test(appVersion);
+
+  const localHttpPorts = localHubInfo?.httpPorts instanceof Set ? localHubInfo.httpPorts : new Set();
+  const localCsrfTokens = localHubInfo?.csrfTokens instanceof Set ? localHubInfo.csrfTokens : new Set();
+
+  const matchesLocalHttpPort = localHttpPorts.has(targetParsed.portNum);
+  const matchesLocalCsrf = Boolean(csrfToken && localCsrfTokens.has(csrfToken));
+
+  // 1. 本地强证据：端口严格命中存活本地 Hub 的 httpPorts，且具备匹配的 CSRF / 宿主 DOM / Antigravity productName 之一
+  if (matchesLocalHttpPort && (matchesLocalCsrf || hasHostDomSignal || (Boolean(cfg) && hasKnownProductName))) {
+    return true;
+  }
+
+  // 2. 未知端口（无本地 Hub 或远端 SSH HTTP 窗口）：必须具备 Antigravity 专属交叉印证，
+  //    拒绝通用 { isRemote: true }、非 Antigravity productName 或任意版本号 + 任意 CSRF 组合。
+  if (productName && !hasKnownProductName) {
+    return false;
+  }
+  const remoteMeta = extractRemoteHostMetadata(cfg, probedInfo.title || target.title || '');
+  if (cfg && hasKnownProductName && (hasHostDomSignal || hasSemverAppVersion || matchesLocalCsrf)) {
+    return true;
+  }
+  if (hasHostDomSignal && (remoteMeta.hasExplicitRemoteFlag || (Boolean(cfg) && hasSemverAppVersion))) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * 校验无 `parentId` 祖先链的 IDE 聊天候选目标是否具备独立可信的 Antigravity 身份，
+ * 避免通过伪造 `?extensionView=true` 的普通回环页面绕过第二阶段验证。
+ *
+ * @param {{
+ *   chatTarget: object,
+ *   probedInfo?: object|null,
+ *   localHubInfo?: { httpPorts?: Set<number>, csrfTokens?: Set<string> }|null,
+ *   lsAddr?: string,
+ * }} params
+ * @returns {boolean}
+ */
+export function isConfirmedIdeChatTarget({
+  chatTarget,
+  probedInfo = null,
+  localHubInfo = null,
+  lsAddr = '',
+} = {}) {
+  if (!chatTarget || typeof chatTarget !== 'object') return false;
+  if (chatTarget.hasVerifiedIdeAncestry === true) return true;
+  const parsed = parseLoopbackHttpUrl(chatTarget.url || chatTarget.origin);
+  if (!parsed) return false;
+  if (!probedInfo || typeof probedInfo !== 'object') return false;
+  const liveOriginRaw = String(probedInfo.origin || '').trim();
+  const liveParsed = parseLoopbackHttpUrl(liveOriginRaw);
+  if (!liveParsed || liveParsed.origin !== parsed.origin) return false;
+
+  const cfg =
+    probedInfo.appConfig && typeof probedInfo.appConfig === 'object' ? probedInfo.appConfig : null;
+  const hostDom =
+    probedInfo.hostDom && typeof probedInfo.hostDom === 'object' ? probedInfo.hostDom : null;
+  const hasHostDomSignal = Boolean(
+    hostDom?.hasTitlebar ||
+      hostDom?.hasAgentInputBox ||
+      hostDom?.hasAppLogoMenu ||
+      hostDom?.hasConversationView
+  );
+  const csrfToken = String(probedInfo.csrfToken || '').trim();
+  const productName = String(cfg?.productName || '').trim();
+  const appVersion = String(cfg?.appVersion || '').trim();
+  const hasKnownProductName = /antigravity/i.test(productName);
+  const hasSemverAppVersion = /^\d+\.\d+/.test(appVersion);
+
+  const localHttpPorts = localHubInfo?.httpPorts instanceof Set ? localHubInfo.httpPorts : new Set();
+  const localCsrfTokens = localHubInfo?.csrfTokens instanceof Set ? localHubInfo.csrfTokens : new Set();
+  const cleanLsAddr = String(lsAddr || '').trim().toLowerCase();
+  const matchesKnownLocalPort =
+    localHttpPorts.has(parsed.portNum) ||
+    Boolean(cleanLsAddr && `${parsed.hostname}:${parsed.portNum}` === cleanLsAddr);
+  const matchesLocalCsrf = Boolean(csrfToken && localCsrfTokens.has(csrfToken));
+
+  if (matchesKnownLocalPort && (matchesLocalCsrf || hasHostDomSignal || (Boolean(cfg) && hasKnownProductName))) {
+    return true;
+  }
+  if (productName && !hasKnownProductName) {
+    return false;
+  }
+  if (cfg && hasKnownProductName && (hasHostDomSignal || hasSemverAppVersion || matchesLocalCsrf)) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * 依据三级优先级严格区分本地窗口与 SSH / 远端窗口，避免 2.33.0+ 无 `csrfToken` 或无 `hub_*.json` 时误判本地桌面窗口。
  *
  * @param {{
  *   target: object,
  *   probedInfo?: { origin?: string, csrfToken?: string, appConfig?: object, title?: string }|null,
- *   localHubInfo?: { allPorts?: Set<number>, httpsPorts?: Set<number>, csrfTokens?: Set<string> }|null,
+ *   localHubInfo?: { allPorts?: Set<number>, httpPorts?: Set<number>, httpsPorts?: Set<number>, csrfTokens?: Set<string> }|null,
  *   confirmedLocalPorts?: Set<number>|null,
  * }} params
  */
@@ -855,15 +1098,20 @@ export function classifyWindowTargetEndpoint({
   }
 
   let originPort = 0;
+  let originProtocol = '';
   if (origin) {
     try {
-      originPort = Number(new URL(origin).port || 0);
+      const parsedOrigin = new URL(origin);
+      originPort = Number(parsedOrigin.port || 0);
+      originProtocol = parsedOrigin.protocol;
     } catch {
       originPort = 0;
+      originProtocol = '';
     }
   }
 
   const allLocalPorts = localHubInfo?.allPorts instanceof Set ? localHubInfo.allPorts : new Set();
+  const localHttpPorts = localHubInfo?.httpPorts instanceof Set ? localHubInfo.httpPorts : new Set();
   const localHttpsPorts = localHubInfo?.httpsPorts instanceof Set ? localHubInfo.httpsPorts : new Set();
   const localCsrfTokens = localHubInfo?.csrfTokens instanceof Set ? localHubInfo.csrfTokens : new Set();
   const knownLocalPorts = confirmedLocalPorts instanceof Set ? confirmedLocalPorts : new Set();
@@ -898,8 +1146,11 @@ export function classifyWindowTargetEndpoint({
     };
   }
 
-  // 3. 2.33.0+ 省略 csrfToken 时的端口不匹配兜底：仅当存在已确认的本机 HTTPS 端口或已确认本地窗口端口时启用
-  const hasConfirmedLocalDesktopPort = localHttpsPorts.size > 0 || knownLocalPorts.size > 0;
+  // 3. 2.33.0+ 省略 csrfToken 时的端口不匹配兜底：按协议匹配本机已确认端口，保留对仅 httpPort 时旧 HTTPS 桌面窗口的防误判保护
+  const hasConfirmedLocalDesktopPort =
+    knownLocalPorts.size > 0 ||
+    localHttpsPorts.size > 0 ||
+    (originProtocol === 'http:' && localHttpPorts.size > 0);
   if (originPort > 0 && hasConfirmedLocalDesktopPort && !matchesLocalPort) {
     return {
       isRemote: true,
@@ -930,20 +1181,30 @@ export function classifyWindowTargetEndpoint({
  * @param {number} [timeoutMs=5000]
  * @returns {string}
  */
-export function buildWindowRemoteRpcExpression(method, body = {}, timeoutMs = 5000) {
+export function buildWindowRemoteRpcExpression(
+  method,
+  body = {},
+  timeoutMs = 5000,
+  expectedOrigin = ''
+) {
   if (!isReadOnlyLsMethod(method)) {
     throw new Error(`RPC method ${method} is not allowed on remote endpoints`);
   }
   const safeTimeout = Math.max(1000, Math.min(30000, Number(timeoutMs) || 5000));
+  const cleanExpectedOrigin = String(expectedOrigin || '').trim().replace(/\/+$/, '');
   return `(async () => {
     const methodName = ${JSON.stringify(method)};
     const payloadObj = ${JSON.stringify(body && typeof body === 'object' ? body : {})};
     const timeoutMs = ${JSON.stringify(safeTimeout)};
+    const expectedOrigin = ${JSON.stringify(cleanExpectedOrigin)};
     const servicePath = '/exa.language_server_pb.LanguageServerService/';
     const procedure = servicePath + methodName;
     const origin = String(window.location?.origin || '').replace(/\\/+$/, '');
     if (!origin || !/^https?:\\/\\/(127\\.0\\.0\\.1|localhost|\\[::1\\]):\\d+$/i.test(origin)) {
       return { ok: false, status: 0, error: 'Non-loopback window origin' };
+    }
+    if (expectedOrigin && origin !== expectedOrigin) {
+      return { ok: false, status: 0, error: 'Window origin mismatch' };
     }
     const csrfToken = String(window.__APP_CONFIG__?.csrfToken || '').trim();
     const deadlineMs = Date.now() + timeoutMs;
@@ -1065,7 +1326,8 @@ export function buildWindowRemoteRpcExpression(method, body = {}, timeoutMs = 50
 }
 
 /**
- * 校验桥接请求的 `Origin` 是否来自本机 Antigravity 2.0 HTTPS 回环源或 Antigravity IDE `vscode-file` 源。
+ * 校验桥接请求的静态 `Origin` 是否来自本机 Antigravity HTTPS 回环源或 Antigravity IDE `vscode-file` 源。
+ * Antigravity 2.40.0+ Desktop HTTP 回环源与 IDE 聊天子视图 HTTP 源由运行时动态精确白名单按已验证 CDP 目标授权。
  *
  * @param {unknown} origin
  * @returns {boolean}
@@ -1254,7 +1516,150 @@ export function createWindowBridgeController(options) {
   };
   const targetClassifyCache = new Map();
   let nodeDepsPromise = null;
-  const allowedDynamicOrigins = new Set();
+  const DYNAMIC_ORIGIN_GRACE_MS = 15_000;
+  const HUB_SEED_ORIGIN_TTL_MS = 15_000;
+  const INITIAL_ORIGIN_RECOVERY_TIMEOUT_MS = 3600;
+  const dynamicOriginEntries = new Map();
+  let lifecycleGen = 0;
+  let settingGen = 0;
+  let currentSyncAbortCtrl = null;
+  let started = false;
+  let completedInitialSync = false;
+  let initialOriginReconciled = false;
+  let originReconcileWaiters = [];
+
+  function notifyOriginReconciled() {
+    initialOriginReconciled = true;
+    if (originReconcileWaiters.length > 0) {
+      const waiters = originReconcileWaiters;
+      originReconcileWaiters = [];
+      for (const resolve of waiters) {
+        try {
+          resolve();
+        } catch {
+          // 忽略唤醒异常
+        }
+      }
+    }
+  }
+
+  function isDynamicOriginAllowed(origin, nowMs = Date.now()) {
+    const entry = dynamicOriginEntries.get(origin);
+    if (!entry) return false;
+    if (entry.expiresAtMs > 0 && nowMs > entry.expiresAtMs) {
+      dynamicOriginEntries.delete(origin);
+      return false;
+    }
+    return true;
+  }
+
+  function seedLocalHubHttpOrigins() {
+    if (typeof getLocalHubPortsFn !== 'function') return;
+    try {
+      const hubInfo = getLocalHubPortsFn();
+      const httpPorts = hubInfo?.httpPorts instanceof Set ? hubInfo.httpPorts : null;
+      if (!httpPorts || httpPorts.size === 0) return;
+      const nowMs = Date.now();
+      for (const p of httpPorts) {
+        const portNum = Number(p);
+        if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) continue;
+        for (const host of ['127.0.0.1', 'localhost', '[::1]']) {
+          const candOrigin = `http://${host}:${portNum}`;
+          if (!dynamicOriginEntries.has(candOrigin)) {
+            dynamicOriginEntries.set(candOrigin, {
+              source: 'hub-seed',
+              ports: new Set(),
+              lastSeenMs: nowMs,
+              expiresAtMs: nowMs + HUB_SEED_ORIGIN_TTL_MS,
+            });
+          }
+        }
+      }
+    } catch {
+      // 忽略本机 Hub 预置读取异常
+    }
+  }
+
+  function reconcileDynamicOrigins(
+    nextOriginsByPort,
+    { reachablePorts = new Set(), unreachablePorts = new Set(), nowMs = Date.now() } = {}
+  ) {
+    const confirmedMap =
+      nextOriginsByPort instanceof Map ? nextOriginsByPort : new Map();
+
+    for (const [origin, seenPorts] of confirmedMap.entries()) {
+      const parsed = parseLoopbackHttpUrl(origin);
+      if (!parsed || parsed.protocol !== 'http:') continue;
+      const existing = dynamicOriginEntries.get(parsed.origin);
+      const nextPorts = new Set();
+      if (existing?.ports instanceof Set) {
+        for (const p of existing.ports) {
+          if (unreachablePorts.has(p)) nextPorts.add(p);
+        }
+      }
+      if (seenPorts instanceof Set) {
+        for (const p of seenPorts) {
+          if (Number.isInteger(p) && p > 0) nextPorts.add(p);
+        }
+      }
+      dynamicOriginEntries.set(parsed.origin, {
+        source: 'cdp',
+        ports: nextPorts,
+        lastSeenMs: nowMs,
+        expiresAtMs: 0,
+      });
+    }
+
+    for (const [origin, entry] of dynamicOriginEntries.entries()) {
+      if (confirmedMap.has(origin)) continue;
+      if (entry.source === 'hub-seed') {
+        if ((reachablePorts.size > 0 && unreachablePorts.size === 0) || nowMs > entry.expiresAtMs) {
+          dynamicOriginEntries.delete(origin);
+        }
+        continue;
+      }
+      const remainingPorts = new Set();
+      if (entry.ports instanceof Set) {
+        for (const p of entry.ports) {
+          if (!reachablePorts.has(p) && unreachablePorts.has(p)) {
+            remainingPorts.add(p);
+          }
+        }
+      }
+      if (remainingPorts.size === 0) {
+        dynamicOriginEntries.delete(origin);
+        continue;
+      }
+      entry.ports = remainingPorts;
+      if (!entry.expiresAtMs) {
+        entry.expiresAtMs = nowMs + DYNAMIC_ORIGIN_GRACE_MS;
+      }
+      if (nowMs > entry.expiresAtMs) {
+        dynamicOriginEntries.delete(origin);
+      }
+    }
+  }
+
+  async function ensureInitialSyncSettled(timeoutMs = INITIAL_ORIGIN_RECOVERY_TIMEOUT_MS) {
+    if (initialOriginReconciled || completedInitialSync || stopped) return;
+    const waitReconciled = new Promise((resolve) => {
+      originReconcileWaiters.push(resolve);
+    });
+    const pendingSync = (syncInFlight || syncAllWindows()).catch(() => {});
+    let timer = null;
+    try {
+      await Promise.race([
+        waitReconciled,
+        pendingSync,
+        new Promise((resolve) => {
+          timer = setTimeout(resolve, Math.max(100, Number(timeoutMs) || INITIAL_ORIGIN_RECOVERY_TIMEOUT_MS));
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
 
   async function loadNodeDeps() {
     if (!nodeDepsPromise) {
@@ -1335,14 +1740,21 @@ export function createWindowBridgeController(options) {
   }
 
   async function ensureBridgeServer() {
+    if (stopped) {
+      return { port: 0, token: '' };
+    }
     if (server && bridgePort > 0) {
       return { port: bridgePort, token: bridgeToken };
     }
     if (serverStartPromise) {
       return serverStartPromise;
     }
+    const startGen = lifecycleGen;
     serverStartPromise = (async () => {
       const { http, crypto } = await loadNodeDeps();
+      if (stopped || startGen !== lifecycleGen) {
+        return { port: 0, token: '' };
+      }
       const persistedLease = leaseFilePath ? loadJson(leaseFilePath, null) : null;
       const persistedToken = String(persistedLease?.bridgeToken || '').trim();
       const persistedPort = Number(persistedLease?.bridgePort || 0);
@@ -1354,10 +1766,23 @@ export function createWindowBridgeController(options) {
 
       const srv = http.createServer(async (req, res) => {
         try {
-          // 注意：主窗口为 https://127.0.0.1，桥接为 http://127.0.0.1，跨协议请求在 Chromium 中必然携带
-          // Sec-Fetch-Site: cross-site；此处通过严格 Origin 白名单 + Host 校验 + 256-bit 随机令牌保障回环安全。
+          // 注意：旧版主窗口为 https://127.0.0.1、2.40.0+ 主窗口为 http://127.0.0.1，桥接为 http://127.0.0.1；
+          // 跨协议请求在 Chromium 中携带 Sec-Fetch-Site: cross-site，此处通过严格静态/动态 Origin 白名单 +
+          // Host 校验 + 256-bit 随机令牌保障回环安全。
           const origin = String(req.headers.origin || '').trim();
-          if (!isAllowedBridgeOrigin(origin) && !allowedDynamicOrigins.has(origin)) {
+          let originAllowed = isAllowedBridgeOrigin(origin) || isDynamicOriginAllowed(origin);
+          if (
+            !originAllowed &&
+            !stopped &&
+            !initialOriginReconciled &&
+            !completedInitialSync &&
+            (started || Boolean(leaseFilePath)) &&
+            parseLoopbackHttpUrl(origin)?.protocol === 'http:'
+          ) {
+            await ensureInitialSyncSettled();
+            originAllowed = isAllowedBridgeOrigin(origin) || isDynamicOriginAllowed(origin);
+          }
+          if (!originAllowed) {
             res.writeHead(403, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ error: 'Forbidden origin' }));
             return;
@@ -1531,10 +1956,20 @@ export function createWindowBridgeController(options) {
       } else {
         await listenOnLoopback(0);
       }
+      if (stopped || startGen !== lifecycleGen) {
+        await new Promise((resolve) => {
+          srv.close(() => resolve());
+          srv.closeIdleConnections?.();
+        });
+        return { port: 0, token: '' };
+      }
       srv.unref?.();
       const addr = srv.address();
       bridgePort = typeof addr === 'object' && addr ? Number(addr.port || 0) : 0;
       server = srv;
+      if ((started || Boolean(leaseFilePath)) && !initialOriginReconciled && !completedInitialSync) {
+        seedLocalHubHttpOrigins();
+      }
       if (leaseFilePath && bridgePort > 0) {
         saveJson(leaseFilePath, {
           pid: process.pid,
@@ -1585,7 +2020,12 @@ export function createWindowBridgeController(options) {
   async function listMainWindowTargets(cdpPort) {
     const { http } = await loadNodeDeps();
     const rawBody = await new Promise((resolve, reject) => {
-      const req = http.get(`http://127.0.0.1:${cdpPort}/json/list`, (res) => {
+      const url = `http://127.0.0.1:${cdpPort}/json/list`;
+      const req = http.get(url, { signal: AbortSignal.timeout(1500) }, (res) => {
+        res.on('error', reject);
+        res.on('close', () => {
+          if (!res.complete) reject(new Error('Incomplete CDP target list'));
+        });
         if (res.statusCode !== 200) {
           res.resume();
           reject(new Error(`CDP HTTP ${res.statusCode}`));
@@ -1598,26 +2038,15 @@ export function createWindowBridgeController(options) {
         });
         res.on('end', () => resolve(text));
       });
-      req.setTimeout(1500, () => req.destroy(new Error('CDP list timeout')));
       req.on('error', reject);
     });
     const parsed = JSON.parse(rawBody);
     if (!Array.isArray(parsed)) return [];
-    const associated = associateIdeIframeRoutes(
+    return associateIdeIframeRoutes(
       parsed,
       parsed.filter(isAntigravityMainPageTarget),
       { lsAddr: lsRuntimeEndpoint.addr, cdpPort }
     );
-    for (const mainT of associated) {
-      if (Array.isArray(mainT.ideChatTargets)) {
-        for (const ct of mainT.ideChatTargets) {
-          if (ct.origin && /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/i.test(ct.origin)) {
-            allowedDynamicOrigins.add(ct.origin);
-          }
-        }
-      }
-    }
-    return associated;
   }
 
   function collectAllChatDebuggerUrls(mainTargets) {
@@ -1639,11 +2068,17 @@ export function createWindowBridgeController(options) {
   async function collectAllMainWindowTargets(cdpPorts) {
     const settled = await Promise.allSettled(cdpPorts.map((p) => listMainWindowTargets(p)));
     let reachableCount = 0;
+    let unreachableCount = 0;
+    const reachablePorts = new Set();
+    const unreachablePorts = new Set();
     const merged = [];
     const seenWs = new Set();
-    for (const item of settled) {
+    for (let i = 0; i < settled.length; i += 1) {
+      const item = settled[i];
+      const port = cdpPorts[i];
       if (item.status === 'fulfilled') {
         reachableCount += 1;
+        reachablePorts.add(port);
         for (const target of item.value) {
           const wsKey = String(target.webSocketDebuggerUrl || '');
           if (wsKey && !seenWs.has(wsKey)) {
@@ -1651,9 +2086,12 @@ export function createWindowBridgeController(options) {
             merged.push(target);
           }
         }
+      } else {
+        unreachableCount += 1;
+        unreachablePorts.add(port);
       }
     }
-    return { reachableCount, targets: merged };
+    return { reachableCount, unreachableCount, reachablePorts, unreachablePorts, targets: merged };
   }
 
   async function evaluateOnTarget(wsUrl, expression, timeoutMsOverride = 0, signal = null) {
@@ -1676,11 +2114,27 @@ export function createWindowBridgeController(options) {
         }, effectiveTimeoutMs);
 
         if (signal && typeof signal.addEventListener === 'function') {
-          onAbort = () => reject(new Error('CDP Runtime.evaluate aborted'));
+          onAbort = () => {
+            try {
+              ws?.close?.();
+            } catch {
+              // 忽略中止关闭异常
+            }
+            reject(new Error('CDP Runtime.evaluate aborted'));
+          };
           signal.addEventListener('abort', onAbort, { once: true });
         }
 
         const onOpen = () => {
+          if (signal?.aborted) {
+            try {
+              ws?.close?.();
+            } catch {
+              // 忽略中止关闭异常
+            }
+            reject(new Error('CDP Runtime.evaluate aborted'));
+            return;
+          }
           try {
             ws.send(
               JSON.stringify({
@@ -1804,19 +2258,34 @@ export function createWindowBridgeController(options) {
   }
 
   async function runSyncInternal({ forceReinject = false } = {}) {
-    if (stopped) return { ok: false, reason: 'stopped' };
-    const bundleVersion = String(getBundleVersionFn() || '');
-    if (bootBundleVersion && bundleVersion && bundleVersion !== String(bootBundleVersion)) {
-      onVersionDrift?.();
-      return { ok: false, reason: 'version_drift_restarting', injected: 0 };
-    }
-
+    const runGen = lifecycleGen;
+    const runSettingGen = settingGen;
     const curSettings = getSettingsFn() || {};
     const mountMode = normalizeWindowMountMode(
       curSettings.windowMountMode,
       curSettings.enableWindowOverlay
     );
     const enabled = Boolean(curSettings.enableWindowOverlay !== false && mountMode !== 'sidebar');
+    const isStaleRun = () =>
+      stopped || runGen !== lifecycleGen || (enabled && runSettingGen !== settingGen);
+    if (isStaleRun()) return { ok: false, reason: 'stopped' };
+
+    const runAbortCtrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const runSignal = runAbortCtrl?.signal || null;
+    currentSyncAbortCtrl = runAbortCtrl;
+    const evalActive = (wsUrl, expr, timeoutOverride = 0, extraSignal = null) =>
+      evaluateOnTarget(wsUrl, expr, timeoutOverride, extraSignal || runSignal);
+
+    try {
+      const bundleVersion = String(getBundleVersionFn() || '');
+      if (bootBundleVersion && bundleVersion && bundleVersion !== String(bootBundleVersion)) {
+        onVersionDrift?.();
+        return { ok: false, reason: 'version_drift_restarting', injected: 0 };
+      }
+
+      if (!enabled) {
+        dynamicOriginEntries.clear();
+      }
     let leasedBySelf = false;
     let currentLease = null;
     if (enabled && leaseFilePath && !forceReinject) {
@@ -1884,6 +2353,10 @@ export function createWindowBridgeController(options) {
 
     const cdpPorts = findActiveDevToolsPorts();
     if (!cdpPorts.length) {
+      if (isStaleRun()) return { ok: false, reason: 'stopped' };
+      dynamicOriginEntries.clear();
+      completedInitialSync = true;
+      notifyOriginReconciled();
       pruneStaleRemoteEndpoints(new Set());
       const provPending = shouldCheckLaunchers
         ? provisionHostLaunchersOnce({ fastCheckIfActive: !isInitialLauncherPass })
@@ -1891,6 +2364,7 @@ export function createWindowBridgeController(options) {
       if (provPending) {
         await provPending.catch(() => {});
       }
+      if (isStaleRun()) return { ok: false, reason: 'stopped' };
       updateBridgeStatus(
         enabled ? 'no_devtools_port' : 'disabled',
         {
@@ -1903,8 +2377,17 @@ export function createWindowBridgeController(options) {
       return { ok: false, enabled, reason: 'no_devtools_port', injected: 0 };
     }
 
-    const { reachableCount, targets } = await collectAllMainWindowTargets(cdpPorts);
+    const { reachableCount, reachablePorts, unreachablePorts, targets } =
+      await collectAllMainWindowTargets(cdpPorts);
+    if (isStaleRun()) return { ok: false, reason: 'stopped' };
     if (reachableCount === 0) {
+      if (!enabled) {
+        dynamicOriginEntries.clear();
+      } else {
+        reconcileDynamicOrigins(new Map(), { reachablePorts, unreachablePorts });
+      }
+      completedInitialSync = true;
+      notifyOriginReconciled();
       pruneStaleRemoteEndpoints(new Set());
       const provPending = shouldCheckLaunchers
         ? provisionHostLaunchersOnce({ fastCheckIfActive: !isInitialLauncherPass })
@@ -1912,6 +2395,7 @@ export function createWindowBridgeController(options) {
       if (provPending) {
         await provPending.catch(() => {});
       }
+      if (isStaleRun()) return { ok: false, reason: 'stopped' };
       updateBridgeStatus(
         enabled ? 'cdp_unreachable' : 'disabled',
         {
@@ -1929,6 +2413,13 @@ export function createWindowBridgeController(options) {
       void provisionHostLaunchersOnce({ fastCheckIfActive: true }).catch(() => {});
     }
     if (!targets.length) {
+      if (!enabled) {
+        dynamicOriginEntries.clear();
+      } else {
+        reconcileDynamicOrigins(new Map(), { reachablePorts, unreachablePorts });
+      }
+      completedInitialSync = true;
+      notifyOriginReconciled();
       pruneStaleRemoteEndpoints(new Set());
       updateBridgeStatus(enabled ? 'no_targets' : 'disabled', {
         enabled,
@@ -1940,6 +2431,9 @@ export function createWindowBridgeController(options) {
     }
 
     if (!enabled && !hadInjectedTargets && !hadInjectedChatFrames && !forceReinject) {
+      dynamicOriginEntries.clear();
+      completedInitialSync = true;
+      notifyOriginReconciled();
       pruneStaleRemoteEndpoints(new Set());
       updateBridgeStatus('disabled', {
         enabled: false,
@@ -1956,11 +2450,18 @@ export function createWindowBridgeController(options) {
         const cfg = typeof window !== 'undefined' && window.__APP_CONFIG__ && typeof window.__APP_CONFIG__ === 'object'
           ? window.__APP_CONFIG__
           : null;
+        const q = typeof document !== 'undefined' && typeof document.querySelector === 'function'
+          ? (sel) => { try { return Boolean(document.querySelector(sel)); } catch { return false; } }
+          : () => false;
         return {
           origin: String((typeof window !== 'undefined' && window.location?.origin) || '').trim(),
+          search: String((typeof window !== 'undefined' && window.location?.search) || '').trim(),
           title: String((typeof document !== 'undefined' && document?.title) || '').trim(),
           csrfToken: String(cfg?.csrfToken || '').trim(),
           appConfig: cfg ? {
+            productName: String(cfg.productName || ''),
+            appVersion: String(cfg.appVersion || ''),
+            releaseChannel: String(cfg.releaseChannel || ''),
             isRemoteControl: cfg.isRemoteControl === true,
             isRemote: cfg.isRemote === true,
             isSsh: cfg.isSsh === true,
@@ -1974,45 +2475,70 @@ export function createWindowBridgeController(options) {
             remoteAuthority: String(cfg.remoteAuthority || ''),
             remoteName: String(cfg.remoteName || ''),
           } : null,
+          hostDom: {
+            hasTitlebar: q('[class*="@container/titlebar"]'),
+            hasAgentInputBox: q('[data-testid="agent-input-box"]'),
+            hasAppLogoMenu: q('[data-testid="app-logo-menu-trigger"]'),
+            hasConversationView: q('[data-testid="conversation-view"]'),
+          },
         };
       } catch {
-        return { origin: '', title: '', csrfToken: '', appConfig: null };
+        return { origin: '', search: '', title: '', csrfToken: '', appConfig: null, hostDom: null };
       }
     })()`;
 
     const nowClassifyMs = Date.now();
     const localHubInfo =
-      typeof getLocalHubPortsFn === 'function' ? getLocalHubPortsFn() : { allPorts: new Set(), httpsPorts: new Set(), csrfTokens: new Set() };
+      typeof getLocalHubPortsFn === 'function'
+        ? getLocalHubPortsFn()
+        : { allPorts: new Set(), httpPorts: new Set(), httpsPorts: new Set(), csrfTokens: new Set() };
     const probedByWsUrl = new Map();
     const desktopTargets = targets.filter((t) => !t.isIdeWorkbench && t.webSocketDebuggerUrl);
+    const unanchoredIdeChats = [];
+    const seenUnanchoredWs = new Set();
+    for (const t of targets) {
+      if (!t.isIdeWorkbench || !Array.isArray(t.ideChatTargets)) continue;
+      for (const ct of t.ideChatTargets) {
+        if (ct.hasVerifiedIdeAncestry === true) continue;
+        const chatWs = String(ct.webSocketDebuggerUrl || '').trim();
+        if (chatWs && !seenUnanchoredWs.has(chatWs)) {
+          seenUnanchoredWs.add(chatWs);
+          unanchoredIdeChats.push(ct);
+        }
+      }
+    }
 
-    await Promise.allSettled(
-      desktopTargets.map(async (target) => {
-        const wsUrl = String(target.webSocketDebuggerUrl || '');
-        let targetOriginKey = '';
-        try {
-          targetOriginKey = new URL(String(target.url || '')).origin;
-        } catch {
-          targetOriginKey = String(target.url || '');
+    const probeCandidate = async (candidate) => {
+      const wsUrl = String(candidate.webSocketDebuggerUrl || '');
+      const parsedTarget = parseLoopbackHttpUrl(candidate.url);
+      const isHttpTarget = parsedTarget?.protocol === 'http:';
+      const targetOriginKey = parsedTarget?.origin || String(candidate.url || '');
+      const cacheKey = `${wsUrl}::${targetOriginKey}`;
+      const cached = targetClassifyCache.get(cacheKey);
+      if (cached && nowClassifyMs - cached.ts < 4000) {
+        probedByWsUrl.set(wsUrl, cached.info);
+        return;
+      }
+      try {
+        const res = await evalActive(wsUrl, classifyExpr, 1800);
+        const info = res?.result?.result?.value;
+        if (info && typeof info === 'object') {
+          probedByWsUrl.set(wsUrl, info);
+          targetClassifyCache.set(cacheKey, { ts: nowClassifyMs, info });
         }
-        const cacheKey = `${wsUrl}::${targetOriginKey}`;
-        const cached = targetClassifyCache.get(cacheKey);
-        if (cached && nowClassifyMs - cached.ts < 4000) {
+      } catch {
+        // HTTP 目标探测失败时严格 fail-closed，不沿用过期身份缓存
+        if (!isHttpTarget && cached?.info) {
           probedByWsUrl.set(wsUrl, cached.info);
-          return;
         }
-        try {
-          const res = await evaluateOnTarget(wsUrl, classifyExpr, 1800);
-          const info = res?.result?.result?.value;
-          if (info && typeof info === 'object') {
-            probedByWsUrl.set(wsUrl, info);
-            targetClassifyCache.set(cacheKey, { ts: nowClassifyMs, info });
-          }
-        } catch {
-          if (cached?.info) probedByWsUrl.set(wsUrl, cached.info);
-        }
-      })
-    );
+      }
+    };
+
+    await Promise.allSettled([
+      ...desktopTargets.map(probeCandidate),
+      ...unanchoredIdeChats.map(probeCandidate),
+    ]);
+    if (isStaleRun()) return { ok: false, reason: 'stopped' };
 
     if (targetClassifyCache.size > 64) {
       for (const [k, rec] of targetClassifyCache.entries()) {
@@ -2020,9 +2546,65 @@ export function createWindowBridgeController(options) {
       }
     }
 
+    // 第二阶段身份过滤：仅放行通过 Antigravity Desktop 身份确认的桌面目标与 IDE Workbench 目标
+    // 无 parentId 祖先链的 IDE 聊天目标同样必须通过独立身份印证，才具备 Origin 授权与注入资格
+    const verifiedDesktopTargets = [];
+    const verifiedTargets = [];
+    for (const target of targets) {
+      if (target.isIdeWorkbench) {
+        const rawChatList = Array.isArray(target.ideChatTargets) ? target.ideChatTargets : [];
+        target.verifiedIdeChatTargets = rawChatList.filter((ct) => {
+          if (ct.hasVerifiedIdeAncestry === true) return true;
+          const chatProbed = probedByWsUrl.get(String(ct.webSocketDebuggerUrl || '')) || null;
+          return isConfirmedIdeChatTarget({
+            chatTarget: ct,
+            probedInfo: chatProbed,
+            localHubInfo,
+            lsAddr: lsRuntimeEndpoint.addr,
+          });
+        });
+        target.verifiedIdeRouteCascadeId =
+          target.verifiedRouteCascadeId ||
+          target.verifiedIdeChatTargets.find((ct) => sanitizeRouteCascadeId(ct?.cascadeId))?.cascadeId ||
+          '';
+        verifiedTargets.push(target);
+        continue;
+      }
+      const wsUrl = String(target.webSocketDebuggerUrl || '');
+      const probedInfo = probedByWsUrl.get(wsUrl) || null;
+      if (!isConfirmedDesktopTarget({ target, probedInfo, localHubInfo })) {
+        continue;
+      }
+      const verifiedOrigin =
+        parseLoopbackHttpUrl(probedInfo?.origin)?.origin ||
+        parseLoopbackHttpUrl(target.url)?.origin ||
+        '';
+      target.verifiedOrigin = verifiedOrigin;
+      verifiedDesktopTargets.push(target);
+      verifiedTargets.push(target);
+    }
+
+    if (!verifiedTargets.length) {
+      if (!enabled) {
+        dynamicOriginEntries.clear();
+      } else {
+        reconcileDynamicOrigins(new Map(), { reachablePorts, unreachablePorts });
+      }
+      completedInitialSync = true;
+      notifyOriginReconciled();
+      pruneStaleRemoteEndpoints(new Set());
+      updateBridgeStatus(enabled ? 'no_targets' : 'disabled', {
+        enabled,
+        leasedBySelf,
+        bundleVersion,
+        prevLease: currentLease,
+      });
+      return { ok: true, enabled, reason: 'no_targets', injected: 0 };
+    }
+
     // 两趟分类：第一趟确认明确归属本机的 Desktop 窗口端口，第二趟据此精准识别 SSH 远端窗口
     const confirmedLocalPorts = new Set();
-    for (const target of desktopTargets) {
+    for (const target of verifiedDesktopTargets) {
       const probedInfo = probedByWsUrl.get(String(target.webSocketDebuggerUrl || '')) || null;
       const firstPass = classifyWindowTargetEndpoint({
         target,
@@ -2041,7 +2623,7 @@ export function createWindowBridgeController(options) {
     }
 
     const activeRemoteWsUrls = new Set();
-    for (const target of targets) {
+    for (const target of verifiedTargets) {
       const wsUrl = String(target.webSocketDebuggerUrl || '');
       const probedInfo = probedByWsUrl.get(wsUrl) || null;
       const cls = classifyWindowTargetEndpoint({
@@ -2093,11 +2675,14 @@ export function createWindowBridgeController(options) {
     }
 
     if (!enabled) {
+      dynamicOriginEntries.clear();
+      completedInitialSync = true;
+      notifyOriginReconciled();
       pruneStaleRemoteEndpoints(activeRemoteWsUrls);
       if (!hadInjectedTargets && !hadInjectedChatFrames && !forceReinject) {
         updateBridgeStatus('disabled', {
           enabled: false,
-          targets: targets.length,
+          targets: verifiedTargets.length,
           leasedBySelf,
           bundleVersion,
           prevLease: currentLease,
@@ -2106,17 +2691,19 @@ export function createWindowBridgeController(options) {
       }
       let removed = 0;
       const allDisposeUrls = [
-        ...targets.map((t) => String(t.webSocketDebuggerUrl || '')).filter(Boolean),
-        ...collectAllChatDebuggerUrls(targets),
+        ...verifiedTargets.map((t) => String(t.webSocketDebuggerUrl || '')).filter(Boolean),
+        ...collectAllChatDebuggerUrls(verifiedTargets),
       ];
       for (const wsUrl of new Set(allDisposeUrls)) {
+        if (isStaleRun()) return { ok: false, reason: 'stopped' };
         if (await disposeSingleTarget(wsUrl)) removed += 1;
       }
+      if (isStaleRun()) return { ok: false, reason: 'stopped' };
       hadInjectedTargets = false;
       hadInjectedChatFrames = false;
       updateBridgeStatus('disabled', {
         enabled: false,
-        targets: targets.length,
+        targets: verifiedTargets.length,
         leasedBySelf,
         bundleVersion,
         prevLease: currentLease,
@@ -2124,10 +2711,46 @@ export function createWindowBridgeController(options) {
       return { ok: true, enabled: false, removed };
     }
 
+    // 注入前更新精确动态 HTTP Origin 白名单（按 CDP 端口归属记录，仅含已验证的 HTTP Desktop 窗口与 IDE 聊天子视图）
+    const nextOriginsByPort = new Map();
+    const recordVerifiedHttpOrigin = (rawOriginOrUrl, ownerPort) => {
+      const parsed = parseLoopbackHttpUrl(rawOriginOrUrl);
+      if (!parsed || parsed.protocol !== 'http:') return;
+      let portsSet = nextOriginsByPort.get(parsed.origin);
+      if (!portsSet) {
+        portsSet = new Set();
+        nextOriginsByPort.set(parsed.origin, portsSet);
+      }
+      if (Number.isInteger(ownerPort) && ownerPort > 0) {
+        portsSet.add(ownerPort);
+      }
+    };
+    for (const target of verifiedTargets) {
+      if (target.isIdeWorkbench) {
+        const verifiedChats = Array.isArray(target.verifiedIdeChatTargets)
+          ? target.verifiedIdeChatTargets
+          : [];
+        for (const ct of verifiedChats) {
+          recordVerifiedHttpOrigin(ct?.origin || ct?.url, Number(ct?.cdpPort || target.cdpPort || 0));
+        }
+      } else {
+        recordVerifiedHttpOrigin(target.verifiedOrigin || target.url, Number(target.cdpPort || 0));
+      }
+    }
+    if (isStaleRun()) return { ok: false, reason: 'stopped' };
+    reconcileDynamicOrigins(nextOriginsByPort, { reachablePorts, unreachablePorts });
+    notifyOriginReconciled();
+
     const { port, token } = await ensureBridgeServer();
+    if (isStaleRun() || !port || !token) return { ok: false, reason: 'stopped' };
     const domRouteExpr = buildDomRouteCascadeIdSnippet();
-    const probeExpr = `(() => {
+    const buildProbeExpr = (liveIdentityCheckJs) => `(() => {
       try {
+        const liveOrigin = String((typeof window !== 'undefined' && window.location?.origin) || '').trim();
+        const liveHref = String((typeof window !== 'undefined' && window.location?.href) || '').trim();
+        if (!${liveIdentityCheckJs}) {
+          return { identityMismatch: true, origin: liveOrigin, href: liveHref, alive: false, dockKind: '', visible: false, bundleVersion: '', bridgePort: 0, hasToken: false, transportMode: 'http', endpointId: ${JSON.stringify(LOCAL_ENDPOINT_ID)}, endpointLabel: '', hostRouteCascadeId: '', routeCascadeId: '', rpcBatch: [] };
+        }
         const ov = ${windowOverlayRef};
         const br = ${windowBridgeRef};
         const alive = Boolean(ov && typeof ov[${overlayMethods.ensureAlive}] === 'function' && ov[${overlayMethods.ensureAlive}]());
@@ -2137,8 +2760,11 @@ export function createWindowBridgeController(options) {
         const rpcBatch = Array.isArray(br?.rpcQueue) && br.rpcQueue.length > 0
           ? br.rpcQueue.splice(0, 8)
           : [];
-        const routeCascadeId = !alive ? ${domRouteExpr} : '';
+        const routeCascadeId = !alive || br?.isIdeChatFrame ? ${domRouteExpr} : null;
         return {
+          identityMismatch: false,
+          origin: liveOrigin,
+          href: liveHref,
           alive,
           dockKind,
           clientMountMode,
@@ -2154,7 +2780,7 @@ export function createWindowBridgeController(options) {
           rpcBatch,
         };
       } catch {
-        return { alive: false, dockKind: '', visible: true, bundleVersion: '', bridgePort: 0, hasToken: false, transportMode: 'http', endpointId: ${JSON.stringify(LOCAL_ENDPOINT_ID)}, endpointLabel: '', hostRouteCascadeId: '', routeCascadeId: '', rpcBatch: [] };
+        return { identityMismatch: false, origin: '', href: '', alive: false, dockKind: '', visible: true, bundleVersion: '', bridgePort: 0, hasToken: false, transportMode: 'http', endpointId: ${JSON.stringify(LOCAL_ENDPOINT_ID)}, endpointLabel: '', hostRouteCascadeId: '', routeCascadeId: '', rpcBatch: [] };
       }
     })()`;
 
@@ -2167,7 +2793,7 @@ export function createWindowBridgeController(options) {
         const routeCascadeId = ${domRouteExpr};
         return { routeCascadeId, visible, focused };
       } catch {
-        return { routeCascadeId: '', visible: false, focused: false };
+        return null;
       }
     })()`;
 
@@ -2177,31 +2803,37 @@ export function createWindowBridgeController(options) {
     );
 
     async function resolveIdeWorkbenchRouteId(targetObj) {
-      const staticRouteId = sanitizeRouteCascadeId(targetObj?.ideRouteCascadeId);
-      const chatList = Array.isArray(targetObj?.ideChatTargets) ? targetObj.ideChatTargets : [];
+      const staticRouteId = sanitizeRouteCascadeId(
+        targetObj?.verifiedIdeRouteCascadeId !== undefined
+          ? targetObj.verifiedIdeRouteCascadeId
+          : targetObj?.ideRouteCascadeId
+      );
+      const chatList = Array.isArray(targetObj?.verifiedIdeChatTargets)
+        ? targetObj.verifiedIdeChatTargets
+        : Array.isArray(targetObj?.ideChatTargets)
+          ? targetObj.ideChatTargets
+          : [];
       const probeUrls = chatList
         .map((chatTarget) => String(chatTarget?.webSocketDebuggerUrl || '').trim())
         .filter(Boolean);
-      if (probeUrls.length === 0) {
-        return staticRouteId;
-      }
-
-      if (probeUrls.length === 1) {
-        try {
-          const res = await evaluateOnTarget(probeUrls[0], ideChatRouteProbeExpr, ideRouteProbeTimeoutMs);
-          const cid = sanitizeRouteCascadeId(res?.result?.result?.value?.routeCascadeId);
-          return cid || staticRouteId;
-        } catch {
-          return staticRouteId;
-        }
-      }
+      if (probeUrls.length === 0) return staticRouteId || (chatList.length ? null : '');
 
       const abortCtrl = typeof AbortController === 'function' ? new AbortController() : null;
+      const onRunAbort = abortCtrl ? () => abortCtrl.abort() : null;
+      if (runSignal && onRunAbort) {
+        if (runSignal.aborted) abortCtrl.abort();
+        else runSignal.addEventListener('abort', onRunAbort, { once: true });
+      }
       const results = new Array(probeUrls.length).fill(null);
       let settledCount = 0;
       let resolved = false;
 
       return new Promise((resolve) => {
+        const cleanupRunAbort = () => {
+          if (runSignal && onRunAbort) {
+            runSignal.removeEventListener('abort', onRunAbort);
+          }
+        };
         const pickBest = () => {
           let bestRouteId = '';
           let bestRank = 0;
@@ -2213,12 +2845,15 @@ export function createWindowBridgeController(options) {
               if (bestRank === 3) break;
             }
           }
-          return bestRouteId || staticRouteId;
+          if (bestRouteId) return bestRouteId;
+          // An empty route is authoritative only after the views reported no open chat.
+          return results.every((item) => item?.cid === '') ? '' : staticRouteId || null;
         };
 
         const finishEarly = (routeId) => {
           if (resolved) return;
           resolved = true;
+          cleanupRunAbort();
           try {
             abortCtrl?.abort();
           } catch {
@@ -2228,7 +2863,7 @@ export function createWindowBridgeController(options) {
         };
 
         probeUrls.forEach((chatWsUrl, idx) => {
-          evaluateOnTarget(
+          evalActive(
             chatWsUrl,
             ideChatRouteProbeExpr,
             ideRouteProbeTimeoutMs,
@@ -2237,10 +2872,10 @@ export function createWindowBridgeController(options) {
             .then((res) => {
               const val = res?.result?.result?.value;
               const cid = sanitizeRouteCascadeId(val?.routeCascadeId);
-              if (cid) {
+              if (cid || val?.routeCascadeId === '') {
                 const rank = val?.focused && val?.visible ? 3 : val?.visible ? 2 : 1;
                 results[idx] = { cid, rank };
-                if (rank === 3) {
+                if (cid && rank === 3) {
                   finishEarly(cid);
                 }
               }
@@ -2252,6 +2887,7 @@ export function createWindowBridgeController(options) {
               settledCount += 1;
               if (!resolved && settledCount === probeUrls.length) {
                 resolved = true;
+                cleanupRunAbort();
                 resolve(pickBest());
               }
             });
@@ -2265,20 +2901,41 @@ export function createWindowBridgeController(options) {
     let relayedRpcCount = 0;
     let sawCdpTransport = false;
 
-    async function syncSingleTarget(targetObj, { ideRouteOverride = '', isIdeChatFrame = false } = {}) {
+    async function syncSingleTarget(targetObj, { ideRouteOverride = null, isIdeChatFrame = false } = {}) {
+      if (isStaleRun()) return { alive: false, dockKind: '', visible: false };
       const wsUrl = String(targetObj?.webSocketDebuggerUrl || '').trim();
       if (!wsUrl) return { alive: false, dockKind: '', visible: false };
       let probedRouteId = '';
-      const ideRouteId = sanitizeRouteCascadeId(ideRouteOverride || targetObj.ideRouteCascadeId);
+      let ideRouteId = ideRouteOverride == null ? null : sanitizeRouteCascadeId(ideRouteOverride);
       const targetEndpointId = String(targetObj.endpointId || LOCAL_ENDPOINT_ID);
       const targetIsRemote = Boolean(targetObj.isRemoteEndpoint && targetEndpointId !== LOCAL_ENDPOINT_ID);
       const targetEndpointLabel = targetIsRemote ? String(targetObj.endpointLabel || 'SSH') : '';
+      const isWorkbenchTarget = Boolean(targetObj.isIdeWorkbench && !isIdeChatFrame);
+      const expectedOrigin = isWorkbenchTarget
+        ? ''
+        : parseLoopbackHttpUrl(targetObj?.verifiedOrigin || targetObj?.origin || targetObj?.url)?.origin || '';
+      const liveIdentityCheckJs = isWorkbenchTarget
+        ? `(typeof window === 'undefined' || !window.location?.href || ${IDE_WORKBENCH_URL_RE.toString()}.test(String(window.location.href)))`
+        : `(!${JSON.stringify(expectedOrigin)} || typeof window === 'undefined' || !window.location?.origin || window.location.origin === ${JSON.stringify(expectedOrigin)})`;
 
       if (!forceReinject) {
-        const probeRes = await evaluateOnTarget(wsUrl, probeExpr);
+        const probeRes = await evalActive(wsUrl, buildProbeExpr(liveIdentityCheckJs));
+        if (isStaleRun()) return { alive: false, dockKind: '', visible: false };
         const snap = probeRes?.result?.result?.value;
+        const liveOrigin = String(snap?.origin || '').trim();
+        const liveHref = String(snap?.href || '').trim();
+        if (snap?.identityMismatch === true) {
+          return { alive: false, dockKind: '', visible: false };
+        }
+        if (isWorkbenchTarget && liveHref && !IDE_WORKBENCH_URL_RE.test(liveHref)) {
+          return { alive: false, dockKind: '', visible: false };
+        }
+        if (expectedOrigin && liveOrigin && liveOrigin !== expectedOrigin) {
+          return { alive: false, dockKind: '', visible: false };
+        }
         probedRouteId = sanitizeRouteCascadeId(snap?.routeCascadeId);
         if (snap && snap.alive === true) {
+          if (isIdeChatFrame && typeof snap.routeCascadeId === 'string') ideRouteId = probedRouteId;
           const snapCmp = compareBundleVersions(snap.bundleVersion, bundleVersion);
           if (snapCmp > 0 && hasDiskVersionDrifted()) {
             onVersionDrift?.();
@@ -2298,38 +2955,76 @@ export function createWindowBridgeController(options) {
               snapEndpointId !== targetEndpointId ||
               snapEndpointLabel !== targetEndpointLabel
             ) {
-              const rebindExpr = `${windowOverlayRef}?.[${overlayMethods.updateBridge}]?.(${JSON.stringify({
-                port,
-                token,
-                [WINDOW_BRIDGE_ENDPOINT_KEY]: targetEndpointId,
-                isRemoteEndpoint: targetIsRemote,
-                endpointLabel: targetEndpointLabel,
-              })})`;
-              await evaluateOnTarget(wsUrl, rebindExpr);
+              const rebindExpr = `(() => {
+                if (!${liveIdentityCheckJs}) {
+                  return { ok: false, identityMismatch: true };
+                }
+                const ov = ${windowOverlayRef};
+                if (!ov || typeof ov[${overlayMethods.updateBridge}] !== 'function') {
+                  return { ok: false };
+                }
+                ov[${overlayMethods.updateBridge}](${JSON.stringify({
+                  port,
+                  token,
+                  [WINDOW_BRIDGE_ENDPOINT_KEY]: targetEndpointId,
+                  isRemoteEndpoint: targetIsRemote,
+                  endpointLabel: targetEndpointLabel,
+                })});
+                return { ok: true };
+              })()`;
+              const rebindRes = await evalActive(wsUrl, rebindExpr);
+              if (isStaleRun() || rebindRes?.result?.result?.value?.ok !== true) {
+                return { alive: false, dockKind: '', visible: false };
+              }
             }
             let effectiveDockKind = String(snap.dockKind || '');
             if (snap.clientMountMode && snap.clientMountMode !== mountMode) {
               const modeSyncExpr = `(() => {
+                if (!${liveIdentityCheckJs}) return null;
                 const overlay = ${windowOverlayRef};
                 overlay?.[${overlayMethods.applyMountMode}]?.(${JSON.stringify(mountMode)});
                 return String(overlay?.[${overlayMethods.getDockKind}]?.() || '');
               })()`;
-              const modeRes = await evaluateOnTarget(wsUrl, modeSyncExpr);
+              const modeRes = await evalActive(wsUrl, modeSyncExpr);
+              if (isStaleRun()) return { alive: false, dockKind: '', visible: false };
+              if (modeRes?.result?.result?.value === null) {
+                return { alive: false, dockKind: '', visible: false };
+              }
               if (typeof modeRes?.result?.result?.value === 'string') {
                 effectiveDockKind = modeRes.result.result.value;
               }
             }
             if (
               (targetObj.isIdeWorkbench || isIdeChatFrame) &&
-              ideRouteId &&
+              ideRouteId !== null &&
               String(snap.hostRouteCascadeId || '') !== ideRouteId
             ) {
               const routeSyncExpr = `(() => {
+                if (!${liveIdentityCheckJs}) return false;
                 const bridge = ${windowBridgeRef};
                 if (bridge) bridge[${windowBridgeRouteKey}] = ${JSON.stringify(ideRouteId)};
                 ${windowOverlayRef}?.[${overlayMethods.syncHostRoute}]?.();
+                return true;
               })()`;
-              await evaluateOnTarget(wsUrl, routeSyncExpr);
+              const routeRes = await evalActive(wsUrl, routeSyncExpr);
+              if (isStaleRun() || routeRes?.result?.result?.value === false) {
+                return { alive: false, dockKind: '', visible: false };
+              }
+            }
+            if (snapEndpointId === targetEndpointId && Array.isArray(snap.rpcBatch) && snap.rpcBatch.length > 0) {
+              sawCdpTransport = true;
+              const rpcResults = await executeRpcBatch(snap.rpcBatch, targetEndpointId);
+              if (isStaleRun()) return { alive: false, dockKind: '', visible: false };
+              const deliverExpr = `(() => {
+                if (!${liveIdentityCheckJs}) return false;
+                ${windowOverlayRef}?.[${overlayMethods.deliverRpc}]?.(${JSON.stringify(rpcResults)});
+                return true;
+              })()`;
+              const deliverRes = await evalActive(wsUrl, deliverExpr);
+              if (isStaleRun() || deliverRes?.result?.result?.value !== true) {
+                return { alive: false, dockKind: '', visible: false };
+              }
+              relayedRpcCount += rpcResults.length;
             }
             aliveCount += 1;
             if (isIdeChatFrame) {
@@ -2340,13 +3035,6 @@ export function createWindowBridgeController(options) {
             if (snap.transportMode === 'cdp') {
               sawCdpTransport = true;
             }
-            if (Array.isArray(snap.rpcBatch) && snap.rpcBatch.length > 0) {
-              sawCdpTransport = true;
-              const rpcResults = await executeRpcBatch(snap.rpcBatch, targetEndpointId);
-              relayedRpcCount += rpcResults.length;
-              const deliverExpr = `${windowOverlayRef}?.[${overlayMethods.deliverRpc}]?.(${JSON.stringify(rpcResults)})`;
-              await evaluateOnTarget(wsUrl, deliverExpr);
-            }
             return {
               alive: true,
               dockKind: effectiveDockKind,
@@ -2356,6 +3044,7 @@ export function createWindowBridgeController(options) {
         }
       }
 
+      if (isStaleRun()) return { alive: false, dockKind: '', visible: false };
       if (!cachedAssets) {
         const [stylesCss, appJs] = await Promise.all([
           readAssetFn('styles.css'),
@@ -2363,6 +3052,7 @@ export function createWindowBridgeController(options) {
         ]);
         cachedAssets = { stylesCss, appJs };
       }
+      if (isStaleRun()) return { alive: false, dockKind: '', visible: false };
 
       let initialTelemetry = null;
       try {
@@ -2385,6 +3075,7 @@ export function createWindowBridgeController(options) {
       } catch {
         // 预取首帧遥测异常不阻塞注入本身
       }
+      if (isStaleRun()) return { alive: false, dockKind: '', visible: false };
 
       const bridgeConfigJson = JSON.stringify({
         port,
@@ -2395,16 +3086,17 @@ export function createWindowBridgeController(options) {
         [WINDOW_BRIDGE_ENDPOINT_KEY]: targetEndpointId,
         isRemoteEndpoint: targetIsRemote,
         endpointLabel: targetEndpointLabel,
-        [WINDOW_BRIDGE_ROUTE_KEY]: ideRouteId || '',
+        [WINDOW_BRIDGE_ROUTE_KEY]: ideRouteId || probedRouteId || '',
         isIdeChatFrame: Boolean(isIdeChatFrame),
         stylesCss: cachedAssets.stylesCss,
         initialTelemetry,
       });
       const injectionScript = `(() => {
+        if (!${liveIdentityCheckJs}) {
+          return { alive: false, dockKind: '', visible: false, originMismatch: true };
+        }
         ${windowBridgeRef} = ${bridgeConfigJson};
-      })();
-      ${cachedAssets.appJs}
-      (() => {
+        ${cachedAssets.appJs}
         const ov = ${windowOverlayRef};
         const alive = Boolean(ov?.[${overlayMethods.ensureAlive}]?.());
         const visible = Boolean(
@@ -2415,7 +3107,13 @@ export function createWindowBridgeController(options) {
         return { alive, dockKind: String(ov?.[${overlayMethods.getDockKind}]?.() || ''), visible };
       })();`;
 
-      const evalRes = await evaluateOnTarget(wsUrl, injectionScript);
+      if (isIdeChatFrame) {
+        hadInjectedChatFrames = true;
+      } else {
+        hadInjectedTargets = true;
+      }
+      const evalRes = await evalActive(wsUrl, injectionScript);
+      if (isStaleRun()) return { alive: false, dockKind: '', visible: false };
       const evalVal = evalRes?.result?.result?.value;
       const isInjectedAlive =
         Boolean(evalRes && !evalRes.error && !evalRes.result?.exceptionDetails) &&
@@ -2423,11 +3121,6 @@ export function createWindowBridgeController(options) {
       if (isInjectedAlive) {
         injected += 1;
         aliveCount += 1;
-        if (isIdeChatFrame) {
-          hadInjectedChatFrames = true;
-        } else {
-          hadInjectedTargets = true;
-        }
         return {
           alive: true,
           dockKind: typeof evalVal === 'object' && evalVal ? String(evalVal.dockKind || '') : '',
@@ -2438,22 +3131,27 @@ export function createWindowBridgeController(options) {
     }
 
     if (mountMode !== 'composer' && (hadInjectedChatFrames || forceReinject)) {
-      for (const chatWsUrl of collectAllChatDebuggerUrls(targets)) {
+      for (const chatWsUrl of collectAllChatDebuggerUrls(verifiedTargets)) {
+        if (isStaleRun()) return { ok: false, reason: 'stopped' };
         await disposeSingleTarget(chatWsUrl);
       }
       hadInjectedChatFrames = false;
     }
 
-    for (const target of targets) {
+    for (const target of verifiedTargets) {
+      if (isStaleRun()) return { ok: false, reason: 'stopped' };
       try {
         if (mountMode === 'composer' && target.isIdeWorkbench) {
-          const chatList = Array.isArray(target.ideChatTargets) ? target.ideChatTargets : [];
+          const chatList = Array.isArray(target.verifiedIdeChatTargets)
+            ? target.verifiedIdeChatTargets
+            : [];
           let chatComposerActive = false;
           for (const chatTarget of chatList) {
+            if (isStaleRun()) return { ok: false, reason: 'stopped' };
             if (!chatTarget.webSocketDebuggerUrl) continue;
             try {
               const chatState = await syncSingleTarget(chatTarget, {
-                ideRouteOverride: chatTarget.cascadeId || target.ideRouteCascadeId,
+                ideRouteOverride: chatTarget.cascadeId || target.verifiedIdeRouteCascadeId,
                 isIdeChatFrame: true,
               });
               if (chatState.alive && chatState.visible && chatState.dockKind === 'composer') {
@@ -2463,6 +3161,7 @@ export function createWindowBridgeController(options) {
               // 单个聊天子视图异常不阻断主窗口兜底
             }
           }
+          if (isStaleRun()) return { ok: false, reason: 'stopped' };
           if (chatComposerActive) {
             await disposeSingleTarget(target.webSocketDebuggerUrl);
           } else {
@@ -2481,12 +3180,14 @@ export function createWindowBridgeController(options) {
       }
     }
 
+    if (isStaleRun()) return { ok: false, reason: 'stopped' };
+    completedInitialSync = true;
     pruneStaleRemoteEndpoints(activeRemoteWsUrls);
     cdpFallbackActive = sawCdpTransport;
     updateBridgeStatus(aliveCount > 0 ? 'active' : 'no_targets', {
       enabled: true,
       aliveCount,
-      targets: targets.length,
+      targets: verifiedTargets.length,
       leasedBySelf,
       bundleVersion,
       prevLease: currentLease,
@@ -2495,11 +3196,16 @@ export function createWindowBridgeController(options) {
       ok: true,
       enabled: true,
       port,
-      targets: targets.length,
+      targets: verifiedTargets.length,
       injected,
       aliveCount,
       relayedRpcCount,
     };
+    } finally {
+      if (currentSyncAbortCtrl === runAbortCtrl) {
+        currentSyncAbortCtrl = null;
+      }
+    }
   }
 
   async function invokeRemoteWindowRpc(endpoint, method, body, timeoutMs = 5000) {
@@ -2507,10 +3213,14 @@ export function createWindowBridgeController(options) {
     if (wsUrls.length === 0) {
       throw new Error(`No live CDP target for remote endpoint ${endpoint?.id || ''}`);
     }
-    const expr = buildWindowRemoteRpcExpression(method, body, timeoutMs);
     const evalTimeoutMs = Math.max(cdpTimeoutMs, (Number(timeoutMs) || 5000) + 1500);
     let lastError = null;
     for (const wsUrl of wsUrls) {
+      const targetRec = endpoint?.targets instanceof Map ? endpoint.targets.get(wsUrl) : null;
+      const expectedOrigin = String(
+        targetRec?.origin || targetRec?.baseUrl || endpoint?.origin || endpoint?.baseUrl || ''
+      ).trim();
+      const expr = buildWindowRemoteRpcExpression(method, body, timeoutMs, expectedOrigin);
       try {
         const res = await evaluateOnTarget(wsUrl, expr, evalTimeoutMs);
         if (res?.error || res?.result?.exceptionDetails) {
@@ -2538,13 +3248,17 @@ export function createWindowBridgeController(options) {
   }
 
   function syncAllWindows(opts = {}) {
-    if (syncInFlight) {
-      return syncInFlight.then(() => runSyncInternal(opts));
-    }
-    syncInFlight = runSyncInternal(opts).finally(() => {
-      syncInFlight = null;
+    const prev = syncInFlight || Promise.resolve();
+    const run = prev
+      .catch(() => {})
+      .then(() => runSyncInternal(opts));
+    const tracked = run.finally(() => {
+      if (syncInFlight === tracked) {
+        syncInFlight = null;
+      }
     });
-    return syncInFlight;
+    syncInFlight = tracked;
+    return tracked;
   }
 
   function scheduleNextPoll() {
@@ -2563,7 +3277,11 @@ export function createWindowBridgeController(options) {
   }
 
   function start() {
+    lifecycleGen += 1;
     stopped = false;
+    started = true;
+    completedInitialSync = false;
+    initialOriginReconciled = false;
     if (bindRemoteRpcInvoker) {
       setRemoteWindowRpcInvoker(invokeRemoteWindowRpc);
     }
@@ -2601,9 +3319,34 @@ export function createWindowBridgeController(options) {
       clearTimeout(pollTimer);
       pollTimer = null;
     }
+    lifecycleGen += 1;
+    stopped = true;
+    started = false;
+    completedInitialSync = false;
+    dynamicOriginEntries.clear();
+    notifyOriginReconciled();
+    initialOriginReconciled = false;
+    try {
+      currentSyncAbortCtrl?.abort();
+    } catch {
+      // 忽略中止异常
+    }
+    if (syncInFlight) {
+      let waitTimer = null;
+      try {
+        await Promise.race([
+          syncInFlight.catch(() => {}),
+          new Promise((resolve) => {
+            waitTimer = setTimeout(resolve, 250);
+            waitTimer.unref?.();
+          }),
+        ]);
+      } finally {
+        if (waitTimer) clearTimeout(waitTimer);
+      }
+    }
+
     if (disposeWindows && (hadInjectedTargets || hadInjectedChatFrames)) {
-      const prevStopped = stopped;
-      stopped = false;
       try {
         const cdpPorts = findActiveDevToolsPorts();
         if (cdpPorts.length) {
@@ -2628,26 +3371,38 @@ export function createWindowBridgeController(options) {
             await evaluateOnTarget(wsUrl, disposeExpr).catch(() => {});
           }
         }
-      } finally {
-        stopped = prevStopped;
+      } catch {
+        // 忽略退出清理异常
       }
     }
-    stopped = true;
     hadInjectedTargets = false;
     hadInjectedChatFrames = false;
     if (bindRemoteRpcInvoker) {
       setRemoteWindowRpcInvoker(null);
     }
+    if (serverStartPromise) {
+      await serverStartPromise.catch(() => {});
+    }
     if (server) {
       const srv = server;
       server = null;
       bridgePort = 0;
-      await new Promise((resolve) => srv.close(() => resolve()));
+      await new Promise((resolve) => {
+        srv.close(() => resolve());
+        srv.closeIdleConnections?.();
+      });
     }
   }
 
   function notifySettingChanged(enabled) {
     if (!enabled) {
+      settingGen += 1;
+      dynamicOriginEntries.clear();
+      try {
+        currentSyncAbortCtrl?.abort();
+      } catch {
+        // 忽略中止异常
+      }
       hadInjectedTargets = true;
       hadInjectedChatFrames = true;
       if (autoConfigureIdeArgv) {
