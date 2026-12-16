@@ -338,7 +338,10 @@ test('floating shell stays visible until minimized and cleans up on live mount m
   assert.ok(app);
   assert.ok(bar.querySelector('.wm-floating-logo'));
   assert.ok(pill.querySelector('.wm-floating-pill-logo'));
+  assert.equal(app.querySelector('.settings-version-logo'), null);
+  uiStore.setState({ activeView: 'settings' }, { sync: true });
   assert.ok(app.querySelector('.settings-version-logo'));
+  uiStore.setState({ activeView: 'overview' }, { sync: true });
   assert.equal(overlay.getDockKind(), 'floating');
   assert.equal(capsule.style.display, 'none');
   assert.equal(overlay.isOpen(), true);

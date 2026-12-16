@@ -504,6 +504,7 @@ export const StepsDetailView = defineComponent({
 
     applyStepsViewMode(currentViewMode, { skipChartUpdate: true });
 
+    const detailsLoading = h('div', { className: 'text-muted', hidden: true });
     const panelEl = h(
       'section',
       {
@@ -523,6 +524,7 @@ export const StepsDetailView = defineComponent({
             ]),
           ]),
         ]),
+        detailsLoading,
         stepTrendChart.el,
         tableContentEl,
         turnTipEl,
@@ -564,6 +566,17 @@ export const StepsDetailView = defineComponent({
 
     function renderStepsData(slice, { allowNewRowFade = false } = {}) {
       if (!slice) return;
+      // A compact snapshot is not an empty table. In particular, don't erase
+      // model filters or the virtual scroll anchor while details are in flight.
+      patchAttr(detailsLoading, 'hidden', !slice.compact);
+      patchAttr(stepTrendChart.el, 'hidden', slice.compact || currentViewMode === 'table');
+      patchAttr(tableContentEl, 'hidden', slice.compact || currentViewMode !== 'table');
+      if (slice.compact) {
+        patchText(detailsLoading, t('multi.loading'));
+        patchAttr(headerFiltersEl, 'hidden', true);
+        stepsExportMenu.refs.setHidden(true);
+        return;
+      }
       const uiSt = uiStore.getState();
       const locale = getEffectiveLocale();
 
@@ -782,6 +795,15 @@ export const StepsDetailView = defineComponent({
         : slice.recentSteps || [];
       currentTableSteps = tableSteps;
       currentDisplaySettings = displaySettings;
+      if (currentViewMode !== 'table') {
+        stepTrendChart.refs.update({
+          steps: tableSteps,
+          mode: currentViewMode,
+          immediate: !allowNewRowFade,
+        });
+        onLayoutChange?.();
+        return;
+      }
       const shouldAnimateNewRows = Boolean(allowNewRowFade && slice.experimentalModernUi);
       const colKeys = resolveStepDisplayColumns(slice.stepTableColumns, isEmbedded);
       renderStepTable(tableSteps, slice.cascadeId, colKeys, locale, {
@@ -798,19 +820,13 @@ export const StepsDetailView = defineComponent({
         sortKey,
         sortDir,
       });
-      if (currentViewMode !== 'table') {
-        stepTrendChart.refs.update({
-          steps: tableSteps,
-          mode: currentViewMode,
-          immediate: !allowNewRowFade,
-        });
-      }
       stepsScroll?.refresh();
       onLayoutChange?.();
     }
 
     const unsubTelemetry = telemetryStore.subscribe(
       (st) => ({
+        compact: st.telemetry?.scope === 'capsule',
         activeConversation: st.telemetry?.activeConversation,
         cascadeId: st.telemetry?.activeConversation?.cascadeId,
         recentSteps: st.telemetry?.activeConversation?.recentSteps,
@@ -864,7 +880,8 @@ export const StepsDetailView = defineComponent({
         const modeChanged = uiSlice.stepsViewMode !== prevViewMode;
         if (modeChanged) {
           prevViewMode = uiSlice.stepsViewMode;
-          applyStepsViewMode(uiSlice.stepsViewMode);
+          applyStepsViewMode(uiSlice.stepsViewMode, { skipChartUpdate: true });
+          isDirty = true;
         }
         const viewEntered = isStepsViewActive(uiSlice.activeView) && !isStepsViewActive(prevActiveView);
         prevScope = uiSlice.selectedAgentScope;

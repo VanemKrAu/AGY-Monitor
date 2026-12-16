@@ -665,13 +665,24 @@ test('selectConsumptionTimeRange serves prefetched presets with 0 network calls,
   const forced = fetchTelemetry({ force: true });
   await Promise.resolve();
   resolveStalePoll();
-  await new Promise(setImmediate);
+  // The response now commits immediately. Only the spinner keeps its original
+  // minimum duration, so a subsequent selection must survive that feedback.
+  assert.equal((await forced).consumption.selectedRange.key, 'today');
+  assert.equal(telemetryStore.getState().syncState, 'synced');
   await selectConsumptionTimeRange('30d');
-  assert.equal((await forced).consumption.selectedRange.key, '30d');
   await new Promise(setImmediate);
   assert.equal(telemetryStore.getState().telemetry.consumption.selectedRange.key, '30d');
   assert.equal(telemetryStore.getState().telemetry.consumption.revision, 9);
   assert.equal(requestedUrls.filter((url) => url.includes('range=30d') && url.includes('scope=consumption')).length, 2);
+
+  // A selection while the forced request itself is in flight must still win.
+  await selectConsumptionTimeRange('today');
+  const nextForce = fetchTelemetry({ force: true });
+  await Promise.resolve();
+  await selectConsumptionTimeRange('30d');
+  resolveStalePoll();
+  assert.equal((await nextForce).consumption.selectedRange.key, '30d');
+  assert.equal(telemetryStore.getState().telemetry.consumption.selectedRange.key, '30d');
 
   // 4. TrendAreaChart >90d heatmap builds all cells cleanly via DocumentFragment when available
   const { document } = createMockDom();

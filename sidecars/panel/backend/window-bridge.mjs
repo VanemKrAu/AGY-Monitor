@@ -3045,35 +3045,35 @@ export function createWindowBridgeController(options) {
       }
 
       if (isStaleRun()) return { alive: false, dockKind: '', visible: false };
-      if (!cachedAssets) {
-        const [stylesCss, appJs] = await Promise.all([
-          readAssetFn('styles.css'),
-          readAssetFn('app.js'),
-        ]);
-        cachedAssets = { stylesCss, appJs };
-      }
-      if (isStaleRun()) return { alive: false, dockKind: '', visible: false };
-
-      let initialTelemetry = null;
+      // Only verified targets reach this point. Don't hold a window behind a slow LS.
+      const routeMatch = String(targetObj.url || '').match(/\/c\/([a-f0-9-]{36})(?:[/?#]|$)/i);
+      const targetConvId = routeMatch ? routeMatch[1] : ideRouteId || probedRouteId || '';
+      const prefetch = Promise.resolve().then(() => {
+        if (isStaleRun()) return null;
+        return invokeApiHandler('/api/telemetry', 'GET', {
+          conversationId: targetConvId,
+          range: 'today',
+          scope: 'capsule',
+          stepDetails: 'display',
+          stepRevision: '',
+        }, targetEndpointId);
+      }).then((out) => {
+        if (Number(out?.status || 200) !== 200 || !out?.body) return null;
+        return JSON.parse(out.body);
+      }).catch(() => null);
+      let deadline;
+      let initialTelemetry;
       try {
-        const routeMatch = String(targetObj.url || '').match(/\/c\/([a-f0-9-]{36})(?:[/?#]|$)/i);
-        const targetConvId = routeMatch ? routeMatch[1] : ideRouteId || probedRouteId;
-        const initOut = await invokeApiHandler(
-          '/api/telemetry',
-          'GET',
-          {
-            conversationId: targetConvId,
-            range: 'today',
-            stepDetails: 'display',
-            stepRevision: '',
-          },
-          targetEndpointId
-        );
-        if (Number(initOut?.status || 200) === 200 && initOut?.body) {
-          initialTelemetry = JSON.parse(initOut.body);
-        }
-      } catch {
-        // 预取首帧遥测异常不阻塞注入本身
+        const budget = new Promise((resolve) => {
+          deadline = setTimeout(resolve, 120, null);
+        });
+        [cachedAssets, initialTelemetry] = await Promise.all([
+          cachedAssets || Promise.all([readAssetFn('styles.css'), readAssetFn('app.js')])
+            .then(([stylesCss, appJs]) => ({ stylesCss, appJs })),
+          Promise.race([prefetch, budget]),
+        ]);
+      } finally {
+        clearTimeout(deadline);
       }
       if (isStaleRun()) return { alive: false, dockKind: '', visible: false };
 

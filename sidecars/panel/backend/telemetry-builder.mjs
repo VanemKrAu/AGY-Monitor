@@ -9,6 +9,7 @@
  * 5. 调用 `aggregateMultiWindowUsage` 完成全量多窗口聚合，并组装精简的前端遥测 JSON。
  */
 
+import { statSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { LOCAL_ENDPOINT_ID } from '../shared/window-bridge-protocol.mjs';
 import {
@@ -63,10 +64,17 @@ const trajectoryModelFacts = new WeakMap();
 let agentStepPrepCache = new WeakMap();
 const conversationAssemblyCache = new Map();
 const lastCompletedTelemetrySnapshotsByEndpoint = new Map();
+const modelMaps = new Map();
+const MODEL_MAP_TTL_MS = 10_000;
+let lastCliWrite = null;
+const anomalyTotalsBySteps = new WeakMap();
+let rootQuickStats = new WeakMap();
 
 export function clearTelemetryBuilderMemo(endpointId = null) {
+  rootQuickStats = new WeakMap();
   if (endpointId) {
     const epKey = String(endpointId);
+    modelMaps.delete(epKey);
     lastCompletedTelemetrySnapshotsByEndpoint.delete(epKey);
     const prefix = `${epKey}::`;
     for (const key of Array.from(conversationAssemblyCache.keys())) {
@@ -79,6 +87,8 @@ export function clearTelemetryBuilderMemo(endpointId = null) {
   }
   agentStepPrepCache = new WeakMap();
   conversationAssemblyCache.clear();
+  modelMaps.clear();
+  lastCliWrite = null;
   lastCompletedTelemetrySnapshotsByEndpoint.clear();
   clearUsageAggregatorMemo();
 }
@@ -1522,26 +1532,8 @@ function buildActiveConversationAssembly({
   return result;
 }
 
-/**
- * 构建完整的前端遥测载荷（核心内部实现，直接供单元测试沙箱调用）。
- *
- * @param {string} requestedConvId 请求指定的会话 ID（为空时自动选定最近活跃会话）
- * @param {boolean} [forceRefresh=false] 是否强制穿透本地轨迹缓存
- * @param {{ range?: string, startMs?: number, endMs?: number, endpoint?: object|null }} [filterOpts={}] 时间范围筛选选项与可选远端端点
- * @returns {Promise<object>}
- */
-export async function buildTelemetryPayloadInternal(
-  requestedConvId,
-  forceRefresh = false,
-  filterOpts = {}
-) {
-  const endpoint = filterOpts?.endpoint && filterOpts.endpoint.isRemote ? filterOpts.endpoint : null;
+async function queryTelemetryModels(endpoint, forceRefresh) {
   const isRemote = Boolean(endpoint);
-  const endpointId = isRemote ? String(endpoint.id || 'remote') : LOCAL_ENDPOINT_ID;
-  const endpointLabel = isRemote ? String(endpoint.label || 'SSH') : '';
-  const cacheStore = getEndpointCacheStore(endpoint);
-
-  const settings = loadSettings();
   let userStatus = await callLsRpc('GetUserStatus', {}, 5000, endpoint)
     .then((data) => data?.userStatus)
     .catch(() => null);
@@ -1568,9 +1560,79 @@ export async function buildTelemetryPayloadInternal(
   }
   // 仅读取静态模型配置列表用于占位符名称映射（绝不提取用户身份或订阅配额信息）
   const clientConfigs = userStatus?.cascadeModelConfigData?.clientModelConfigs || [];
+  return userStatus ? buildDynamicModelMap(clientConfigs) : null;
+}
+
+// Retain only model aliases, never the user status response. A replacement connection
+// (including a reused remote ID) must not inherit an earlier request or its result.
+function getTelemetryModels(endpoint, forceRefresh) {
+  const key = endpoint?.id || LOCAL_ENDPOINT_ID;
+  const connection = endpoint || lsRuntimeEndpoint;
+  const now = Date.now();
+  const old = modelMaps.get(key);
+  const matches = old && old.instance === connection.instanceId &&
+    old.url === connection.baseUrl && old.token === connection.csrfToken &&
+    old.revision === pricingCatalogRevision;
+  if (!forceRefresh && matches) {
+    if (old.pending) return old.pending;
+    if (old.map && now >= old.at && now - old.at < MODEL_MAP_TTL_MS) return old.map;
+  }
+  if (!old && modelMaps.size >= MAX_TELEMETRY_SNAPSHOT_ENDPOINTS) {
+    modelMaps.delete(modelMaps.keys().next().value);
+  }
+  const entry = { url: connection.baseUrl, token: connection.csrfToken,
+    instance: connection.instanceId, revision: pricingCatalogRevision };
+  modelMaps.set(key, entry);
+  entry.pending = queryTelemetryModels(endpoint, forceRefresh).then((map) => {
+    entry.at = Date.now();
+    entry.map = map;
+    return map || new Map();
+  }).finally(() => { entry.pending = null; });
+  return entry.pending;
+}
+
+function cliSnapshotStamp() {
+  const st = statSync(CLI_STATUS_SNAPSHOT_FILE, { throwIfNoEntry: false });
+  return st && [st.ino, st.size, st.mtimeMs, st.ctimeMs].join(':');
+}
+
+function persistCliSnapshot(payload, force) {
+  const now = Date.now();
+  const snapshot = buildCliStatusSnapshot(payload, now);
+  const signature = JSON.stringify({ ...snapshot, updatedAtMs: undefined });
+  // Keep the CLI's 20s freshness window, and notice other processes replacing the file.
+  if (!force && lastCliWrite?.stamp && lastCliWrite.signature === signature &&
+      now >= lastCliWrite.at && now - lastCliWrite.at < 10_000 &&
+      lastCliWrite.stamp === cliSnapshotStamp()) return;
+  if (saveJson(CLI_STATUS_SNAPSHOT_FILE, snapshot)) {
+    lastCliWrite = { at: now, signature, stamp: cliSnapshotStamp() };
+  }
+}
+
+function capsuleConversation(active) {
+  const compact = ({ recentSteps, modelBreakdown, ...metrics }) => metrics;
+  return {
+    ...compact(active),
+    agents: active.agents.map(compact),
+    aggregated: active.aggregated ? compact(active.aggregated) : active.aggregated,
+  };
+}
+
+export async function buildTelemetryPayloadInternal(
+  requestedConvId,
+  forceRefresh = false,
+  filterOpts = {}
+) {
+  const endpoint = filterOpts?.endpoint?.isRemote ? filterOpts.endpoint : null;
+  const isRemote = Boolean(endpoint);
+  const endpointId = isRemote ? String(endpoint.id || 'remote') : LOCAL_ENDPOINT_ID;
+  const endpointLabel = isRemote ? String(endpoint.label || 'SSH') : '';
+  const cacheStore = getEndpointCacheStore(endpoint);
+  const settings = loadSettings();
+  const dynamicModelMap = await getTelemetryModels(endpoint, forceRefresh);
   const sessions = await getTelemetrySources(requestedConvId, forceRefresh, endpoint);
   const { conversations, activeConvSummary, activeCascadeId } = sessions;
-  const dynamicModelMap = buildDynamicModelMap(clientConfigs);
+  const capsule = filterOpts.scope === 'capsule';
 
   const resolveStepModel = createStepModelResolver(dynamicModelMap);
 
@@ -1610,7 +1672,7 @@ export async function buildTelemetryPayloadInternal(
     modelBreakdown,
     topConversations,
     topWorkspaces,
-  } = aggregateMultiWindowUsage({
+  } = capsule ? {} : aggregateMultiWindowUsage({
     filterOpts,
     activeCascadeId,
     activeFamilyCascadeIds,
@@ -1642,9 +1704,26 @@ export async function buildTelemetryPayloadInternal(
         else totalCost += c;
       }
     };
-    accumulateStepsCost(rootSteps);
-
+    // Root step arrays are replaced on refresh. Cache the unrounded subtotal
+    // so subagent costs still accumulate in precisely the original order.
     const lastRootStep = rootSteps.length > 0 ? rootSteps[rootSteps.length - 1] : null;
+    const staticContext = rootEntry?.lastKnownStaticContext || null;
+    const cachedRoot = !forceRefresh && rootQuickStats.get(rootSteps);
+    let contextUsedPct = null;
+    if (cachedRoot && cachedRoot.catalogRevision === modelInputs.catalogRevision &&
+        cachedRoot.phaseEpoch === modelInputs.phaseEpoch &&
+        cachedRoot.staticContext === staticContext &&
+        isDeepStrictEqual(cachedRoot.dynamicModelMap, dynamicModelMap)) {
+      ({ totalCost, unpricedCalls, contextUsedPct } = cachedRoot);
+    } else if (lastRootStep) {
+      accumulateStepsCost(rootSteps);
+      contextUsedPct = extractActiveContextTelemetry(
+        rootSteps, lastRootStep, 0, 0, staticContext
+      ).context.compactionUsedPct;
+      rootQuickStats.set(rootSteps, {
+        ...modelInputs, staticContext, totalCost, unpricedCalls, contextUsedPct,
+      });
+    }
     let bestMetricStep = lastRootStep;
     let bestMetricSteps = rootSteps;
     let bestMetricRunning = rootConv?.status === 'CASCADE_RUN_STATUS_RUNNING' && Boolean(lastRootStep);
@@ -1666,17 +1745,6 @@ export async function buildTelemetryPayloadInternal(
         bestMetricSteps = subSteps;
         bestMetricRunning = subRunning;
       }
-    }
-
-    let contextUsedPct = null;
-    if (lastRootStep) {
-      contextUsedPct = extractActiveContextTelemetry(
-        rootSteps,
-        lastRootStep,
-        0,
-        0,
-        rootEntry?.lastKnownStaticContext || null
-      ).context.compactionUsedPct;
     }
 
     let modelShort = '';
@@ -1823,7 +1891,7 @@ export async function buildTelemetryPayloadInternal(
       const pendingIndex = subItems.length + 1;
       const pendingCustomRole = mainLiveAct.detail || '';
       if (isPendingSwarmSpawn) {
-        const pendingSwarmOrd = ++runSwarmIdx;
+        const pendingSwarmOrd = ++runCounters.swarm;
         const pendingRole = pendingCustomRole || `蜂群 #${pendingSwarmOrd}`;
         subItems.push({
           cascadeId: `${rootConv.cascadeId}:pending-swarm-${pendingIndex}`,
@@ -1853,7 +1921,7 @@ export async function buildTelemetryPayloadInternal(
           },
         });
       } else {
-        const pendingNormOrd = ++runNormalSubIdx;
+        const pendingNormOrd = ++runCounters.normal;
         const pendingRole = pendingCustomRole || '子代理';
         subItems.push({
           cascadeId: `${rootConv.cascadeId}:pending-sub-${pendingIndex}`,
@@ -1953,6 +2021,21 @@ export async function buildTelemetryPayloadInternal(
       : {}),
     totalConversations: conversations.length,
     runningConversations,
+    activeConversation: assembledActiveConversation,
+  };
+  if (!isRemote && lsRuntimeEndpoint.addr !== 'test.invalid') {
+    try {
+      persistCliSnapshot(finalPayload, forceRefresh);
+    } catch {
+      // Failures in the auxiliary CLI snapshot must not interrupt a poll.
+    }
+  }
+  if (capsule) {
+    return { ...finalPayload, scope: 'capsule',
+      activeConversation: capsuleConversation(assembledActiveConversation) };
+  }
+
+  Object.assign(finalPayload, {
     conversations: conversations.map((c, idx) => {
       const rawSubs = Array.isArray(c.subagents) ? c.subagents : [];
       const runningSubCount = rawSubs.filter((s) => s.status === 'CASCADE_RUN_STATUS_RUNNING').length;
@@ -1999,7 +2082,6 @@ export async function buildTelemetryPayloadInternal(
           : {}),
       };
     }),
-    activeConversation: assembledActiveConversation,
     consumption: {
       revision: usageRevision,
       selectedRange: {
@@ -2017,7 +2099,7 @@ export async function buildTelemetryPayloadInternal(
       topWorkspaces: enrichTopWorkspaces(topWorkspaces, conversations),
     },
     modelBreakdown,
-  };
+  });
 
   const endpointSig = isRemote
     ? `${Number(endpoint?.instanceId || 0)}|${String(endpoint?.baseUrl || '')}|${String(endpoint?.csrfToken || '')}`
@@ -2046,14 +2128,6 @@ export async function buildTelemetryPayloadInternal(
       endpoint,
     },
   });
-
-  if (!isRemote && lsRuntimeEndpoint.addr !== 'test.invalid') {
-    try {
-      saveJson(CLI_STATUS_SNAPSHOT_FILE, buildCliStatusSnapshot(finalPayload, Date.now()));
-    } catch {
-      // 快照落盘属于旁路辅助能力，任何异常绝不阻断主遥测响应
-    }
-  }
 
   return finalPayload;
 }
@@ -2344,14 +2418,16 @@ export function buildCliStatusSnapshot(finalPayload, updatedAtMs = Date.now()) {
     ? finalPayload.runningConversations
     : [];
   const activeSteps = Array.isArray(ac.recentSteps) ? ac.recentSteps : [];
-  let sessionAnomalyCount = 0;
-  let latestAnomaly = null;
-  for (let i = 0; i < activeSteps.length; i += 1) {
-    const a = activeSteps[i]?.anomaly;
-    if (a && Number(a.count) > 0) {
-      sessionAnomalyCount += Number(a.count);
+  let sessionAnomalyCount = anomalyTotalsBySteps.get(activeSteps);
+  if (sessionAnomalyCount === undefined) {
+    sessionAnomalyCount = 0;
+    for (const step of activeSteps) {
+      const count = Number(step?.anomaly?.count || 0);
+      if (count > 0) sessionAnomalyCount += count;
     }
+    anomalyTotalsBySteps.set(activeSteps, sessionAnomalyCount);
   }
+  let latestAnomaly = null;
   const lastStepAnomaly = activeSteps.length > 0 ? activeSteps[activeSteps.length - 1]?.anomaly : null;
   if (lastStepAnomaly && Number(lastStepAnomaly.count) > 0) {
     latestAnomaly = {
@@ -2452,7 +2528,7 @@ export function buildTelemetryPayload(
       }
     }
   }
-  const rangeSig = `${filterOpts.range || 'all'}:${filterOpts.startMs || 0}:${filterOpts.endMs || 0}`;
+  const rangeSig = filterOpts.scope === 'capsule' ? 'capsule' : `${filterOpts.range || 'all'}:${filterOpts.startMs || 0}:${filterOpts.endMs || 0}`;
   const key = `${endpointKey}::${requestedConvId || '__auto__'}::${forceRefresh ? 'force' : 'normal'}::${rangeSig}`;
   if (inFlightRequests.has(key)) {
     return inFlightRequests.get(key);

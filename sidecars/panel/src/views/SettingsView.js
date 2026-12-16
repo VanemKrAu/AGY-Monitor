@@ -72,7 +72,7 @@ function getMountModeOptions() {
 
 export const SettingsView = defineComponent({
   name: 'SettingsView',
-  setup({ onCleanup }) {
+  setup({ onCleanup, props }) {
     let viewScrollbar = null;
     const refreshScroll = () => {
       if (viewScrollbar) {
@@ -97,7 +97,7 @@ export const SettingsView = defineComponent({
     let resetConfirmArmed = false;
     let isRebuilding = false;
     let isResetting = false;
-    let noTargetsSinceMs = 0;
+    let noTargetsSinceMs = props.noTargetsSinceMs || 0;
     let noTargetsDiagTimer = null;
     const NO_TARGETS_DIAG_DELAY_MS = 12_000;
 
