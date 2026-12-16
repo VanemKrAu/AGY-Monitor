@@ -2,6 +2,26 @@
 
 All notable changes to **AGY Monitor** are documented in this file.
 
+## [1.3.5] - 2026-12
+
+### 更新内容
+
+- 加快桌面胶囊挂载，收起时只传输摘要，展开时立即请求完整数据。减少重复的模型查询和后台文件检查。
+- 切回窗口时，如果当前会话已变化，展开的面板会用一次请求同步新会话和用量数据。
+- 修复现代界面下胶囊数字滚动时高低不齐的问题，数值或单位变化后数字保持对齐。
+- 长会话的步骤列表支持增量更新，修订号不匹配时自动回退到完整数据。减少图表、隐藏视图和未变化元素的重复渲染，并缩小前端资源体积。
+- 修复普通子代理或 Swarm 工蜂刚启动、尚未生成正式记录时可能导致遥测失败的问题。
+
+### What's Changed
+
+- Speed up desktop capsule mounting, send summaries while collapsed, and request full data immediately on expansion. Reduce repeated model lookups and background file checks.
+- Refresh the new conversation and usage data in one request when returning to an open panel after a conversation change.
+- Fix uneven digit alignment in the Modern UI capsule during transitions and after value or unit changes.
+- Update long step lists incrementally with a full refresh on revision mismatch. Reduce redundant chart, hidden-view and DOM work and shrink bundled assets.
+- Fix telemetry failures when newly spawned subagents or Swarm workers have no session record yet.
+
+[Full Changelog](https://github.com/infinitex233/AGY-Monitor/compare/v1.3.4...v1.3.5)
+
 ## [1.3.4] - 2026-12
 
 ### 更新内容

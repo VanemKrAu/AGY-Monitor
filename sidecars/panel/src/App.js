@@ -58,9 +58,10 @@ export const App = defineComponent({
     });
 
     const overviewView = LiveOverviewView();
-    const consumptionView = ConsumptionView();
     const stepsView = overviewView.refs.stepsView;
-    const settingsView = SettingsView();
+    let consumptionView = null;
+    let settingsView = null;
+    let noTargetsSinceMs = 0;
 
     const globalBridgeNotice = BridgeStatusNotice({
       dismissible: true,
@@ -75,6 +76,10 @@ export const App = defineComponent({
       const mountMode = settings
         ? normalizeClientWindowMountMode(settings.windowMountMode, settings.enableWindowOverlay)
         : 'sidebar';
+      // Keep the diagnostic debounce running even before Settings is mounted.
+      const waiting = mountMode !== 'sidebar' && telemetry?.windowBridge?.enabled !== false &&
+        telemetry?.windowBridge?.state === 'no_targets';
+      noTargetsSinceMs = waiting ? noTargetsSinceMs || Date.now() : 0;
       const shouldOfferGlobal = !isWindowOverlayMode() && mountMode !== 'sidebar';
       globalBridgeNotice.refs.update({
         visible: shouldOfferGlobal,
@@ -86,15 +91,23 @@ export const App = defineComponent({
 
     const viewMap = {
       overview: overviewView.el,
-      consumption: consumptionView.el,
-      settings: settingsView.el,
+      consumption: h('div', { className: 'view-pane', hidden: true }),
+      settings: h('div', { className: 'view-pane', hidden: true }),
     };
-
-    const stageEl = h('div', { className: 'viewport-stage' }, [
-      overviewView.el,
-      consumptionView.el,
-      settingsView.el,
-    ]);
+    const stageEl = h('div', { className: 'viewport-stage' }, Object.values(viewMap));
+    function ensureView(key) {
+      if (key === 'consumption' && !consumptionView) {
+        consumptionView = ConsumptionView();
+      } else if (key === 'settings' && !settingsView) {
+        settingsView = SettingsView({ noTargetsSinceMs });
+      } else {
+        return;
+      }
+      const el = key === 'settings' ? settingsView.el : consumptionView.el;
+      stageEl.insertBefore(el, viewMap[key]);
+      viewMap[key].remove();
+      viewMap[key] = el;
+    }
 
     const toastMsgEl = h('span', { className: 'app-toast-msg' });
     const toastDetailEl = h('span', { className: 'app-toast-detail text-mono', hidden: true });
@@ -252,6 +265,7 @@ export const App = defineComponent({
       (st) => st.activeView,
       (activeView) => {
         const targetView = activeView === 'steps' ? 'overview' : activeView;
+        ensureView(targetView);
         topPillNav.setValue(targetView);
         for (const [key, paneEl] of Object.entries(viewMap)) {
           patchAttr(paneEl, 'hidden', key !== targetView);
@@ -329,8 +343,8 @@ export const App = defineComponent({
       sessionHeader.destroy();
       topPillNav.destroy();
       overviewView.destroy();
-      consumptionView.destroy();
-      settingsView.destroy();
+      consumptionView?.destroy();
+      settingsView?.destroy();
     });
 
     return {
@@ -342,9 +356,9 @@ export const App = defineComponent({
         toastEl,
         toastActionBtn,
         overviewView,
-        consumptionView,
+        get consumptionView() { return consumptionView; },
         stepsView,
-        settingsView,
+        get settingsView() { return settingsView; },
       },
     };
   },

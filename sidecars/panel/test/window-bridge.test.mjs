@@ -687,8 +687,16 @@ test('CDP multi-window sync injects, skips healthy windows, hot-upgrades on vers
     })();
   `;
 
+  const requestedScopes = [];
+  let releaseSlowSeed;
   const controller = createWindowBridgeController({
-    handleApiRequest: async () => ({ status: 200, body: '{}' }),
+    handleApiRequest: async (_path, _method, data) => {
+      requestedScopes.push(data.scope);
+      if (requestedScopes.length === 1) {
+        await new Promise(resolve => { releaseSlowSeed = resolve; });
+      }
+      return { status: 200, body: '{"scope":"capsule"}' };
+    },
     readAssetFn: async (rel) => (rel === 'styles.css' ? ':host{}' : mockAppJs),
     getSettingsFn: () => ({ enableWindowOverlay: overlayEnabled }),
     getBundleVersionFn: () => currentVer,
@@ -704,6 +712,11 @@ test('CDP multi-window sync injects, skips healthy windows, hot-upgrades on vers
     assert.equal(first.injected, 2);
     assert.equal(first.aliveCount, 2);
     assert.equal(injectEvalCount, 2);
+
+    assert.deepEqual(requestedScopes, ['capsule', 'capsule']);
+    assert.equal(windowContexts.get('win1').__AGUsageMonitorBridge.initialTelemetry, null);
+    assert.equal(windowContexts.get('win2').__AGUsageMonitorBridge.initialTelemetry.scope, 'capsule');
+    releaseSlowSeed();
 
     // 2. Subsequent poll sees matching bundleVersion & port -> 0 re-injections
     const second = await controller.syncAllWindows();
@@ -1502,11 +1515,7 @@ test('Compiled app.js mounts dual Shadow DOM hosts, tracks /c/<uuid> routes, pro
       'Hover HUD has optional update banner + decoupled .wm-hover-widgets host'
     );
     const hoverWidgetsHost = hoverTipEl.querySelector('.wm-hover-widgets');
-    assert.equal(
-      hoverWidgetsHost.children.length,
-      2,
-      'Hover HUD mounts 2 standalone widgets (metrics + context; quotas removed)'
-    );
+    assert.equal(hoverWidgetsHost.children.length, 0, 'Preview is lazy until first hover');
     assert.equal(
       multiPanelEl.querySelector('.wm-multi-empty-hint'),
       null,
@@ -1517,6 +1526,7 @@ test('Compiled app.js mounts dual Shadow DOM hosts, tracks /c/<uuid> routes, pro
     assert.equal(ov.isMultiOpen(), false, 'Mutual exclusion closes unpinned multi-session panel');
     assert.equal(ov.isHoverOpen(), true);
     assert.equal(hoverTipEl.hasAttribute('hidden'), false);
+    assert.equal(hoverWidgetsHost.children.length, 2, 'First hover mounts metrics and context');
 
     // Transient mouseleave while pointer remains inside capsule rect (900..1080 x 6..32) must NOT close hover HUD
     capsuleBtn.dispatchEvent({ type: 'mouseleave', clientX: 960, clientY: 18 });
@@ -1815,7 +1825,7 @@ test('Compiled app.js mounts dual Shadow DOM hosts, tracks /c/<uuid> routes, pro
     );
 
     // Click '全部' ('all' in ConsumptionView timeFilterSwitch) to load 120-day series
-    const consPane = allPanes[1];
+    const consPane = popoverEl.querySelectorAll('.view-pane')[1];
     const consTimeSegBtns = consPane.querySelectorAll('.seg-btn');
     const allRangeBtn =
       consTimeSegBtns.find((btn) => btn.getAttribute('data-seg-value') === 'all') ||

@@ -895,7 +895,14 @@ export const StepTrendChart = defineComponent({
       }
     }
 
+    let hoverFrame = null;
+    function cancelHoverFrame() {
+      if (hoverFrame !== null) globalThis.cancelAnimationFrame?.(hoverFrame);
+      hoverFrame = null;
+    }
+
     function clearHover() {
+      cancelHoverFrame();
       lastPointer = null;
       tooltipCtrl.hide();
       if (hoverIdx !== -1) {
@@ -922,11 +929,17 @@ export const StepTrendChart = defineComponent({
           mode === 'curve' && series.length > 1
             ? clamp(Math.round((x / usableW) * (series.length - 1)), 0, series.length - 1)
             : clamp(Math.floor((x / usableW) * series.length), 0, series.length - 1);
-        if (idx !== hoverIdx) {
-          hoverIdx = idx;
-          draw();
-        } else if (hoverIdx >= 0) {
-          syncReadouts();
+        if (idx === hoverIdx) {
+          if (hoverIdx >= 0) syncReadouts();
+          return;
+        }
+        hoverIdx = idx;
+        if (typeof globalThis.requestAnimationFrame !== 'function') draw();
+        else if (hoverFrame === null && rafId === null) {
+          hoverFrame = globalThis.requestAnimationFrame(() => {
+            hoverFrame = null;
+            draw();
+          });
         }
       };
       entry.cellEl.addEventListener?.('pointermove', onMove);
@@ -1008,6 +1021,7 @@ export const StepTrendChart = defineComponent({
       draw();
     }
 
+    let lastSteps = null;
     function update({
       steps = [],
       mode: nextMode = mode,
@@ -1018,8 +1032,11 @@ export const StepTrendChart = defineComponent({
       const modeChanged = nextMode !== mode;
       mode = nextMode === 'curve' ? 'curve' : 'dots';
       displaySettings = nextDisplaySettings || {};
-      series = normalizeRecentSeries(steps);
-      scales = computeStepTrendScales(series);
+      if (lastSteps !== steps) {
+        series = normalizeRecentSeries(steps);
+        scales = computeStepTrendScales(series);
+        lastSteps = steps;
+      }
       if (hoverIdx >= series.length) {
         hoverIdx = -1;
       }
@@ -1027,6 +1044,7 @@ export const StepTrendChart = defineComponent({
     }
 
     onCleanup(() => {
+      cancelHoverFrame();
       stopAnim();
       tooltipCtrl.hide();
       resizeObserver?.disconnect();
