@@ -592,9 +592,11 @@ export function readLocalSummarySnapshot(productRoots, { forceRefresh = false } 
             rawStatus !== 'CASCADE_RUN_STATUS_CANCELING' &&
             (rawStatus === 'CASCADE_RUN_STATUS_RUNNING' ||
               (notFullyIdle && rawStatus !== 'CASCADE_RUN_STATUS_IDLE'));
-          const effectiveStatus = isRunning
-            ? 'CASCADE_RUN_STATUS_RUNNING'
-            : rawStatus || 'CASCADE_RUN_STATUS_IDLE';
+          const effectiveStatus = killed
+            ? 'CASCADE_RUN_STATUS_IDLE'
+            : isRunning
+              ? 'CASCADE_RUN_STATUS_RUNNING'
+              : rawStatus || 'CASCADE_RUN_STATUS_IDLE';
 
           const rawMeta = decoded?.trajectoryMetadata || null;
           const parentConversationId = String(
@@ -627,6 +629,7 @@ export function readLocalSummarySnapshot(productRoots, { forceRefresh = false } 
             cascadeId: cidLower,
             title,
             status: effectiveStatus,
+            killed,
             parentConversationId,
             rootConversationId,
             agentName,

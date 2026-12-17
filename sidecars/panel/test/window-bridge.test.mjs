@@ -3890,10 +3890,85 @@ test('Headless CLI LS discovery reads daemon/hub_*.json without subprocesses and
   assert.equal(foundViaProcFs?.addr, '127.0.0.1:42195');
   assert.equal(foundViaProcFs?.csrfToken, 'proc-tok-1');
 
+  // 3b. Pure virtual /proc discovery enumerates processes & sockets without touching host /proc or spawning ps
+  const foundPureVirtualProc = await discoverAntigravityLsEndpoint({
+    platform: 'linux',
+    daemonDirs: [],
+    procFs: {
+      existsSync: (p) =>
+        p === '/proc' || p === '/proc/7799/fd' || p === '/proc/7799/net/tcp',
+      readdirSync: (p) => {
+        if (p === '/proc') return ['1', '7799', 'self'];
+        if (p === '/proc/7799/fd') return ['3', '4'];
+        return [];
+      },
+      readlinkSync: (p) => (p === '/proc/7799/fd/4' ? 'socket:[554433]' : '/dev/null'),
+      readFileSync: (p) => {
+        if (p === '/proc/7799/cmdline') {
+          return '/opt/agy/language_server_linux_x64\0--csrf_token\0pure-proc-tok\0';
+        }
+        if (p === '/proc/7799/stat') return '7799 (language_server) S 1 7799 7799 0';
+        if (p === '/proc/7799/net/tcp') return tcpSample;
+        throw new Error(`Unexpected proc read: ${p}`);
+      },
+    },
+    execCmdFn: async (cmd) => {
+      throw new Error(`Pure virtual /proc discovery should not invoke ${cmd}`);
+    },
+    fetchFn: async (url, init) => ({
+      ok:
+        url.startsWith('http://127.0.0.1:42195/') &&
+        init?.headers?.['x-codeium-csrf-token'] === 'pure-proc-tok',
+    }),
+  });
+  assert.equal(foundPureVirtualProc?.addr, '127.0.0.1:42195');
+  assert.equal(foundPureVirtualProc?.csrfToken, 'pure-proc-tok');
+  assert.equal(foundPureVirtualProc?.pid, 7799);
+
   // 4. Linux ss -H -lntp fallback when /proc net is restricted and lsof is not installed
   const ssSample =
     'LISTEN 0 4096 127.0.0.1:38899 0.0.0.0:* users:(("language_server",pid=8899,fd=7))\n';
   assert.deepEqual(parseSsListeningPorts(ssSample, 8899), [38899]);
+
+  // 4b. Mocked execCmdFn without procFs or with partial procFs must never touch real host /proc
+  const foundWithoutProcFs = await discoverAntigravityLsEndpoint({
+    platform: 'linux',
+    daemonDirs: [],
+    execCmdFn: async (cmd) => {
+      if (cmd === 'ps') {
+        return '8899 1 /opt/agy/language_server_linux_x64 --csrf_token ss-only-tok\n';
+      }
+      if (cmd === 'ss') return ssSample;
+      throw new Error(`Unexpected command ${cmd}`);
+    },
+    fetchFn: async (url, init) => ({
+      ok:
+        url.startsWith('http://127.0.0.1:38899/') &&
+        init?.headers?.['x-codeium-csrf-token'] === 'ss-only-tok',
+    }),
+  });
+  assert.equal(foundWithoutProcFs?.addr, '127.0.0.1:38899');
+  assert.equal(foundWithoutProcFs?.csrfToken, 'ss-only-tok');
+
+  const foundWithPartialProcFs = await discoverAntigravityLsEndpoint({
+    platform: 'linux',
+    daemonDirs: [],
+    procFs: { existsSync: () => true },
+    execCmdFn: async (cmd) => {
+      if (cmd === 'ps') {
+        return '8899 1 /opt/agy/language_server_linux_x64 --csrf_token partial-proc-tok\n';
+      }
+      if (cmd === 'ss') return ssSample;
+      throw new Error(`Unexpected command ${cmd}`);
+    },
+    fetchFn: async (url, init) => ({
+      ok:
+        url.startsWith('http://127.0.0.1:38899/') &&
+        init?.headers?.['x-codeium-csrf-token'] === 'partial-proc-tok',
+    }),
+  });
+  assert.equal(foundWithPartialProcFs?.addr, '127.0.0.1:38899');
+  assert.equal(foundWithPartialProcFs?.csrfToken, 'partial-proc-tok');
 });
 
 test('Standalone Web server enforces loopback/non-loopback security boundaries, serves full assets, and supports token cookie/Bearer auth', async () => {

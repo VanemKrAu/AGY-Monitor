@@ -19,7 +19,10 @@ import {
   readTranscriptJsonlLines,
   resolveTranscriptPathInLogsDir,
 } from '../backend/transcript-fallback.mjs';
-import { resolveCliLocalSessionMetrics } from '../cli-statusline.mjs';
+import {
+  buildMergedCliCapsuleContext,
+  resolveCliLocalSessionMetrics,
+} from '../cli-statusline.mjs';
 import { extractModelSteps, MEASUREMENT_VERSION } from '../trajectory-metrics.mjs';
 import { backendHarness } from './backend-harness.mjs';
 import { i18nStore } from '../src/i18n/index.js';
@@ -1718,7 +1721,8 @@ test('SQLite summary reader preserves CANCELING over notFullyIdle across plain c
         ('canceling', 'CASCADE_RUN_STATUS_CANCELING', 1, 0),
         ('busy-nfi', 'CASCADE_RUN_STATUS_BUSY', 1, 0),
         ('busy-idle', 'CASCADE_RUN_STATUS_BUSY', 0, 0),
-        ('running', 'CASCADE_RUN_STATUS_RUNNING', 0, 0);
+        ('running', 'CASCADE_RUN_STATUS_RUNNING', 0, 0),
+        ('killed-running', 'CASCADE_RUN_STATUS_RUNNING', 1, 1);
     `);
   } finally {
     plainDb.close();
@@ -1730,6 +1734,8 @@ test('SQLite summary reader preserves CANCELING over notFullyIdle across plain c
   assert.equal(plainMap.get('busy-nfi')?.status, 'CASCADE_RUN_STATUS_RUNNING');
   assert.equal(plainMap.get('busy-idle')?.status, 'CASCADE_RUN_STATUS_BUSY');
   assert.equal(plainMap.get('running')?.status, 'CASCADE_RUN_STATUS_RUNNING');
+  assert.equal(plainMap.get('killed-running')?.status, 'CASCADE_RUN_STATUS_IDLE');
+  assert.equal(plainMap.get('killed-running')?.killed, true);
 
   // 2. Modern WAL schema with raw_summary Protobuf + E2E runningConversations filtering
   const geminiDir = join(tempRoot, 'gemini');
@@ -1745,6 +1751,9 @@ test('SQLite summary reader preserves CANCELING over notFullyIdle across plain c
   const idleCid = 'a4444444-4444-4444-8444-444444444444';
   const cancelingParentCid = 'a5555555-5555-4555-8555-555555555555';
   const runningSubCid = 'a6666666-6666-4666-8666-666666666666';
+  const idleParentCid = 'a7777777-7777-4777-8777-777777777777';
+  const idleParentRunningSubCid = 'a8888888-8888-4888-8888-888888888888';
+  const killedRunningCid = 'a9999999-9999-4999-8999-999999999999';
   const baseSec = 1795000000;
 
   const protoDb = new DatabaseSync(join(cliRoot, 'conversation_summaries.db'));
@@ -1871,6 +1880,56 @@ test('SQLite summary reader preserves CANCELING over notFullyIdle across plain c
         subagentSpec: { typeName: 'research', role: 'Live Verifier' },
       })
     );
+    // Idle parent whose child subagent is still RUNNING must also count as an active session family
+    ins.run(
+      idleParentCid,
+      'Idle Parent With Live Child',
+      'CASCADE_RUN_STATUS_IDLE',
+      '',
+      0,
+      '2026-11-18T10:05:30Z',
+      encodeSummaryBlob({
+        title: 'Idle Parent With Live Child',
+        stepCount: 2,
+        lastModSec: baseSec + 70,
+        statusInt: 1,
+        notFullyIdle: false,
+      })
+    );
+    ins.run(
+      idleParentRunningSubCid,
+      'Idle Parent Live Worker',
+      'CASCADE_RUN_STATUS_RUNNING',
+      idleParentCid,
+      1,
+      '2026-11-18T10:06:00Z',
+      encodeSummaryBlob({
+        title: 'Idle Parent Live Worker',
+        stepCount: 2,
+        lastModSec: baseSec + 80,
+        statusInt: 2,
+        notFullyIdle: true,
+        parentConversationId: idleParentCid,
+        subagentSpec: { typeName: 'research', role: 'Live Worker' },
+      })
+    );
+    // Killed session with stale RUNNING status in Protobuf must normalize to IDLE and expose killed=true
+    ins.run(
+      killedRunningCid,
+      'Killed Stale Running Task',
+      'CASCADE_RUN_STATUS_RUNNING',
+      '',
+      1,
+      '2026-11-18T10:06:30Z',
+      encodeSummaryBlob({
+        title: 'Killed Stale Running Task',
+        stepCount: 2,
+        lastModSec: baseSec + 90,
+        statusInt: 2,
+        notFullyIdle: true,
+        killed: true,
+      })
+    );
   } finally {
     protoDb.close();
   }
@@ -1878,6 +1937,7 @@ test('SQLite summary reader preserves CANCELING over notFullyIdle across plain c
   const snap = readLocalSummarySnapshot([cliRoot], { forceRefresh: true });
   assert.equal(snap.available, true);
   assert.equal(snap.byId.get(cancelingCid)?.status, 'CASCADE_RUN_STATUS_CANCELING');
+  assert.equal(snap.byId.get(cancelingCid)?.killed, false);
   assert.equal(snap.summariesObj[cancelingCid]?.status, 'CASCADE_RUN_STATUS_CANCELING');
   assert.equal(snap.summariesObj[cancelingCid]?.notFullyIdle, true);
   assert.equal(snap.byId.get(fallbackCancelingCid)?.status, 'CASCADE_RUN_STATUS_CANCELING');
@@ -1886,6 +1946,10 @@ test('SQLite summary reader preserves CANCELING over notFullyIdle across plain c
   assert.equal(snap.byId.get(idleCid)?.status, 'CASCADE_RUN_STATUS_IDLE');
   assert.equal(snap.byId.get(cancelingParentCid)?.status, 'CASCADE_RUN_STATUS_CANCELING');
   assert.equal(snap.byId.get(runningSubCid)?.status, 'CASCADE_RUN_STATUS_RUNNING');
+  assert.equal(snap.byId.get(killedRunningCid)?.status, 'CASCADE_RUN_STATUS_IDLE');
+  assert.equal(snap.byId.get(killedRunningCid)?.killed, true);
+  assert.equal(snap.summariesObj[killedRunningCid]?.status, 'CASCADE_RUN_STATUS_IDLE');
+  assert.equal(snap.summariesObj[killedRunningCid]?.killed, true);
 
   const writeMinimalConvDb = (cid, prompt, offsetSec) => {
     const db = new DatabaseSync(join(convDir, `${cid}.db`));
@@ -1934,6 +1998,141 @@ test('SQLite summary reader preserves CANCELING over notFullyIdle across plain c
   writeMinimalConvDb(idleCid, 'Idle task', 40);
   writeMinimalConvDb(cancelingParentCid, 'Parent canceling task', 50);
   writeMinimalConvDb(runningSubCid, 'Running subagent task', 60);
+  writeMinimalConvDb(idleParentCid, 'Idle parent task', 70);
+  writeMinimalConvDb(idleParentRunningSubCid, 'Idle parent running subagent', 80);
+  writeMinimalConvDb(killedRunningCid, 'Killed running task', 90);
+
+  // Verify CLI statusLine local metrics count active families (busy + canceling-with-sub + idle-with-sub) and exclude killed/canceling-only
+  const prevDataDirEnv = process.env.USAGE_MONITOR_DATA_DIR;
+  process.env.USAGE_MONITOR_DATA_DIR = dataDir;
+  try {
+    const cliMetrics = resolveCliLocalSessionMetrics({
+      cliRoot,
+      nowMs: (baseSec + 100) * 1000,
+    });
+    assert.equal(cliMetrics.runningRootCount, 3);
+    assert.equal(cliMetrics.runningSubCount, 2);
+
+    // 3-level nested subagent chain (A -> B -> C without rootConversationId) must converge to root A
+    const nestedRoot = join(tempRoot, 'nested-cli');
+    mkdirSync(nestedRoot, { recursive: true });
+    const nestedRootCid = 'b1111111-1111-4111-8111-111111111111';
+    const nestedMidCid = 'b2222222-2222-4222-8222-222222222222';
+    const nestedLeafCid = 'b3333333-3333-4333-8333-333333333333';
+    const nestedIso = new Date((baseSec + 95) * 1000).toISOString();
+    const writeNestedDb = (midStatus) => {
+      const db = new DatabaseSync(join(nestedRoot, 'conversation_summaries.db'));
+      try {
+        db.exec(`
+          DROP TABLE IF EXISTS conversation_summaries;
+          CREATE TABLE conversation_summaries (
+            conversation_id TEXT NOT NULL,
+            title TEXT,
+            status TEXT,
+            parent_conversation_id TEXT,
+            agent_name TEXT,
+            not_fully_idle INTEGER,
+            killed INTEGER,
+            step_count INTEGER,
+            last_modified_time TEXT,
+            app_data_dir TEXT
+          );
+        `);
+        const insNested = db.prepare(`
+          INSERT INTO conversation_summaries (
+            conversation_id, title, status, parent_conversation_id, agent_name,
+            not_fully_idle, killed, step_count, last_modified_time, app_data_dir
+          ) VALUES (?, ?, ?, ?, '', 0, 0, 1, ?, 'antigravity-cli')
+        `);
+        insNested.run(nestedRootCid, 'Root A', 'CASCADE_RUN_STATUS_IDLE', '', nestedIso);
+        insNested.run(nestedMidCid, 'Child B', midStatus, nestedRootCid, nestedIso);
+        insNested.run(nestedLeafCid, 'Grandchild C', 'CASCADE_RUN_STATUS_RUNNING', nestedMidCid, nestedIso);
+      } finally {
+        db.close();
+      }
+    };
+
+    writeNestedDb('CASCADE_RUN_STATUS_RUNNING');
+    readLocalSummarySnapshot([nestedRoot], { forceRefresh: true });
+    const nestedBothRunning = resolveCliLocalSessionMetrics({
+      cliRoot: nestedRoot,
+      stdinData: { conversation_id: nestedRootCid },
+      nowMs: (baseSec + 100) * 1000,
+    });
+    assert.equal(nestedBothRunning.runningRootCount, 1);
+    assert.equal(nestedBothRunning.runningSubCount, 2);
+    assert.equal(nestedBothRunning.targetIsRunning, true);
+
+    writeNestedDb('CASCADE_RUN_STATUS_IDLE');
+    readLocalSummarySnapshot([nestedRoot], { forceRefresh: true });
+    const nestedLeafOnly = resolveCliLocalSessionMetrics({
+      cliRoot: nestedRoot,
+      stdinData: { conversation_id: nestedRootCid },
+      nowMs: (baseSec + 100) * 1000,
+    });
+    assert.equal(nestedLeafOnly.runningRootCount, 1);
+    assert.equal(nestedLeafOnly.runningSubCount, 1);
+    assert.equal(nestedLeafOnly.targetIsRunning, true);
+
+    // When root A has no local .db/.pb on disk but child B / grandchild C do, targetIsRunning must still resolve via root A
+    const nestedConvDir = join(nestedRoot, 'conversations');
+    mkdirSync(nestedConvDir, { recursive: true });
+    const writeNestedConvDb = (cid, prompt, offsetSec) => {
+      const db = new DatabaseSync(join(nestedConvDir, `${cid}.db`));
+      try {
+        db.exec(`
+          PRAGMA journal_mode = WAL;
+          CREATE TABLE trajectory_meta (trajectory_id TEXT, cascade_id TEXT, trajectory_type INTEGER, source INTEGER);
+          CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB, step_payload BLOB);
+          CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
+        `);
+        db.prepare('INSERT INTO trajectory_meta VALUES (?, ?, 1, 17)').run(cid, cid);
+        db.prepare('INSERT INTO steps VALUES (0, 14, 3, ?, ?)').run(
+          encodeStepMeta({ createdSec: baseSec + offsetSec, stepIndex: 0, originCascadeId: cid }),
+          encodeUserInputPayload(prompt)
+        );
+        db.prepare('INSERT INTO steps VALUES (1, 15, 3, ?, ?)').run(
+          encodeStepMeta({
+            createdSec: baseSec + offsetSec + 1,
+            finishedSec: baseSec + offsetSec + 2,
+            stepIndex: 1,
+            originCascadeId: cid,
+            modelEnumInt: 1526,
+            inputTokens: 500,
+            outputTokens: 20,
+          }),
+          encodePlannerResponsePayload('ok')
+        );
+      } finally {
+        db.close();
+      }
+    };
+    writeNestedConvDb(nestedMidCid, 'Child B work', 92);
+    writeNestedConvDb(nestedLeafCid, 'Grandchild C live work', 94);
+    const missingRootMetrics = resolveCliLocalSessionMetrics({
+      cliRoot: nestedRoot,
+      nowMs: (baseSec + 100) * 1000,
+    });
+    assert.equal(missingRootMetrics.found, true);
+    assert.equal(missingRootMetrics.runningRootCount, 1);
+    assert.equal(missingRootMetrics.runningSubCount, 1);
+    assert.equal(missingRootMetrics.targetIsRunning, true);
+    const mergedWithZeroSnap = buildMergedCliCapsuleContext({
+      stdinData: { agent_state: 'idle' },
+      localMetrics: missingRootMetrics,
+      snapshot: {
+        updatedAtMs: (baseSec + 99) * 1000,
+        runningCount: 0,
+        runningSubCount: 0,
+        hasWaiting: false,
+      },
+      nowMs: (baseSec + 100) * 1000,
+    });
+    assert.equal(mergedWithZeroSnap.runningCount, 1);
+  } finally {
+    if (prevDataDirEnv === undefined) delete process.env.USAGE_MONITOR_DATA_DIR;
+    else process.env.USAGE_MONITOR_DATA_DIR = prevDataDirEnv;
+  }
 
   const trajectoryRpcCalls = [];
   const mockLs = http.createServer((req, res) => {
@@ -1998,10 +2197,15 @@ test('SQLite summary reader preserves CANCELING over notFullyIdle across plain c
   const result = JSON.parse(stdout.trim());
 
   const runningById = new Map(result.running.map((c) => [c.cascadeId, c]));
-  assert.deepEqual([...runningById.keys()].sort(), [busyCid, cancelingParentCid].sort());
+  assert.deepEqual(
+    [...runningById.keys()].sort(),
+    [busyCid, cancelingParentCid, idleParentCid].sort()
+  );
   assert.equal(runningById.get(busyCid)?.isMainRunning, true);
   assert.equal(runningById.get(cancelingParentCid)?.isMainRunning, false);
   assert.equal(runningById.get(cancelingParentCid)?.runningSubagentCount, 1);
+  assert.equal(runningById.get(idleParentCid)?.isMainRunning, false);
+  assert.equal(runningById.get(idleParentCid)?.runningSubagentCount, 1);
 
   const convById = new Map(result.conversations.map((c) => [c.cascadeId, c]));
   assert.equal(convById.get(cancelingCid)?.status, 'CASCADE_RUN_STATUS_CANCELING');
@@ -2010,4 +2214,5 @@ test('SQLite summary reader preserves CANCELING over notFullyIdle across plain c
   assert.equal(convById.get(fallbackCancelingCid)?.isRunning, false);
   assert.equal(convById.get(busyCid)?.isRunning, true);
   assert.equal(convById.get(idleCid)?.isRunning, false);
+  assert.equal(convById.get(killedRunningCid)?.isRunning, false);
 });
