@@ -2,6 +2,26 @@
 
 All notable changes to **AGY Monitor** are documented in this file.
 
+## [1.3.6] - 2026-12
+
+### 更新内容
+
+- 修复本地 SQLite 摘要中已处于 `CASCADE_RUN_STATUS_CANCELING` 且保留 `notFullyIdle` 的中止会话被误提升为 `RUNNING` 并长期计入实时运行会话的问题（#6，感谢 @thierrymorel266-ops），同步补充 `raw_summary` Protobuf 与 `runningConversations` 回归覆盖。
+- 修复 `killed=true` 且残留 `RUNNING` 状态的本地 SQLite 摘要未归位为 `IDLE` 的问题，并在摘要索引条目中补齐 `killed` 字段。
+- 修复 CLI `statusLine` 在父会话为 `IDLE`/`CANCELING`（含多层嵌套子代理及根会话缺少本地 `.db/.pb` 文件）而子代理仍在运行时漏算活跃会话数的问题，与面板会话族统计口径对齐。
+- CLI `statusLine` 新增识别官方 `stdin` 审批等待字段 `tool_confirmation_pending`，并收紧 `subagents` 状态解析（支持官方 `running` / `waiting` 状态白名单并忽略异常或终态条目）。
+- 修复 Linux 桌面环境下 Language Server 发现逻辑的 `/proc` 测试隔离，使进程与监听端口探测在注入虚拟 `procFs` 或 mock 命令时不再穿透宿主机 `/proc`。
+
+### What's Changed
+
+- Exclude SQLite session summaries explicitly marked `CASCADE_RUN_STATUS_CANCELING` with `notFullyIdle=true` from being promoted to `RUNNING` in the live running session count (#6, thanks @thierrymorel266-ops), and add isolated `raw_summary` Protobuf and `runningConversations` regression tests.
+- Normalize `killed=true` SQLite summaries with stale `RUNNING` status to `CASCADE_RUN_STATUS_IDLE` and expose `killed` on local summary index entries.
+- Count active session families consistently in the CLI `statusLine` when a parent session is `IDLE` or `CANCELING` while subagents are still running, including multi-level nested subagent chains and missing root `.db`/`.pb` files.
+- Detect the official CLI `stdin` `tool_confirmation_pending` approval flag in `statusLine`, and tighten `stdin` `subagents` active filtering with an allowlist for official `status` values (`running` / `waiting`) while rejecting malformed or terminal entries.
+- Isolate Linux `/proc` process and listening-port discovery in `ls-discovery.mjs` when tests inject `procFs` or mocked command runners so host `/proc` processes do not leak into unit tests.
+
+[Full Changelog](https://github.com/infinitex233/AGY-Monitor/compare/v1.3.5...v1.3.6)
+
 ## [1.3.5] - 2026-12
 
 ### 更新内容
