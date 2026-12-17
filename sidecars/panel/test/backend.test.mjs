@@ -1871,11 +1871,16 @@ test('Antigravity CLI annotations.pbtxt + SQLite reader recovers title, TTFT, an
         '2026-11-15 16:23:12.7302183+00:00',
         'antigravity-cli'
       );
+    sumDb.exec(`INSERT INTO conversation_summaries (conversation_id, status, not_fully_idle, killed) VALUES
+      ('canceling', 'CASCADE_RUN_STATUS_CANCELING', 1, 0),
+      ('busy', 'CASCADE_RUN_STATUS_BUSY', 1, 0)`);
     sumDb.close();
 
     const summaryMap = readLocalSummaryIndex([cliRoot]);
     assert.equal(summaryMap.get(cid)?.title, 'Greeting and Hello');
     assert.equal(summaryMap.get(cid)?.status, 'CASCADE_RUN_STATUS_IDLE');
+    assert.equal(summaryMap.get('canceling')?.status, 'CASCADE_RUN_STATUS_CANCELING');
+    assert.equal(summaryMap.get('busy')?.status, 'CASCADE_RUN_STATUS_RUNNING');
 
     // Create conversations/<cid>.db with protobuf metadata matching Antigravity CLI 1.5.9
     const modelUsageBuf = Buffer.concat([
