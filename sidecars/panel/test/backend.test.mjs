@@ -765,10 +765,10 @@ test('supports Gemini 4 Carbon pricing/pool and resolves all newly added languag
   // Step 1: M402 -> Claude Opus 5.5 ($4.00)
   // Step 2: Carbon High -> 1M*$2.00 + 1M*$0.10 + 0.1M*$10.0 = $3.10
   // Step 3: Fable 5.2 High -> 1M*$8.00 + 1M*$0.20 + 0.1M*$40.0 = $12.20
-  // Step 4: GPT-6.1 Terra -> 1M*$1.00 + 1M*$0.05 + 0.1M*$5.0 = $1.55
+  // Step 4: GPT-6.1 Terra (2M total input > 272K long-context tier) -> 1M*$2.00 + 1M*$0.10 + 0.1M*$7.5 = $2.85
   // Step 5: Carbon High -> 100 tok * $10/1M = $0.001
-  // Total = 0.75 + 4.00 + 3.10 + 12.20 + 1.55 + 0.001 = $21.601 -> $21.60
-  assert.equal(p.activeConversation.sessionCostUsd, 21.6);
+  // Total = 0.75 + 4.00 + 3.10 + 12.20 + 2.85 + 0.001 = $22.901 -> $22.90
+  assert.equal(p.activeConversation.sessionCostUsd, 22.9);
   assert.equal(p.activeConversation.activeModelShort, 'carbon-4-high');
   assert.equal(p.quotas, undefined);
   assert.equal(p.account, undefined);

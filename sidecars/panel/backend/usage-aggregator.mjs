@@ -20,6 +20,7 @@ import { loadExternalDeepStatsCache } from './local-scanner.mjs';
 import {
   computeStepCost,
   formatUpstreamModelId,
+  resolveStepPricing,
 } from './model-pricing.mjs';
 
 /** @typedef {ReturnType<import('./model-pricing.mjs').createStepModelResolver>} StepModelResolver */
@@ -1071,12 +1072,13 @@ function computeFamilySessionBuckets({
           ? safeTok(st.responseTokens)
           : Math.max(0, outTok - thinkTok);
       const stepTotalTokens = inTok + cacheTok + outTok;
-      const stepCost = computeStepCost(st, mInfo.pricing);
+      const effectivePricing = resolveStepPricing(st, mInfo.pricing);
+      const stepCost = computeStepCost(st, effectivePricing);
       const resolvedCost = Number.isFinite(stepCost) ? stepCost : 0;
       const unpriced = stepCost === null ? 1 : 0;
       const tMs = Number(st.createdAtMs) > 0 ? Number(st.createdAtMs) : 0;
-      const savedCost = mInfo.pricing
-        ? (cacheTok / 1_000_000) * Math.max(0, mInfo.pricing.input - mInfo.pricing.cache)
+      const savedCost = effectivePricing
+        ? (cacheTok / 1_000_000) * Math.max(0, effectivePricing.input - effectivePricing.cache)
         : 0;
       const stepUsage = {
         inTok,
@@ -1303,12 +1305,13 @@ export function aggregateMultiWindowUsage({
           ? safeTok(st.responseTokens)
           : Math.max(0, outTok - thinkTok);
       const stepTotalTokens = inTok + cacheTok + outTok;
-      const stepCost = computeStepCost(st, mInfo.pricing);
+      const effectivePricing = resolveStepPricing(st, mInfo.pricing);
+      const stepCost = computeStepCost(st, effectivePricing);
       const resolvedCost = Number.isFinite(stepCost) ? stepCost : 0;
       const unpriced = stepCost === null ? 1 : 0;
       const tMs = Number(st.createdAtMs) > 0 ? Number(st.createdAtMs) : 0;
-      const savedCost = mInfo.pricing
-        ? (cacheTok / 1_000_000) * Math.max(0, mInfo.pricing.input - mInfo.pricing.cache)
+      const savedCost = effectivePricing
+        ? (cacheTok / 1_000_000) * Math.max(0, effectivePricing.input - effectivePricing.cache)
         : 0;
       const stepUsage = { inTok, cacheTok, outTok, thinkTok, respTok, stepTotalTokens,
         resolvedCost, savedCost, unpriced };
@@ -1607,11 +1610,12 @@ export function aggregateSelectedWindowUsage({
           ? safeTok(st.responseTokens)
           : Math.max(0, outTok - thinkTok);
       const stepTotalTokens = inTok + cacheTok + outTok;
-      const stepCost = computeStepCost(st, mInfo.pricing);
+      const effectivePricing = resolveStepPricing(st, mInfo.pricing);
+      const stepCost = computeStepCost(st, effectivePricing);
       const resolvedCost = Number.isFinite(stepCost) ? stepCost : 0;
       const unpriced = stepCost === null ? 1 : 0;
-      const savedCost = mInfo.pricing
-        ? (cacheTok / 1_000_000) * Math.max(0, mInfo.pricing.input - mInfo.pricing.cache)
+      const savedCost = effectivePricing
+        ? (cacheTok / 1_000_000) * Math.max(0, effectivePricing.input - effectivePricing.cache)
         : 0;
       const stepUsage = {
         inTok,

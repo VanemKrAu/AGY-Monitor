@@ -424,7 +424,7 @@ function normalizeOrchVariantToken(raw = '') {
   s = s.replace(/([a-z]-)(\d+)-(\d+)(?=$|-)/g, '$1$2.$3');
   s = s
     .replace(/^(?:claude|anthropic|openai)-(?=.+)/, '')
-    .replace(/^gemini-(?:4-)?(?=(?:carbon|argon|neon|hydrogen|helix)(?:$|-))/, '');
+    .replace(/^gemini-(?:4-)?(?=(?:carbon|argon|neon|hydrogen|helium|helix)(?:$|-))/, '');
   return s;
 }
 
@@ -442,20 +442,31 @@ function extractOrchWorkerVariant(fields = [], combinedText = '') {
       const v = normalizeOrchVariantToken(compactMatch[1]);
       if (v) return v;
     }
-  }
-  if (/\bMODEL_PLACEHOLDER_M669\b|\bgemini-flash-worker-agy\b/i.test(combinedText)) {
-    return 'hydrogen';
+    const orchWorkerMatch = field.match(
+      /\borchestrator-worker-([a-z0-9]+(?:[.-][a-z0-9]+)*)(?=·|\s|$)/i
+    );
+    if (orchWorkerMatch) {
+      const v = normalizeOrchVariantToken(orchWorkerMatch[1]);
+      if (v) return v;
+    }
   }
   const upstreamMatch = combinedText.match(/\b([a-z0-9][a-z0-9.-]*?)-worker-agy\b/i);
   if (upstreamMatch) {
     const rawPrefix = upstreamMatch[1].toLowerCase();
-    if (rawPrefix === 'gemini-flash') return 'hydrogen';
+    if (rawPrefix === 'gemini-flash' || /^gemini-(?:4-)?hydrogen$/i.test(rawPrefix)) {
+      return 'hydrogen';
+    }
+    if (/^gemini-(?:4-)?helium$/i.test(rawPrefix)) return 'helium';
     if (/^gemini-(?:4-)?neon$/i.test(rawPrefix)) return 'neon';
     if (/^gemini-(?:4-)?argon$/i.test(rawPrefix)) return 'argon';
     if (/^gemini-(?:4-)?carbon$/i.test(rawPrefix)) return 'carbon';
     const v = normalizeOrchVariantToken(rawPrefix);
     if (v && v !== 'gemini-pro') return v;
   }
+  if (/\bMODEL_PLACEHOLDER_M669\b|\bgemini-flash-worker-agy\b/i.test(combinedText)) {
+    return 'hydrogen';
+  }
+  if (/\bhelium\b/i.test(combinedText)) return 'helium';
   if (/\bneon\b/i.test(combinedText)) return 'neon';
   if (/\bhydrogen\b/i.test(combinedText)) return 'hydrogen';
   if (/\bargon\b/i.test(combinedText)) return 'argon';
@@ -503,13 +514,13 @@ function extractDynamicOrchVariant(fields = []) {
 }
 
 const GEMINI_SHORT_ALIAS_RE =
-  /^(argon|carbon|neon|hydrogen|helix|flash|pro)-(\d+(?:\.\d+)?)(-[a-z0-9.-]+)?$/i;
+  /^(argon|carbon|neon|hydrogen|helium|helix|flash|pro)-(\d+(?:\.\d+)?)(-[a-z0-9.-]+)?$/i;
 
 const THINKING_EFFORT_HAS_RE =
-  /(?:^|[-_\s(])(xhigh|extra[-_]?high|high|medium|low|xlow|extra[-_]?low|max|thinking)(?:$|[-_\s)])/i;
+  /(?:^|[-_\s(])(xhigh|extra[-_\s]?high|extra[-_\s]?low|extra|high|medium|low|minimal|xlow|max|thinking)(?:$|[-_\s)])/i;
 
 const THINKING_EFFORT_SUFFIX_RE =
-  /(?:^|[-_\s(])(xhigh|extra[-_]?high|high|medium|low|xlow|extra[-_]?low|max|thinking)(?:\s*\))?$/i;
+  /(?:^|[-_\s(])(xhigh|extra[-_\s]?high|extra[-_\s]?low|extra|high|medium|low|minimal|xlow|max|thinking)(?:\s*\))?$/i;
 
 function extractThinkingEffortSuffix(candidates) {
   for (const raw of candidates) {
@@ -517,8 +528,8 @@ function extractThinkingEffortSuffix(candidates) {
     if (!clean) continue;
     const match = clean.match(THINKING_EFFORT_SUFFIX_RE);
     if (!match) continue;
-    const token = match[1].toLowerCase().replace(/_/g, '-');
-    if (token === 'extra-high') return 'xhigh';
+    const token = match[1].toLowerCase().replace(/[\s_]+/g, '-');
+    if (token === 'extra-high' || token === 'extra') return 'xhigh';
     if (token === 'extra-low') return 'xlow';
     return token;
   }
@@ -623,7 +634,7 @@ export function resolveModelDisplayInfo(target, settings = {}, options = {}) {
   const fields = [labelText, shortText, upstreamText, responseText, modelKeyText];
   const combined = `${modelKeyText} ${shortText} ${labelText} ${upstreamText} ${responseText}`;
   const isOrchWorker =
-    /\bMODEL_PLACEHOLDER_M669\b|\b[a-z0-9.-]*worker-agy\b|\bworker-agy-[a-z0-9.-]+\b|\bOrchestrator\s+Worker\b/i.test(
+    /\bMODEL_PLACEHOLDER_M669\b|\b[a-z0-9.-]*worker-agy\b|\bworker-agy-[a-z0-9.-]+\b|\borchestrator-worker-[a-z0-9.-]+\b|\bOrchestrator\s+Worker\b/i.test(
       combined
     );
   const isKnownOrchCarbonPh = /\bMODEL_PLACEHOLDER_M667\b/i.test(combined);
@@ -647,7 +658,37 @@ export function resolveModelDisplayInfo(target, settings = {}, options = {}) {
       const cleanUpstream = stripCompactionMarker(upstreamText || responseText || '').trim();
       if (workerVariant === 'hydrogen') {
         compactId = 'worker-agy-hydrogen';
-        fullId = 'gemini-flash-worker-agy (hydrogen-4)';
+        if (cleanUpstream && !/^MODEL_PLACEHOLDER_/i.test(cleanUpstream)) {
+          if (/\([^)]+\)\s*$/.test(cleanUpstream)) {
+            fullId = cleanUpstream;
+          } else if (/(?:worker-agy)/i.test(cleanUpstream)) {
+            fullId = `${cleanUpstream} (hydrogen-4)`;
+          } else if (/\bhydrogen\b/i.test(cleanUpstream)) {
+            fullId = cleanUpstream;
+          } else {
+            fullId = `${cleanUpstream} (hydrogen-4)`;
+          }
+        } else {
+          fullId = 'gemini-flash-worker-agy (hydrogen-4)';
+        }
+      } else if (workerVariant === 'helium') {
+        compactId = 'worker-agy-helium';
+        const heliumTag = /\b(?:gemini-4-helium|helium-4)\b/i.test(combined)
+          ? 'helium-4'
+          : 'helium';
+        if (cleanUpstream) {
+          if (/\([^)]+\)\s*$/.test(cleanUpstream)) {
+            fullId = cleanUpstream;
+          } else if (/(?:worker-agy)/i.test(cleanUpstream)) {
+            fullId = `${cleanUpstream} (${heliumTag})`;
+          } else if (/\bhelium\b/i.test(cleanUpstream)) {
+            fullId = cleanUpstream;
+          } else {
+            fullId = `${cleanUpstream} (${heliumTag})`;
+          }
+        } else {
+          fullId = `gemini-helium-worker-agy (${heliumTag})`;
+        }
       } else if (workerVariant === 'neon') {
         compactId = 'worker-agy-neon';
         if (cleanUpstream) {

@@ -58,8 +58,11 @@ function inferFamilyFromProviderOrKey(
     combined.includes('ARGON') ||
     combined.includes('NEON') ||
     combined.includes('HYDROGEN') ||
+    combined.includes('HELIUM') ||
     combined.includes('ORCHESTRATOR') ||
     combined.includes('HELIX') ||
+    combined.includes('NANO-BANANA') ||
+    combined.includes('NANO BANANA') ||
     combined.includes('FLASH') ||
     combined.includes('GOOGLE')
   ) {
@@ -68,6 +71,9 @@ function inferFamilyFromProviderOrKey(
   return 'Other';
 }
 
+const EXPLICIT_WORKER_SLUG_RE =
+  /^(?:orchestrator-worker-[a-z0-9.-]+|[a-z0-9][a-z0-9.-]*-worker-agy)$/i;
+
 /**
  * 判断一组模型标识字段是否指向 Gemini 4 Neon 系列模型（含 M535 及 M537 Orchestrator (Neon)）。
  *
@@ -75,9 +81,26 @@ function inferFamilyFromProviderOrKey(
  * @returns {boolean}
  */
 export function isNeonModelIdentifier(...parts) {
-  const text = parts.filter(Boolean).join(' ');
+  const nonEmpty = parts.map((p) => String(p || '').trim()).filter(Boolean);
   if (
-    /\bhydrogen\b|\bgemini-flash-worker-agy\b|MODEL_PLACEHOLDER_M(?:669|52[5678])\b/i.test(text) &&
+    nonEmpty.some(
+      (p) =>
+        EXPLICIT_WORKER_SLUG_RE.test(p) &&
+        !/^(?:gemini-(?:4-)?neon-worker-agy|orchestrator-worker-neon)$/i.test(p)
+    )
+  ) {
+    return false;
+  }
+  const text = nonEmpty.join(' ');
+  if (
+    /\bgemini-(?:flash|(?:4-)?(?:helium|hydrogen))-worker-agy\b|\borchestrator-worker-(?:helium|hydrogen)\b/i.test(
+      text
+    )
+  ) {
+    return false;
+  }
+  if (
+    /\b(?:hydrogen|helium)\b|MODEL_PLACEHOLDER_M(?:669|52[5678])\b/i.test(text) &&
     !/\bneon\b|MODEL_PLACEHOLDER_M53[57]\b/i.test(text)
   ) {
     return false;
@@ -92,9 +115,20 @@ export function isNeonModelIdentifier(...parts) {
  * @returns {boolean}
  */
 export function isArgonModelIdentifier(...parts) {
-  const text = parts.filter(Boolean).join(' ');
+  const nonEmpty = parts.map((p) => String(p || '').trim()).filter(Boolean);
+  if (nonEmpty.some((p) => EXPLICIT_WORKER_SLUG_RE.test(p))) {
+    return false;
+  }
+  const text = nonEmpty.join(' ');
   if (
-    /\bhydrogen\b|\bgemini-flash-worker-agy\b|MODEL_PLACEHOLDER_M(?:669|52[5678])\b/i.test(text) &&
+    /\bgemini-(?:flash|(?:4-)?(?:helium|hydrogen|neon))-worker-agy\b|\borchestrator-worker-(?:helium|hydrogen|neon)\b/i.test(
+      text
+    )
+  ) {
+    return false;
+  }
+  if (
+    /\b(?:hydrogen|helium)\b|MODEL_PLACEHOLDER_M(?:669|52[5678])\b/i.test(text) &&
     !/\bargon\b|MODEL_PLACEHOLDER_M(?:41[789]|681)\b/i.test(text)
   ) {
     return false;
@@ -120,7 +154,7 @@ function normalizeOrchestratorVariantSlug(raw = '') {
   s = s.replace(/([a-z]-)(\d+)-(\d+)(?=$|-)/g, '$1$2.$3');
   s = s
     .replace(/^(?:claude|anthropic|openai)-(?=.+)/, '')
-    .replace(/^gemini-(?:4-)?(?=(?:carbon|argon|neon|hydrogen|helix)(?:$|-))/, '');
+    .replace(/^gemini-(?:4-)?(?=(?:carbon|argon|neon|hydrogen|helium|helix)(?:$|-))/, '');
   return s;
 }
 
@@ -172,12 +206,17 @@ function extractExplicitOrchestratorVariant(...parts) {
  * @returns {boolean}
  */
 export function isCarbonModelIdentifier(...parts) {
-  const text = parts.filter(Boolean).join(' ');
+  const nonEmpty = parts.map((p) => String(p || '').trim()).filter(Boolean);
+  if (nonEmpty.some((p) => EXPLICIT_WORKER_SLUG_RE.test(p))) {
+    return false;
+  }
+  const text = nonEmpty.join(' ');
   if (/\bcarbon\b|gemini-4-carbon|MODEL_PLACEHOLDER_M(?:42[79]|43[78]|667)\b/i.test(text)) {
     return true;
   }
   if (
     /\bhydrogen\b|\bgemini-flash-worker-agy\b|MODEL_PLACEHOLDER_M(?:669|52[5678])\b/i.test(text) ||
+    /\bhelium\b|gemini-(?:4-)?helium/i.test(text) ||
     /\bneon\b|gemini-(?:4-)?neon|MODEL_PLACEHOLDER_M53[57]\b/i.test(text) ||
     /\bargon\b|MODEL_PLACEHOLDER_M(?:41[789]|681)\b/i.test(text) ||
     /\b(?:claude|anthropic|opus|sonnet|haiku|fable|mythos|gpt|openai)\b/i.test(text) ||
@@ -203,16 +242,23 @@ export function getBaseModelLabel(label = '') {
   return (
     String(label || '')
       .replace(/\bFlash-Lite\b/gi, 'Flash Lite')
-      .replace(/\s*\((?:Max|XHigh|High|Medium|Low|Thinking|Extra Low|Tiered|Preview)\)\s*$/i, '')
+      .replace(
+        /\s*\((?:Max|XHigh|Extra\s+High|Extra|High|Medium|Low|Minimal|Thinking|Extra\s+Low|Tiered|Preview)\)\s*$/i,
+        ''
+      )
       .trim() || String(label || 'Unknown Model')
   );
 }
 
 const SLUG_TIER_LABELS = {
+  max: 'Max',
   xhigh: 'XHigh',
+  'extra-high': 'XHigh',
+  extra: 'XHigh',
   high: 'High',
   medium: 'Medium',
   low: 'Low',
+  minimal: 'Minimal',
   'extra-low': 'Extra Low',
   tiered: 'Tiered',
 };
@@ -235,7 +281,7 @@ export function formatGenericModelSlug(slug = '') {
   if (/^gemini-3-flash-(?:[abd]|agent)$/i.test(s)) return 'Gemini 3.5 Flash';
   if (/^gemini-3-flash-c$/i.test(s)) return 'Gemini 3 Flash';
   if (/^gemini-pro-(?:default|agent|b)$/i.test(s)) return 'Gemini 3.1 Pro';
-  const nanoBananaMatch = s.match(/^gemini-nano-banana-(\d+(?:\.\d+)?)(?:-(preview))?$/i);
+  const nanoBananaMatch = s.match(/^(?:gemini-)?nano-banana-(\d+(?:\.\d+)?)(?:-(preview))?$/i);
   if (nanoBananaMatch) {
     const prev = nanoBananaMatch[2] ? ' (Preview)' : '';
     return `Gemini Nano Banana ${nanoBananaMatch[1]}${prev}`;
@@ -251,7 +297,7 @@ export function formatGenericModelSlug(slug = '') {
     return `Gemini ${ver} ${tier}${lite} Image${prev}`;
   }
   const m = s.match(
-    /^gemini-(\d+(?:\.\d+)?)-(pro|flash|argon|carbon|neon|hydrogen|helix)(?:-(lite))?(?:-(xhigh|high|medium|low|extra-low|tiered|preview))?$/i
+    /^gemini-(\d+(?:\.\d+)?)-(pro|flash|argon|carbon|neon|hydrogen|helium|helix)(?:-(lite))?(?:-(max|xhigh|extra-high|extra|high|medium|low|minimal|extra-low|tiered|preview))?$/i
   );
   if (m) {
     const ver = m[1];
@@ -261,11 +307,15 @@ export function formatGenericModelSlug(slug = '') {
     const tierSuffix = SLUG_TIER_LABELS[suffixKey] ? ` (${SLUG_TIER_LABELS[suffixKey]})` : '';
     return `Gemini ${ver} ${tier}${lite}${tierSuffix}`;
   }
-  const codenameMatch = s.match(/^gemini-(hydrogen|helix|neon)$/i);
+  const codenameMatch = s.match(
+    /^gemini-(hydrogen|helium|helix|neon)(?:-(max|xhigh|extra-high|extra|high|medium|low|minimal|extra-low|tiered|preview))?$/i
+  );
   if (codenameMatch) {
     const codename =
       codenameMatch[1].charAt(0).toUpperCase() + codenameMatch[1].slice(1).toLowerCase();
-    return `Gemini ${codename}`;
+    const suffixKey = codenameMatch[2] ? codenameMatch[2].toLowerCase() : '';
+    const tierSuffix = SLUG_TIER_LABELS[suffixKey] ? ` (${SLUG_TIER_LABELS[suffixKey]})` : '';
+    return `Gemini ${codename}${tierSuffix}`;
   }
   const orchVariantMatch = s.match(/^gemini-pro-orchestrator-([a-z0-9]+)$/i);
   if (orchVariantMatch) {
@@ -276,11 +326,24 @@ export function formatGenericModelSlug(slug = '') {
   if (/^(?:claude-opus-5[.-]5-orchestrator|orchestrator-(?:claude-)?opus-5[.-]5)$/i.test(s)) {
     return 'Orchestrator (Opus 5.5)';
   }
-  if (/^gemini-flash-worker-agy$/i.test(s)) {
+  if (/^(?:gemini-(?:flash|(?:4-)?hydrogen)-worker-agy|orchestrator-worker-hydrogen)$/i.test(s)) {
     return 'Orchestrator Worker (Hydrogen)';
   }
-  if (/^gemini-(?:4-)?neon-worker-agy$/i.test(s)) {
+  if (/^(?:gemini-(?:4-)?helium-worker-agy|orchestrator-worker-helium)$/i.test(s)) {
+    return 'Orchestrator Worker (Helium)';
+  }
+  if (/^(?:gemini-(?:4-)?neon-worker-agy|orchestrator-worker-neon)$/i.test(s)) {
     return 'Orchestrator Worker (Neon)';
+  }
+  const genericOrchWorkerMatch = s.match(/^orchestrator-worker-([a-z0-9][a-z0-9.-]*)$/i);
+  if (genericOrchWorkerMatch) {
+    const rawVar = genericOrchWorkerMatch[1];
+    const prettyVar = rawVar
+      .split('-')
+      .filter(Boolean)
+      .map((part) => (/^\d/.test(part) ? part : part.charAt(0).toUpperCase() + part.slice(1).toLowerCase()))
+      .join(' ');
+    return `Orchestrator Worker (${prettyVar || rawVar})`;
   }
   return '';
 }
@@ -334,11 +397,20 @@ export function resolvePricingAt(pricingEntry, atMs) {
         : Infinity;
     if (tMs >= fromMs && tMs < untilMs) {
       const nextImgOut = ph.imageOutput ?? baseEntry.imageOutput;
-      if (
+      const sameRates =
         ph.input === baseEntry.input &&
         ph.cache === baseEntry.cache &&
-        ph.output === baseEntry.output &&
-        nextImgOut === baseEntry.imageOutput
+        ph.output === baseEntry.output;
+      const nextLongContext =
+        ph.longContext !== undefined
+          ? ph.longContext
+          : sameRates
+            ? baseEntry.longContext
+            : undefined;
+      if (
+        sameRates &&
+        nextImgOut === baseEntry.imageOutput &&
+        nextLongContext === baseEntry.longContext
       ) {
         return baseEntry;
       }
@@ -349,6 +421,11 @@ export function resolvePricingAt(pricingEntry, atMs) {
         output: ph.output,
         ...(nextImgOut !== undefined ? { imageOutput: nextImgOut } : {}),
       };
+      if (nextLongContext !== undefined) {
+        resolved.longContext = nextLongContext;
+      } else {
+        delete resolved.longContext;
+      }
       Object.defineProperty(resolved, '_basePricing', {
         value: baseEntry,
         enumerable: false,
@@ -382,35 +459,78 @@ function resolveModelCatalogEntry(
     responseModel && responseModel !== 'unknown' ? String(responseModel).trim() : '';
   const cleanRawFallback =
     rawModelKey && rawModelKey !== 'unknown' ? rawModelKey : cleanResponseModel;
-  const isHydrogenWorkerSlot =
-    rawModelKey === 'MODEL_PLACEHOLDER_M669' ||
-    /^gemini-flash-worker-agy$/i.test(cleanResponseModel);
-  const isNeonWorkerSlot = /^gemini-(?:4-)?neon-worker-agy$/i.test(cleanResponseModel);
+  const isExplicitWorkerResp = Boolean(
+    cleanResponseModel && EXPLICIT_WORKER_SLUG_RE.test(cleanResponseModel)
+  );
+  const isExplicitWorkerKey = Boolean(rawModelKey && EXPLICIT_WORKER_SLUG_RE.test(rawModelKey));
+  const isExplicitWorkerMerged = Boolean(
+    mergedModelId && EXPLICIT_WORKER_SLUG_RE.test(mergedModelId)
+  );
+  const explicitWorkerSlug = isExplicitWorkerResp
+    ? cleanResponseModel
+    : isExplicitWorkerKey
+      ? rawModelKey
+      : isExplicitWorkerMerged
+        ? mergedModelId
+        : '';
+  const mergedMatchesWorkerResp = Boolean(
+    isExplicitWorkerResp &&
+      mergedModelId &&
+      mergedModelId.toLowerCase() === cleanResponseModel.toLowerCase()
+  );
+  const effectiveMergedModelId =
+    isExplicitWorkerResp && !mergedMatchesWorkerResp ? '' : mergedModelId;
+  const effectiveMergedLabel =
+    isExplicitWorkerResp && !mergedMatchesWorkerResp ? '' : mergedLabel;
+
+  const isHydrogenWorkerSlot = explicitWorkerSlug
+    ? /^(?:gemini-(?:flash|(?:4-)?hydrogen)-worker-agy|orchestrator-worker-hydrogen)$/i.test(
+        explicitWorkerSlug
+      )
+    : rawModelKey === 'MODEL_PLACEHOLDER_M669';
+  const isHeliumWorkerSlot =
+    /^(?:gemini-(?:4-)?helium-worker-agy|orchestrator-worker-helium)$/i.test(explicitWorkerSlug);
+  const isNeonWorkerSlot =
+    /^(?:gemini-(?:4-)?neon-worker-agy|orchestrator-worker-neon)$/i.test(explicitWorkerSlug);
+  const isExplicitWorkerSlot =
+    Boolean(explicitWorkerSlug) || isHydrogenWorkerSlot || isHeliumWorkerSlot || isNeonWorkerSlot;
   const isVagueGenericDisplay = Boolean(
     modelDisplayName &&
       (/^gemini\s+(?:flash|pro)(?:\s+worker)?$/i.test(modelDisplayName.trim()) ||
         (isHydrogenWorkerSlot && /^gemini\s+4\s+hydrogen$/i.test(modelDisplayName.trim())) ||
+        (isHeliumWorkerSlot && /^gemini\s+(?:4\s+)?helium$/i.test(modelDisplayName.trim())) ||
         (isNeonWorkerSlot && /^gemini\s+(?:4\s+)?neon$/i.test(modelDisplayName.trim())))
   );
   const isNamedWorkerDisplay = Boolean(
     modelDisplayName && /\bOrchestrator\s+Worker\s*\([^)]+\)/i.test(modelDisplayName)
   );
-  const effectiveDisplayName =
-    modelDisplayName &&
-    ((mergedLabel &&
-      ((/\borchestrator\b/i.test(modelDisplayName) && !isNamedWorkerDisplay) ||
-        isVagueGenericDisplay) &&
-      !/\borchestrator\b/i.test(mergedLabel)) ||
-      (isVagueGenericDisplay && (isHydrogenWorkerSlot || isNeonWorkerSlot)))
+  const isLeakedPlannerOrchDisplay = Boolean(
+    modelDisplayName && /\borchestrator\b/i.test(modelDisplayName) && !isNamedWorkerDisplay
+  );
+  const formattedExplicitWorkerDisplay = explicitWorkerSlug
+    ? formatGenericModelSlug(explicitWorkerSlug)
+    : '';
+  const effectiveDisplayName = explicitWorkerSlug
+    ? formattedExplicitWorkerDisplay
+      ? ''
+      : isNamedWorkerDisplay
+        ? modelDisplayName
+        : ''
+    : modelDisplayName &&
+        ((effectiveMergedLabel &&
+          (isLeakedPlannerOrchDisplay || isVagueGenericDisplay) &&
+          !/\borchestrator\b/i.test(effectiveMergedLabel)) ||
+          (isExplicitWorkerSlot && (isLeakedPlannerOrchDisplay || isVagueGenericDisplay)))
       ? ''
       : modelDisplayName;
-  const derivedDisplay =
-    effectiveDisplayName ||
-    mergedLabel ||
-    formatGenericModelSlug(rawModelKey) ||
-    formatGenericModelSlug(cleanResponseModel) ||
-    cleanRawFallback ||
-    '模型未知';
+  const derivedDisplay = explicitWorkerSlug
+    ? formattedExplicitWorkerDisplay || effectiveDisplayName || explicitWorkerSlug
+    : effectiveDisplayName ||
+      effectiveMergedLabel ||
+      formatGenericModelSlug(rawModelKey) ||
+      formatGenericModelSlug(cleanResponseModel) ||
+      cleanRawFallback ||
+      '模型未知';
 
   // 先生成保留档位后缀的精确 Slug（如 "Gemini 3.8 Flash (Low)" -> "gemini-3.8-flash-low"），防止被基础族名定价覆盖
   const tieredSlug = derivedDisplay
@@ -420,6 +540,8 @@ function resolveModelCatalogEntry(
     .replace(/[^a-z0-9.]+/g, '-')
     .replace(/^-+|-+$/g, '');
   const tieredDashedSlug = tieredSlug.replace(/\./g, '-');
+  const tieredAliasSlug = tieredSlug.replace(/-(?:extra-high|extra)$/, '-xhigh');
+  const tieredAliasDashedSlug = tieredAliasSlug.replace(/\./g, '-');
 
   const baseLabel = getBaseModelLabel(derivedDisplay);
   const canonicalSlug = baseLabel.toLowerCase().replace(/\s+/g, '-');
@@ -431,21 +553,24 @@ function resolveModelCatalogEntry(
     .replace(/[^a-z0-9.]+/g, '-')
     .replace(/^-+|-+$/g, '');
   const baseTierlessDashedSlug = baseTierlessSlug.replace(/\./g, '-');
-  const modelId =
-    mergedModelId ||
-    (rawModelKey && rawModelKey !== 'unknown' ? rawModelKey : cleanResponseModel) ||
-    'unknown';
+  const modelId = explicitWorkerSlug
+    ? explicitWorkerSlug
+    : effectiveMergedModelId ||
+      (rawModelKey && rawModelKey !== 'unknown' ? rawModelKey : cleanResponseModel) ||
+      'unknown';
 
   const isExplicitOrchestratorDisplay = /\borchestrator\b/i.test(derivedDisplay);
   const orchEffortStrippedSlug = isExplicitOrchestratorDisplay
     ? tieredDashedSlug.replace(
-        /-(?:max|xhigh|high|medium|low|thinking|extra-low|tiered|preview)$/,
+        /-(?:max|xhigh|extra-high|extra|high|medium|low|minimal|thinking|extra-low|tiered|preview)$/,
         ''
       )
     : '';
   const displayOrchestratorPricing = isExplicitOrchestratorDisplay
     ? MODEL_PRICING[tieredSlug] ||
       MODEL_PRICING[tieredDashedSlug] ||
+      MODEL_PRICING[tieredAliasSlug] ||
+      MODEL_PRICING[tieredAliasDashedSlug] ||
       MODEL_PRICING[baseTierlessSlug] ||
       MODEL_PRICING[baseTierlessDashedSlug] ||
       (orchEffortStrippedSlug ? MODEL_PRICING[orchEffortStrippedSlug] : null) ||
@@ -453,27 +578,30 @@ function resolveModelCatalogEntry(
     : null;
 
   const isOpaqueOrchestratorResp = Boolean(
-    cleanResponseModel && /\borchestrator\b/i.test(cleanResponseModel)
+    cleanResponseModel && /\borchestrator\b/i.test(cleanResponseModel) && !isExplicitWorkerResp
   );
   const isBareOpaqueOrchestratorResp = /^gemini-pro-orchestrator$/i.test(cleanResponseModel);
   const allowOpaqueOrchestratorFallback =
     isOpaqueOrchestratorResp &&
     (!isBareOpaqueOrchestratorResp ||
       isCarbonModelIdentifier(rawModelKey, modelId, derivedDisplay, cleanResponseModel));
-  const explicitPricing =
-    MODEL_PRICING[modelId] ||
-    MODEL_PRICING[rawModelKey] ||
-    displayOrchestratorPricing ||
-    (cleanResponseModel && !isOpaqueOrchestratorResp
-      ? MODEL_PRICING[cleanResponseModel]
-      : null) ||
-    MODEL_PRICING[tieredSlug] ||
-    MODEL_PRICING[tieredDashedSlug] ||
-    MODEL_PRICING[canonicalSlug] ||
-    MODEL_PRICING[dashedSlug] ||
-    MODEL_PRICING[baseTierlessSlug] ||
-    MODEL_PRICING[baseTierlessDashedSlug] ||
-    (allowOpaqueOrchestratorFallback ? MODEL_PRICING[cleanResponseModel] : null);
+  const explicitPricing = explicitWorkerSlug
+    ? MODEL_PRICING[explicitWorkerSlug] || MODEL_PRICING[explicitWorkerSlug.toLowerCase()] || null
+    : MODEL_PRICING[modelId] ||
+      MODEL_PRICING[rawModelKey] ||
+      displayOrchestratorPricing ||
+      (cleanResponseModel && !isOpaqueOrchestratorResp
+        ? MODEL_PRICING[cleanResponseModel]
+        : null) ||
+      MODEL_PRICING[tieredSlug] ||
+      MODEL_PRICING[tieredDashedSlug] ||
+      MODEL_PRICING[tieredAliasSlug] ||
+      MODEL_PRICING[tieredAliasDashedSlug] ||
+      MODEL_PRICING[canonicalSlug] ||
+      MODEL_PRICING[dashedSlug] ||
+      MODEL_PRICING[baseTierlessSlug] ||
+      MODEL_PRICING[baseTierlessDashedSlug] ||
+      (allowOpaqueOrchestratorFallback ? MODEL_PRICING[cleanResponseModel] : null);
 
   if (explicitPricing) {
     return {
@@ -492,7 +620,7 @@ function resolveModelCatalogEntry(
   }
 
   const inferredFamily = inferFamilyFromProviderOrKey(
-    rawModelKey,
+    explicitWorkerSlug || rawModelKey,
     modelId,
     apiProvider,
     derivedDisplay
@@ -650,6 +778,21 @@ export function formatUpstreamModelId(rawUpstream = '', mInfo = null) {
   if (!s || !/(?:orchestrator|-worker-agy\b)/i.test(s) || /\([^)]+\)\s*$/.test(s)) {
     return s;
   }
+  if (/^orchestrator-worker-[a-z0-9.-]+$/i.test(s)) {
+    return s;
+  }
+  if (/^gemini-(?:4-)?helium-worker-agy$/i.test(s)) {
+    return `${s} (${/^gemini-4-helium/i.test(s) ? 'helium-4' : 'helium'})`;
+  }
+  if (/^gemini-(?:4-)?neon-worker-agy$/i.test(s)) {
+    return `${s} (neon-4)`;
+  }
+  if (/^gemini-(?:flash|(?:4-)?hydrogen)-worker-agy$/i.test(s)) {
+    return `${s} (hydrogen-4)`;
+  }
+  if (EXPLICIT_WORKER_SLUG_RE.test(s)) {
+    return s;
+  }
   const metaText = `${mInfo?.rawModel || ''} ${mInfo?.modelId || ''} ${mInfo?.shortName || ''} ${mInfo?.label || ''} ${s}`;
   if (
     /\bhydrogen\b|\bgemini-flash-worker-agy\b|MODEL_PLACEHOLDER_M(?:669|52[5678])\b/i.test(
@@ -657,6 +800,10 @@ export function formatUpstreamModelId(rawUpstream = '', mInfo = null) {
     )
   ) {
     return `${s} (hydrogen-4)`;
+  }
+  if (/-worker-agy\b/i.test(s) && /\bhelium\b|gemini-(?:4-)?helium/i.test(metaText)) {
+    const tag = /\b(?:gemini-4-helium|helium-4)\b/i.test(metaText) ? 'helium-4' : 'helium';
+    return `${s} (${tag})`;
   }
   if (isNeonModelIdentifier(mInfo?.rawModel, mInfo?.modelId, mInfo?.label, s)) {
     return `${s} (neon-4)`;
@@ -694,13 +841,47 @@ export function resolveEffectiveOutputRate(pricing, step) {
   return pricing.output;
 }
 
-export function computeStepCost(step, pricing) {
-  if (!pricing) return null;
+export function resolveStepPricing(step, pricing) {
+  if (!pricing || typeof pricing !== 'object') return null;
+  const basePricing = pricing._basePricing || pricing;
+  const preLcPricing = pricing._phasedPricing || pricing;
   const stepMs = extractStepTimestampMs(step);
-  const effectivePricing =
-    stepMs > 0 && Array.isArray(pricing.phases) && pricing.phases.length > 0
-      ? resolvePricingAt(pricing, stepMs)
-      : pricing;
+  const phasedPricing =
+    stepMs > 0 && Array.isArray(basePricing.phases) && basePricing.phases.length > 0
+      ? resolvePricingAt(basePricing, stepMs)
+      : preLcPricing;
+  const lc = phasedPricing?.longContext;
+  if (lc && typeof lc === 'object' && Number.isFinite(lc.threshold) && lc.threshold > 0) {
+    const safeTok = (v) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    };
+    const promptTokens = safeTok(step?.inputTokens) + safeTok(step?.cacheReadTokens);
+    if (promptTokens > lc.threshold) {
+      const resolved = {
+        ...phasedPricing,
+        input: lc.input,
+        cache: lc.cache,
+        output: lc.output,
+        ...(lc.imageOutput !== undefined ? { imageOutput: lc.imageOutput } : {}),
+      };
+      Object.defineProperty(resolved, '_basePricing', {
+        value: basePricing,
+        enumerable: false,
+      });
+      Object.defineProperty(resolved, '_phasedPricing', {
+        value: phasedPricing,
+        enumerable: false,
+      });
+      return resolved;
+    }
+  }
+  return phasedPricing;
+}
+
+export function computeStepCost(step, pricing) {
+  const effectivePricing = resolveStepPricing(step, pricing);
+  if (!effectivePricing) return null;
   const safeTok = (v) => {
     const n = Number(v);
     return Number.isFinite(n) && n > 0 ? n : 0;

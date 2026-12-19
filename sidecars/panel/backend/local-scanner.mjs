@@ -2826,7 +2826,7 @@ export async function enumerateAndSyncConversations({
               wakeupTurnTelemetry: true,
               contextGroupsTelemetry: 3,
               anomalyTelemetry: 1,
-              imageGenTelemetry: 1,
+              imageGenTelemetry: 2,
               steps: contextPreserved.steps,
               ...(contextPreserved.lastKnownStaticContext
                 ? { lastKnownStaticContext: contextPreserved.lastKnownStaticContext }
@@ -2862,7 +2862,7 @@ export async function enumerateAndSyncConversations({
               !prev.turnRailTelemetry ||
               Number(prev.contextGroupsTelemetry || 0) < 3 ||
               !prev.anomalyTelemetry ||
-              !prev.imageGenTelemetry ||
+              Number(prev.imageGenTelemetry || 0) < 2 ||
               !Array.isArray(prev.subagentRefs) ||
               Boolean(prev.parkedOnSwarmWait) !== Boolean(cacheEntry.parkedOnSwarmWait) ||
               (prev.rootConversationId || '') !== (cacheEntry.rootConversationId || '') ||
@@ -2948,6 +2948,7 @@ export async function enumerateAndSyncConversations({
                   wakeupTurnTelemetry: true,
                   contextGroupsTelemetry: 3,
                   anomalyTelemetry: 1,
+                  imageGenTelemetry: 2,
                   steps: offlinePreserved.steps,
                   ...(offlinePreserved.lastKnownStaticContext
                     ? { lastKnownStaticContext: offlinePreserved.lastKnownStaticContext }
@@ -2968,6 +2969,7 @@ export async function enumerateAndSyncConversations({
                   prev.title !== offlineEntry.title ||
                   Boolean(prev.wasRunning) !== isRunning ||
                   Boolean(prev.offlineSqliteTelemetry) !== Boolean(offlineEntry.offlineSqliteTelemetry) ||
+                  Number(prev.imageGenTelemetry || 0) < 2 ||
                   !sameSubagentRefs(prev.subagentRefs || [], offlineEntry.subagentRefs || []) ||
                   !isDeepStrictEqual(prev.steps, offlineEntry.steps);
                 if (!changed) offlineEntry.steps = prev.steps;
@@ -3207,7 +3209,9 @@ export async function enumerateAndSyncConversations({
       )
         .trim()
         .toLowerCase() === 'image-generator';
-    if (!cached.imageGenTelemetry && isImgGenAgent) {
+    const hasImgGenSteps =
+      Array.isArray(cached.steps) && cached.steps.some((st) => Boolean(st?.isImageGenStep));
+    if (Number(cached.imageGenTelemetry || 0) < 2 && (isImgGenAgent || hasImgGenSteps)) {
       return true;
     }
     if (
@@ -3505,6 +3509,9 @@ export async function enumerateAndSyncConversations({
             )
               .trim()
               .toLowerCase() === 'image-generator';
+          const hasSubImgGenSteps =
+            Array.isArray(existingSubCache?.steps) &&
+            existingSubCache.steps.some((st) => Boolean(st?.isImageGenStep));
           const hasValidSubCache =
             existingSubCache &&
             !canUpgradeOfflineSub &&
@@ -3514,7 +3521,7 @@ export async function enumerateAndSyncConversations({
                 : `${CACHE_SCHEMA_VERSION}:`
             ) &&
             !hasMissingStepFields(existingSubCache) &&
-            (!isImgGenSub || Boolean(existingSubCache.imageGenTelemetry)) &&
+            (!(isImgGenSub || hasSubImgGenSteps) || Number(existingSubCache.imageGenTelemetry || 0) >= 2) &&
             (!isSelectedSubFamily ||
               (!hasOutdatedMeasurement(existingSubCache) &&
                 Boolean(existingSubCache.turnRailTelemetry) &&
