@@ -2,6 +2,26 @@
 
 All notable changes to **AGY Monitor** are documented in this file.
 
+## [1.3.7] - 2026-12
+
+### 更新内容
+
+- 新增 **Gemini Helium** 全思考档位（含 `Extra` / `xhigh` 与 `Minimal`）及 Orchestrator Worker 别名（`orchestrator-worker-helium`、`gemini-(4-)?helium-worker-agy`）定价与识别（输入 `$1.50` / 缓存 `$0.075` / 输出 `$7.50`），同步补齐 Hydrogen Worker 别名（`orchestrator-worker-hydrogen`、`gemini-(4-)?hydrogen-worker-agy`）在完整模式下的真实上游 ID 展示。
+- 新增 **Gemini Nano Banana 3**（及 `nano-banana-2.1`）定价与计费支持，覆盖 8K 输出档位（`11,340` tokens / `$0.3402`）与直接超分（`task: "upscale"`，输入每图 `1,120` tokens、输出按实际解码档位且受请求档位封顶），并升级图片计费缓存版本（`imageGenTelemetry: 2`）以自动重算受影响的历史会话。
+- 新增 **GPT-6.3 Astra**、**GPT-6.3 Astra Healthcare**、**GPT-6.1 Terra Healthcare** 与 **GPT-6 Luna Healthcare** 定价；核对 Anthropic Claude 官方目录确认主力模型基础费率无变动。
+- 全面支持官方长上下文阶梯费率（`longContext`）：覆盖 OpenAI GPT `>272K`（含 `gpt-5.6` 促销阶段与 `gpt-5.6-cyber`）、Google Gemini 3.1 Pro `>200K` 与 Anthropic Claude Haiku 5.5 `>100K`，并确保旧版剥离过 `longContext` 的云端缓存在升级合并时不会覆盖随包长上下文费率。
+- 隔离显式 Orchestrator Worker（`orchestrator-worker-*`、`*-worker-agy`）的身份、定价与上游回退映射，避免冲突占位符或动态目录借用编排器/其他模型单价或互相污染上游展示；统一后端、CLI `statusLine` 与前端的 `Extra` / `Minimal` 档位归一化。
+
+### What's Changed
+
+- Add pricing and model recognition for **Gemini Helium** across all thinking tiers (including `Extra` / `xhigh` and `Minimal`) and Orchestrator Worker aliases (`orchestrator-worker-helium`, `gemini-(4-)?helium-worker-agy`) at `$1.50` input / `$0.075` cache / `$7.50` output, and preserve true upstream IDs for Hydrogen Worker aliases (`orchestrator-worker-hydrogen`, `gemini-(4-)?hydrogen-worker-agy`) in full display mode.
+- Add **Gemini Nano Banana 3** (and `nano-banana-2.1`) pricing and usage estimation, including the 8K output tier (`11,340` tokens / `$0.3402`), direct upsampling (`task: "upscale"` at `1,120` input tokens/image with actual-resolution output billing capped at the requested tier), and an `imageGenTelemetry: 2` cache bump to automatically recompute legacy cached sessions.
+- Add **GPT-6.3 Astra**, **GPT-6.3 Astra Healthcare**, **GPT-6.1 Terra Healthcare**, and **GPT-6 Luna Healthcare** pricing, and verify no base rate changes or new flagship releases in Anthropic Claude's active catalog.
+- Support official long-context tiered pricing (`longContext`) across OpenAI GPT (`>272K`, including `gpt-5.6` promotional phases and `gpt-5.6-cyber`), Google Gemini 3.1 Pro (`>200K`), and Anthropic Claude Haiku 5.5 (`>100K`), preserving bundled `longContext` rates when merging legacy cloud caches stripped by older plugin versions.
+- Isolate explicit Orchestrator Worker (`orchestrator-worker-*`, `*-worker-agy`) identity, pricing, and upstream fallback mappings so workers never inherit conflicting planner/model rates or pollute subsequent non-worker steps, and unify `Extra` / `Minimal` effort normalization across backend, CLI `statusLine`, and frontend formatters.
+
+[Full Changelog](https://github.com/infinitex233/AGY-Monitor/compare/v1.3.6...v1.3.7)
+
 ## [1.3.6] - 2026-12
 
 ### 更新内容
