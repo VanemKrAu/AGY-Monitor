@@ -2784,6 +2784,61 @@ test('CLI statusLine v1.5.4 upgrades: /statusline inline flags, preserved manage
   });
   assert.equal(resumedFromLocalDb.hasWaiting, false);
 
+  // 5d. Official CLI stdin tool_confirmation_pending + subagents status/state filtering
+  const pendingConfirmCtx = buildMergedCliCapsuleContext({
+    stdinData: {
+      agent_state: 'working',
+      tool_confirmation_pending: true,
+      subagents: [
+        { name: 'researcher', status: 'running' },
+        { name: 'verifier', status: 'waiting' },
+        { name: 'finished', status: 'completed' },
+        { name: 'aborted', status: 'canceling' },
+        { name: 'failed-sub', status: 'failed' },
+      ],
+    },
+    localMetrics: { found: false, runningRootCount: 0, runningSubCount: 0 },
+    snapshot: null,
+  });
+  assert.equal(pendingConfirmCtx.hasWaiting, true);
+  assert.equal(pendingConfirmCtx.runningCount, 1);
+  assert.equal(pendingConfirmCtx.runningSubCount, 2);
+
+  const idleWithActiveStdinSubs = buildMergedCliCapsuleContext({
+    stdinData: {
+      agent_state: 'idle',
+      subagents: [
+        { state: 'WORKING' },
+        { state: 'CANCELING' },
+        { state: 'IDLE' },
+        { state: 'KILLED' },
+        { state: 'DONE' },
+        { status: false },
+        { status: 0 },
+        { status: '' },
+        { state: 0 },
+        [],
+        {},
+      ],
+    },
+    localMetrics: { found: false, runningRootCount: 0, runningSubCount: 0 },
+    snapshot: null,
+  });
+  assert.equal(idleWithActiveStdinSubs.hasWaiting, false);
+  assert.equal(idleWithActiveStdinSubs.runningSubCount, 1);
+  assert.equal(idleWithActiveStdinSubs.runningCount, 1);
+
+  const malformedOnlyStdinSubs = buildMergedCliCapsuleContext({
+    stdinData: {
+      agent_state: 'idle',
+      subagents: [{ status: false }, { status: 0 }, { state: '' }, [], {}],
+    },
+    localMetrics: { found: false, runningRootCount: 0, runningSubCount: 0 },
+    snapshot: null,
+  });
+  assert.equal(malformedOnlyStdinSubs.runningSubCount, 0);
+  assert.equal(malformedOnlyStdinSubs.runningCount, 0);
+
   // 6. Anomaly badge (toggleable via showAnomaly) + pill SGR & zero OSC
   const withAnom = h.formatCliStatusLineCapsule(
     {
