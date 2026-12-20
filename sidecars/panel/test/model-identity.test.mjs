@@ -1794,3 +1794,1034 @@ test('latest December 2026 catalog models resolve official pricing, phases, effo
   assert.equal(h.inferFamilyFromProviderOrKey('mythos-5-2'), 'Claude');
   assert.equal(h.isCarbonModelIdentifier('orchestrator-mythos-5-2', '', 'Orchestrator (Mythos 5.2)', 'gemini-pro-orchestrator'), false);
 });
+
+test('Gemini Helium, Nano Banana 3 (with 8K tier), and GPT-6.3 Astra / Healthcare models resolve official pricing and display rules', async () => {
+  const dec19Ms = Date.parse('2026-12-19T10:15:00Z');
+  const h = backendHarness({ clock: () => dec19Ms });
+
+  // 1) Gemini Helium standalone, effort tiers, and Gemini 4 aliases ($1.50 / $0.075 / $7.50)
+  const heliumCases = [
+    ['gemini-helium', 'Gemini Helium', 'helium', 'helium'],
+    ['gemini-helium-max', 'Gemini Helium (Max)', 'helium-max', 'helium-max'],
+    ['gemini-helium-xhigh', 'Gemini Helium (XHigh)', 'helium-xhigh', 'helium-xhigh'],
+    ['gemini-helium-high', 'Gemini Helium (High)', 'helium-high', 'helium-high'],
+    ['gemini-helium-medium', 'Gemini Helium (Medium)', 'helium', 'helium'],
+    ['gemini-helium-low', 'Gemini Helium (Low)', 'helium-low', 'helium-low'],
+    ['gemini-helium-tiered', 'Gemini Helium (Tiered)', 'helium', 'helium'],
+    ['gemini-helium-preview', 'Gemini Helium', 'helium', 'helium'],
+    ['gemini-4-helium', 'Gemini 4 Helium', 'helium-4', '4-helium'],
+    ['gemini-4-helium-max', 'Gemini 4 Helium (Max)', 'helium-4-max', '4-helium-max'],
+    ['gemini-4-helium-xhigh', 'Gemini 4 Helium (XHigh)', 'helium-4-xhigh', '4-helium-xhigh'],
+    ['gemini-4-helium-high', 'Gemini 4 Helium (High)', 'helium-4-high', '4-helium-high'],
+    ['gemini-4-helium-medium', 'Gemini 4 Helium (Medium)', 'helium-4', '4-helium'],
+    ['gemini-4-helium-low', 'Gemini 4 Helium (Low)', 'helium-4-low', '4-helium-low'],
+  ];
+  for (const [id, label, shortName, formattedShort] of heliumCases) {
+    const info = h.resolveModelInfo(id, new Map(), '', '', '', dec19Ms);
+    assert.equal(info.family, 'Gemini', `${id} family`);
+    assert.equal(info.label, label, `${id} label`);
+    assert.equal(info.shortName, shortName, `${id} shortName`);
+    assert.equal(info.pricing?.input, 1.5, `${id} input`);
+    assert.equal(info.pricing?.cache, 0.075, `${id} cache`);
+    assert.equal(info.pricing?.output, 7.5, `${id} output`);
+    assert.equal(
+      resolveModelDisplayInfo({ modelKey: id, modelShort: info.shortName, modelLabel: info.label, modelUpstream: id }, { modelDisplayMode: 'short' }).text,
+      formattedShort,
+      `${id} formatted short`
+    );
+  }
+
+  // Helium family inference & non-Carbon/Neon/Argon guards
+  assert.equal(h.inferFamilyFromProviderOrKey('helium-preview'), 'Gemini');
+  assert.equal(h.inferFamilyFromProviderOrKey('nano-banana-4'), 'Gemini');
+  assert.equal(h.isCarbonModelIdentifier('gemini-helium', '', 'Gemini Helium', 'gemini-pro-orchestrator'), false);
+  assert.equal(h.isNeonModelIdentifier('gemini-helium-worker-agy', '', 'Orchestrator Worker (Helium)'), false);
+  assert.equal(h.isArgonModelIdentifier('gemini-4-helium-worker-agy', '', 'Orchestrator Worker (Helium)'), false);
+
+  // 2) Gemini Helium as Orchestrator Worker (end-to-end telemetry extraction + pricing + display)
+  const HELIUM_WORKER_PH = 'MODEL_PLACEHOLDER_M951';
+  const HELIUM4_WORKER_PH = 'MODEL_PLACEHOLDER_M952';
+  const hWorker = backendHarness({
+    clock: () => dec19Ms,
+    summaries: { heliumOrch: { stepCount: 2 } },
+    trajectories: {
+      heliumOrch: {
+        trajectory: {
+          steps: [step(1, HELIUM_WORKER_PH), step(2, HELIUM4_WORKER_PH)],
+          generatorMetadata: [
+            {
+              stepIndices: [1],
+              chatModel: {
+                model: HELIUM_WORKER_PH,
+                responseModel: 'gemini-helium-worker-agy',
+                modelDisplayName: 'Gemini Flash',
+              },
+              plannerConfig: {
+                planModel: ORCH_NEON,
+                modelName: 'gemini-pro-orchestrator-neon',
+                planExecuteConfig: { executionModel: HELIUM_WORKER_PH },
+              },
+            },
+            {
+              stepIndices: [2],
+              chatModel: {
+                model: HELIUM4_WORKER_PH,
+                responseModel: 'gemini-4-helium-worker-agy',
+                modelDisplayName: 'Gemini 4 Helium',
+              },
+              plannerConfig: {
+                planModel: ORCH_NEON,
+                modelName: 'gemini-pro-orchestrator-neon',
+                planExecuteConfig: { executionModel: HELIUM4_WORKER_PH },
+              },
+            },
+          ],
+        },
+      },
+    },
+  });
+  const pWorker = await hWorker.buildTelemetryPayloadInternal('heliumOrch');
+  const w1 = pWorker.activeConversation.recentSteps.find((s) => s.stepIndex === 1);
+  const w2 = pWorker.activeConversation.recentSteps.find((s) => s.stepIndex === 2);
+  assert.equal(w1.modelLabel, 'Orchestrator Worker (Helium)');
+  assert.equal(w1.modelShort, 'helium');
+  assert.equal(w1.modelUpstream, 'gemini-helium-worker-agy (helium)');
+  assert.equal(w1.family, 'Gemini');
+  assert.equal(w1.costUsd, 0.0097);
+  assert.equal(resolveModelDisplayInfo(w1, { orchestratorIdMode: 'compact' }).text, 'worker-agy-helium');
+  assert.equal(resolveModelDisplayInfo(w1, { orchestratorIdMode: 'full' }).text, 'gemini-helium-worker-agy (helium)');
+  assert.equal(w2.modelLabel, 'Orchestrator Worker (Helium)');
+  assert.equal(w2.modelShort, 'helium');
+  assert.equal(w2.modelUpstream, 'gemini-4-helium-worker-agy (helium-4)');
+  assert.equal(w2.costUsd, 0.0097);
+  assert.equal(resolveModelDisplayInfo(w2, { orchestratorIdMode: 'compact' }).text, 'worker-agy-helium');
+  assert.equal(resolveModelDisplayInfo(w2, { orchestratorIdMode: 'full' }).text, 'gemini-4-helium-worker-agy (helium-4)');
+
+  // 3) Gemini Nano Banana 3 (1K=1120, 2K=1680, 4K=3780, 8K=11340 @ $30/M image output; cache === input)
+  for (const nbId of ['gemini-nano-banana-3', 'nano-banana-3']) {
+    const nb3 = h.resolveModelInfo(nbId);
+    assert.equal(nb3.family, 'Gemini', `${nbId} family`);
+    assert.equal(nb3.label, 'Gemini Nano Banana 3', `${nbId} label`);
+    assert.equal(nb3.shortName, 'nano-banana-3', `${nbId} shortName`);
+    assert.equal(nb3.pricing?.input, 1.5, `${nbId} input`);
+    assert.equal(nb3.pricing?.cache, 1.5, `${nbId} cache equals input (no context caching)`);
+    assert.equal(nb3.pricing?.output, 7.5, `${nbId} output`);
+    assert.equal(nb3.pricing?.imageOutput, 30, `${nbId} imageOutput`);
+  }
+  const nb21Alias = h.resolveModelInfo('nano-banana-2.1');
+  assert.equal(nb21Alias.label, 'Gemini Nano Banana 2.1');
+  assert.equal(nb21Alias.pricing?.cache, 1.5);
+  assert.equal(nb21Alias.pricing?.imageOutput, 30);
+
+  const nb3Pricing = h.resolveModelInfo('gemini-nano-banana-3').pricing;
+  const nb3_1k = estimateImageGenStepUsage({
+    generateImage: { modelName: 'gemini-nano-banana-3', prompt: 'logo', imageDimensions: { width: 1024, height: 1024 } },
+  });
+  const nb3_2k = estimateImageGenStepUsage({
+    generateImage: { modelName: 'gemini-nano-banana-3', prompt: 'logo', imageDimensions: { width: 2048, height: 2048 } },
+  });
+  const nb3_4k = estimateImageGenStepUsage({
+    generateImage: { modelName: 'gemini-nano-banana-3', prompt: 'logo', imageDimensions: { width: 4096, height: 4096 } },
+  });
+  const nb3_8k_dims = estimateImageGenStepUsage({
+    generateImage: { modelName: 'gemini-nano-banana-3', prompt: 'poster', imageDimensions: { width: 8192, height: 8192 } },
+  });
+  const nb3_8k_16x9 = estimateImageGenStepUsage({
+    generateImage: { modelName: 'nano-banana-3', prompt: 'cinema', imageDimensions: { width: 10880, height: 6120 } },
+  });
+  const nb3_8k_explicit = estimateImageGenStepUsage({
+    generateImage: { modelName: 'gemini-nano-banana-3', prompt: 'upscale', imageSize: '8K' },
+  });
+  assert.deepEqual([nb3_1k.resolutionTier, nb3_1k.outputTokens], ['1K', 1120]);
+  assert.deepEqual([nb3_2k.resolutionTier, nb3_2k.outputTokens], ['2K', 1680]);
+  assert.deepEqual([nb3_4k.resolutionTier, nb3_4k.outputTokens], ['4K', 3780]);
+  assert.deepEqual([nb3_8k_dims.resolutionTier, nb3_8k_dims.outputTokens], ['8K', 11340]);
+  assert.deepEqual([nb3_8k_16x9.resolutionTier, nb3_8k_16x9.outputTokens], ['8K', 11340]);
+  assert.deepEqual([nb3_8k_explicit.resolutionTier, nb3_8k_explicit.outputTokens], ['8K', 11340]);
+  assert.ok(
+    Math.abs(
+      h.computeStepCost({ isImageGenStep: true, inputTokens: 0, cacheReadTokens: 0, outputTokens: 11340 }, nb3Pricing) -
+        0.3402
+    ) < 1e-9
+  );
+  // 4K-max image models clamp 8K resolution tier to their max 4K output tokens rather than falling back to 1K
+  assert.equal(
+    estimateImageGenStepUsage({ generateImage: { modelName: 'gemini-nano-banana-2.1', imageSize: '8K' } }).outputTokens,
+    3780
+  );
+  assert.equal(
+    estimateImageGenStepUsage({ generateImage: { modelName: 'gemini-3-pro-image', imageSize: '8K' } }).outputTokens,
+    2000
+  );
+  assert.equal(
+    estimateImageGenStepUsage({ generateImage: { modelName: 'gemini-3.1-flash-image', imageSize: '8K' } }).outputTokens,
+    2520
+  );
+
+  // 4) OpenAI GPT-6.3 Astra & Healthcare configurations
+  const openaiCases = [
+    ['gpt-6.3-astra', 'GPT', 'gpt-6.3-astra', 8.0, 0.4, 40.0],
+    ['gpt-6.3-astra-healthcare', 'GPT', 'gpt-6.3-astra-hc', 8.0, 0.4, 40.0],
+    ['gpt-6.1-terra-healthcare', 'GPT', 'gpt-6.1-terra-hc', 1.0, 0.05, 5.0],
+    ['gpt-6-luna-healthcare', 'GPT', 'gpt-6-luna-hc', 0.1, 0.01, 0.5],
+  ];
+  for (const [id, family, shortName, input, cache, output] of openaiCases) {
+    const info = h.resolveModelInfo(id, new Map(), '', '', '', dec19Ms);
+    assert.equal(info.family, family, `${id} family`);
+    assert.equal(info.shortName, shortName, `${id} shortName`);
+    assert.equal(info.pricing?.input, input, `${id} input`);
+    assert.equal(info.pricing?.cache, cache, `${id} cache`);
+    assert.equal(info.pricing?.output, output, `${id} output`);
+  }
+
+  // 5) Review regressions: orchestrator-worker-helium/neon with leaked planner display + direct alias formatting
+  const leakedHeliumDirect = h.resolveModelInfo(
+    'MODEL_PLACEHOLDER_M953',
+    new Map(),
+    'API_PROVIDER_GOOGLE_GEMINI',
+    'Orchestrator (Neon)',
+    'orchestrator-worker-helium',
+    dec19Ms
+  );
+  assert.equal(leakedHeliumDirect.label, 'Orchestrator Worker (Helium)');
+  assert.equal(leakedHeliumDirect.shortName, 'helium');
+  assert.equal(leakedHeliumDirect.pricing?.input, 1.5);
+  assert.equal(leakedHeliumDirect.pricing?.output, 7.5);
+
+  const leakedNeonDirect = h.resolveModelInfo(
+    'MODEL_PLACEHOLDER_M954',
+    new Map(),
+    'API_PROVIDER_GOOGLE_GEMINI',
+    'Orchestrator (Carbon)',
+    'orchestrator-worker-neon',
+    dec19Ms
+  );
+  assert.equal(leakedNeonDirect.label, 'Orchestrator Worker (Neon)');
+  assert.equal(leakedNeonDirect.shortName, 'neon-4');
+  assert.equal(leakedNeonDirect.pricing?.input, 3.0);
+  assert.equal(leakedNeonDirect.pricing?.output, 15.0);
+
+  const hLeakedWorker = backendHarness({
+    clock: () => dec19Ms,
+    summaries: { leakedOrch: { stepCount: 1 } },
+    trajectories: {
+      leakedOrch: {
+        trajectory: {
+          steps: [step(1, 'MODEL_PLACEHOLDER_M953')],
+          generatorMetadata: [
+            {
+              stepIndices: [1],
+              chatModel: {
+                model: 'MODEL_PLACEHOLDER_M953',
+                responseModel: 'orchestrator-worker-helium',
+                modelDisplayName: 'Orchestrator (Neon)',
+              },
+            },
+          ],
+        },
+      },
+    },
+  });
+  const pLeaked = await hLeakedWorker.buildTelemetryPayloadInternal('leakedOrch');
+  const lw1 = pLeaked.activeConversation.recentSteps[0];
+  assert.equal(lw1.modelLabel, 'Orchestrator Worker (Helium)');
+  assert.equal(lw1.modelShort, 'helium');
+  assert.equal(lw1.modelUpstream, 'orchestrator-worker-helium');
+  assert.equal(lw1.costUsd, 0.0097);
+  assert.equal(
+    resolveModelDisplayInfo(
+      { modelKey: 'orchestrator-worker-helium', modelShort: 'helium', modelUpstream: 'orchestrator-worker-helium' },
+      { orchestratorIdMode: 'compact' }
+    ).text,
+    'worker-agy-helium'
+  );
+  assert.equal(
+    resolveModelDisplayInfo(
+      { modelKey: 'orchestrator-worker-helium', modelShort: 'helium', modelUpstream: 'orchestrator-worker-helium' },
+      { orchestratorIdMode: 'full' }
+    ).text,
+    'orchestrator-worker-helium'
+  );
+  assert.equal(
+    resolveModelDisplayInfo(
+      { modelKey: 'orchestrator-worker-neon', modelShort: 'neon-4', modelUpstream: 'orchestrator-worker-neon' },
+      { orchestratorIdMode: 'compact' }
+    ).text,
+    'worker-agy-neon'
+  );
+
+  // 6) Review regressions: Extra / Extra High / Minimal display & slug tiers
+  const extraHelium = h.resolveModelInfo('MODEL_PLACEHOLDER_M955', new Map(), 'API_PROVIDER_GOOGLE_GEMINI', 'Gemini Helium (Extra)', '', dec19Ms);
+  assert.equal(extraHelium.baseLabel, 'Gemini Helium');
+  assert.equal(extraHelium.shortName, 'helium-xhigh');
+  assert.equal(extraHelium.pricing?.input, 1.5);
+  assert.equal(extraHelium.pricing?.output, 7.5);
+  const extraNeon = h.resolveModelInfo('MODEL_PLACEHOLDER_M956', new Map(), 'API_PROVIDER_GOOGLE_GEMINI', 'Gemini Neon (Extra)', '', dec19Ms);
+  assert.equal(extraNeon.baseLabel, 'Gemini Neon');
+  assert.equal(extraNeon.shortName, 'neon-xhigh');
+  assert.equal(extraNeon.pricing?.input, 3.0);
+  const minimalHelium = h.resolveModelInfo('gemini-helium-minimal', new Map(), '', '', '', dec19Ms);
+  assert.equal(minimalHelium.label, 'Gemini Helium (Minimal)');
+  assert.equal(minimalHelium.baseLabel, 'Gemini Helium');
+  assert.equal(minimalHelium.shortName, 'helium-minimal');
+  assert.equal(minimalHelium.pricing?.input, 1.5);
+  const minimalHelium4 = h.resolveModelInfo('gemini-4-helium-minimal', new Map(), '', '', '', dec19Ms);
+  assert.equal(minimalHelium4.label, 'Gemini 4 Helium (Minimal)');
+  assert.equal(minimalHelium4.shortName, 'helium-4-minimal');
+  assert.equal(
+    resolveModelDisplayInfo(
+      { modelLabel: 'Gemini Helium (Extra)', modelShort: 'helium', modelUpstream: 'gemini-helium' },
+      { modelDisplayMode: 'upstream' }
+    ).text,
+    'gemini-helium-xhigh'
+  );
+  assert.equal(
+    resolveModelDisplayInfo(
+      { modelLabel: 'Gemini Helium (Extra)', modelShort: 'helium-xhigh', modelUpstream: 'gemini-helium-extra' },
+      { modelDisplayMode: 'upstream' }
+    ).text,
+    'gemini-helium-extra'
+  );
+  assert.deepEqual({ ...h.parseCliModelAndEffort('Gemini Helium (Extra)') }, {
+    modelName: 'Gemini Helium',
+    effort: 'xhigh',
+  });
+  assert.deepEqual({ ...h.parseCliModelAndEffort('Gemini Helium', 'EFFORT_EXTRA') }, {
+    modelName: 'Gemini Helium',
+    effort: 'xhigh',
+  });
+  assert.deepEqual({ ...h.parseCliModelAndEffort('Gemini Helium', 'EFFORT_EXTRA_HIGH') }, {
+    modelName: 'Gemini Helium',
+    effort: 'xhigh',
+  });
+
+  // Round-2 P1 regression: M537 (Neon planner placeholder) + orchestrator-worker-helium / gemini-helium-worker-agy must price as Helium ($0.0097), never Neon ($0.0193), and never append (neon-4)
+  const hM537HeliumWorker = backendHarness({
+    clock: () => dec19Ms,
+    summaries: { m537Helium: { stepCount: 2 } },
+    trajectories: {
+      m537Helium: {
+        trajectory: {
+          steps: [
+            step(1, 'MODEL_PLACEHOLDER_M537'),
+            step(2, 'MODEL_PLACEHOLDER_M537'),
+          ],
+          generatorMetadata: [
+            {
+              stepIndices: [1],
+              chatModel: {
+                model: 'MODEL_PLACEHOLDER_M537',
+                responseModel: 'orchestrator-worker-helium',
+                modelDisplayName: 'Orchestrator (Neon)',
+              },
+            },
+            {
+              stepIndices: [2],
+              chatModel: {
+                model: 'MODEL_PLACEHOLDER_M537',
+                responseModel: 'gemini-helium-worker-agy',
+                modelDisplayName: 'Orchestrator (Neon)',
+              },
+            },
+          ],
+        },
+      },
+    },
+  });
+  const pM537 = await hM537HeliumWorker.buildTelemetryPayloadInternal('m537Helium');
+  const hw1 = pM537.activeConversation.recentSteps.find((s) => s.stepIndex === 1);
+  const hw2 = pM537.activeConversation.recentSteps.find((s) => s.stepIndex === 2);
+  assert.equal(hw1.modelLabel, 'Orchestrator Worker (Helium)');
+  assert.equal(hw1.modelShort, 'helium');
+  assert.equal(hw1.modelUpstream, 'orchestrator-worker-helium');
+  assert.equal(hw1.costUsd, 0.0097);
+  assert.equal(resolveModelDisplayInfo(hw1, { orchestratorIdMode: 'compact' }).text, 'worker-agy-helium');
+  assert.equal(resolveModelDisplayInfo(hw1, { orchestratorIdMode: 'full' }).text, 'orchestrator-worker-helium');
+  assert.equal(hw2.modelLabel, 'Orchestrator Worker (Helium)');
+  assert.equal(hw2.modelShort, 'helium');
+  assert.equal(hw2.modelUpstream, 'gemini-helium-worker-agy (helium)');
+  assert.equal(hw2.costUsd, 0.0097);
+  // Direct resolveModelInfo without pre-rewritten display name also overrides M537 planner with explicit worker responseModel
+  const directM537Worker = h.resolveModelInfo(
+    'MODEL_PLACEHOLDER_M537',
+    new Map(),
+    'API_PROVIDER_GOOGLE_GEMINI',
+    'Orchestrator (Neon)',
+    'orchestrator-worker-helium',
+    dec19Ms
+  );
+  assert.equal(directM537Worker.label, 'Orchestrator Worker (Helium)');
+  assert.equal(directM537Worker.shortName, 'helium');
+  assert.equal(directM537Worker.pricing?.input, 1.5);
+  assert.equal(h.formatUpstreamModelId('orchestrator-worker-helium', directM537Worker), 'orchestrator-worker-helium');
+
+  // 7) Review regressions: Long-context tiered pricing (GPT >272K, Claude Haiku 5.5 >100K, Gemini 3.1 Pro >200K)
+  const astraPricing = h.resolveModelInfo('gpt-6.3-astra').pricing;
+  // Exactly 272,000 total input tokens -> short context ($8 / $0.40 / $40)
+  assert.ok(
+    Math.abs(
+      h.computeStepCost({ inputTokens: 200_000, cacheReadTokens: 72_000, outputTokens: 10_000 }, astraPricing) -
+        (0.2 * 8 + 0.072 * 0.4 + 0.01 * 40)
+    ) < 1e-9
+  );
+  // 272,001 total input tokens -> long context ($16 / $0.80 / $60)
+  assert.ok(
+    Math.abs(
+      h.computeStepCost({ inputTokens: 200_001, cacheReadTokens: 72_000, outputTokens: 10_000 }, astraPricing) -
+        (0.200001 * 16 + 0.072 * 0.8 + 0.01 * 60)
+    ) < 1e-9
+  );
+  // 300,000 uncached input tokens on GPT-6.3 Astra -> $4.80 (not $2.40)
+  assert.ok(
+    Math.abs(h.computeStepCost({ inputTokens: 300_000, cacheReadTokens: 0, outputTokens: 0 }, astraPricing) - 4.8) < 1e-9
+  );
+  // GPT-6.1 Terra Healthcare & GPT-6 Luna Healthcare long-context rates
+  assert.ok(
+    Math.abs(
+      h.computeStepCost(
+        { inputTokens: 300_000, cacheReadTokens: 0, outputTokens: 100_000 },
+        h.resolveModelInfo('gpt-6.1-terra-healthcare').pricing
+      ) - (0.3 * 2.0 + 0.1 * 7.5)
+    ) < 1e-9
+  );
+  assert.ok(
+    Math.abs(
+      h.computeStepCost(
+        { inputTokens: 300_000, cacheReadTokens: 0, outputTokens: 100_000 },
+        h.resolveModelInfo('gpt-6-luna-healthcare').pricing
+      ) - (0.3 * 0.2 + 0.1 * 0.75)
+    ) < 1e-9
+  );
+  // Claude Haiku 5.5 (>100,000 prompt tokens -> $0.50 / $0.05 / $2.50)
+  const haiku55Pricing = h.resolveModelInfo('claude-haiku-5-5').pricing;
+  assert.ok(
+    Math.abs(h.computeStepCost({ inputTokens: 100_000, cacheReadTokens: 0, outputTokens: 10_000 }, haiku55Pricing) - (0.1 * 0.1 + 0.01 * 0.5)) < 1e-9
+  );
+  assert.ok(
+    Math.abs(h.computeStepCost({ inputTokens: 100_001, cacheReadTokens: 0, outputTokens: 10_000 }, haiku55Pricing) - (0.100001 * 0.5 + 0.01 * 2.5)) < 1e-9
+  );
+  // Gemini 3.1 Pro (>200,000 prompt tokens -> $4.00 / $0.40 / $18.00)
+  const pro31Pricing = h.resolveModelInfo('gemini-3.1-pro').pricing;
+  assert.ok(
+    Math.abs(h.computeStepCost({ inputTokens: 200_000, cacheReadTokens: 0, outputTokens: 10_000 }, pro31Pricing) - (0.2 * 2.0 + 0.01 * 12.0)) < 1e-9
+  );
+  assert.ok(
+    Math.abs(h.computeStepCost({ inputTokens: 200_001, cacheReadTokens: 0, outputTokens: 10_000 }, pro31Pricing) - (0.200001 * 4.0 + 0.01 * 18.0)) < 1e-9
+  );
+  // End-to-end telemetry consistency (inCostUsd + cacheCostUsd + outCostUsd === costUsd & savedCost uses longContext rates)
+  const hLongCtx = backendHarness({
+    clock: () => dec19Ms,
+    summaries: { longCtx: { stepCount: 1 } },
+    trajectories: {
+      longCtx: {
+        trajectory: {
+          steps: [
+            {
+              type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+              status: 'CORTEX_STEP_STATUS_DONE',
+              metadata: {
+                sourceTrajectoryStepInfo: { stepIndex: 1 },
+                createdAt: new Date(dec19Ms - 5_000).toISOString(),
+                completedAt: new Date(dec19Ms - 1_000).toISOString(),
+                modelUsage: {
+                  model: 'gpt-6.3-astra',
+                  apiProvider: 'API_PROVIDER_OPENAI',
+                  inputTokens: '200000',
+                  cacheReadTokens: '100000',
+                  outputTokens: '10000',
+                },
+              },
+            },
+          ],
+        },
+      },
+    },
+  });
+  const pLong = await hLongCtx.buildTelemetryPayloadInternal('longCtx');
+  const ls1 = pLong.activeConversation.recentSteps[0];
+  // 0.2M * $16 = $3.20; 0.1M * $0.80 = $0.08; 0.01M * $60 = $0.60 => total $3.88
+  assert.equal(ls1.inCostUsd, 3.2);
+  assert.equal(ls1.cacheCostUsd, 0.08);
+  assert.equal(ls1.outCostUsd, 0.6);
+  assert.equal(ls1.costUsd, 3.88);
+  assert.equal(pLong.consumption.account.costUsd, 3.88);
+
+  // 8) Review regressions: Nano Banana 3 direct upsampling billing (1,120 input tokens/image; actual output tier capped at requested tier)
+  const upscale512to4k = estimateImageGenStepUsage({
+    metadata: {
+      toolCall: {
+        argumentsJson: JSON.stringify({
+          generation_config: { image_config: { task: 'upscale' } },
+          response_format: { image_size: '4K' },
+          ImagePaths: ['small_512.png'],
+        }),
+      },
+    },
+    generateImage: {
+      modelName: 'gemini-nano-banana-3',
+      imageDimensions: { width: 2048, height: 2048 },
+    },
+  });
+  assert.equal(upscale512to4k.inputTokens, 1120);
+  assert.equal(upscale512to4k.resolutionTier, '2K');
+  assert.equal(upscale512to4k.outputTokens, 1680);
+
+  const upscaleDefaultTier = estimateImageGenStepUsage({
+    generateImage: {
+      modelName: 'gemini-nano-banana-3',
+      task: 'UPSCALE',
+    },
+  });
+  assert.equal(upscaleDefaultTier.inputTokens, 1120);
+  assert.equal(upscaleDefaultTier.resolutionTier, '2K');
+  assert.equal(upscaleDefaultTier.outputTokens, 1680);
+
+  const upscaleCappedAndMulti = estimateImageGenStepUsage({
+    metadata: {
+      toolCall: {
+        argumentsJson: JSON.stringify({
+          task: 'upscale',
+          imageSize: '2K',
+          ImagePaths: ['a.png', 'b.png'],
+        }),
+      },
+    },
+    generateImage: {
+      modelName: 'gemini-nano-banana-3',
+      imageDimensions: { width: 4096, height: 4096 },
+    },
+  });
+  assert.equal(upscaleCappedAndMulti.inputTokens, 2240);
+  assert.equal(upscaleCappedAndMulti.resolutionTier, '2K');
+  assert.equal(upscaleCappedAndMulti.outputTokens, 3360);
+
+  const upscaleGenConfig4k = estimateImageGenStepUsage({
+    metadata: {
+      toolCall: {
+        argumentsJson: JSON.stringify({
+          generationConfig: { imageConfig: { task: 'upscale', imageSize: '4K' } },
+          ImagePaths: ['photo_2k.png'],
+        }),
+      },
+    },
+    generateImage: {
+      modelName: 'gemini-nano-banana-3',
+      imageDimensions: { width: 4096, height: 4096 },
+    },
+  });
+  assert.equal(upscaleGenConfig4k.inputTokens, 1120);
+  assert.equal(upscaleGenConfig4k.resolutionTier, '4K');
+  assert.equal(upscaleGenConfig4k.outputTokens, 3780);
+
+  // resolveStepPricing idempotency: long-resolved pricing passed back with short step still resolves short rate
+  const astraLongResolved = h.resolveStepPricing(
+    { inputTokens: 300_000, cacheReadTokens: 0, outputTokens: 0 },
+    astraPricing
+  );
+  assert.equal(astraLongResolved.input, 16);
+  const astraShortReResolved = h.resolveStepPricing(
+    { inputTokens: 100_000, cacheReadTokens: 0, outputTokens: 0 },
+    astraLongResolved
+  );
+  assert.equal(astraShortReResolved.input, 8);
+
+  // Round-2 P2 regressions: gpt-5.6 / gpt-5.6-sol promo phase longContext ($8/$0.80/$30) & gpt-5.6-cyber longContext ($25/$2.50/$112.50)
+  const promoOctMs = Date.parse('2026-10-15T00:00:00Z');
+  const gpt56Pricing = h.resolveModelInfo('gpt-5.6', new Map(), '', '', '', dec19Ms).pricing;
+  assert.ok(
+    Math.abs(
+      h.computeStepCost({ createdAtMs: promoOctMs, inputTokens: 300_000, cacheReadTokens: 0, outputTokens: 0 }, gpt56Pricing) -
+        2.4
+    ) < 1e-9
+  );
+  assert.ok(
+    Math.abs(
+      h.computeStepCost({ createdAtMs: promoOctMs, inputTokens: 200_000, cacheReadTokens: 0, outputTokens: 0 }, gpt56Pricing) -
+        0.8
+    ) < 1e-9
+  );
+  const gpt56SolPricing = h.resolveModelInfo('gpt-5.6-sol', new Map(), '', '', '', dec19Ms).pricing;
+  assert.ok(
+    Math.abs(
+      h.computeStepCost(
+        { createdAtMs: promoOctMs, inputTokens: 300_000, cacheReadTokens: 100_000, outputTokens: 100_000 },
+        gpt56SolPricing
+      ) - (0.3 * 8 + 0.1 * 0.8 + 0.1 * 30)
+    ) < 1e-9
+  );
+  const gpt56CyberPricing = h.resolveModelInfo('gpt-5.6-cyber').pricing;
+  assert.ok(
+    Math.abs(
+      h.computeStepCost({ inputTokens: 300_000, cacheReadTokens: 100_000, outputTokens: 100_000 }, gpt56CyberPricing) -
+        (0.3 * 25 + 0.1 * 2.5 + 0.1 * 112.5)
+    ) < 1e-9
+  );
+
+  // Round-2 P2 regression: nested generateImage.generationConfig.imageConfig.imageSize & snake_case equivalent on direct upsampling
+  const upscaleGiNestedCamel = estimateImageGenStepUsage({
+    generateImage: {
+      modelName: 'gemini-nano-banana-3',
+      generationConfig: { imageConfig: { task: 'upscale', imageSize: '4K' } },
+      imageDimensions: { width: 4096, height: 4096 },
+    },
+  });
+  assert.equal(upscaleGiNestedCamel.inputTokens, 1120);
+  assert.equal(upscaleGiNestedCamel.resolutionTier, '4K');
+  assert.equal(upscaleGiNestedCamel.outputTokens, 3780);
+
+  const upscaleGiNestedSnake = estimateImageGenStepUsage({
+    generateImage: {
+      modelName: 'gemini-nano-banana-3',
+      generation_config: { image_config: { task: 'upscale', image_size: '4K' } },
+      imageDimensions: { width: 4096, height: 4096 },
+    },
+  });
+  assert.equal(upscaleGiNestedSnake.inputTokens, 1120);
+  assert.equal(upscaleGiNestedSnake.resolutionTier, '4K');
+  assert.equal(upscaleGiNestedSnake.outputTokens, 3780);
+
+  // Round-3 P2 regression: generateImage.input multi-image upsampling parity with args.input
+  const upscaleGiMultiInput = estimateImageGenStepUsage({
+    generateImage: {
+      modelName: 'gemini-nano-banana-3',
+      generation_config: { image_config: { task: 'upscale' } },
+      response_format: { image_size: '4K' },
+      input: [
+        { type: 'image', mime_type: 'image/png', data: 'aaa' },
+        { type: 'image', mime_type: 'image/png', data: 'bbb' },
+      ],
+      imageDimensions: { width: 4096, height: 4096 },
+    },
+  });
+  assert.equal(upscaleGiMultiInput.inputTokens, 2240);
+  assert.equal(upscaleGiMultiInput.resolutionTier, '4K');
+  assert.equal(upscaleGiMultiInput.outputTokens, 7560);
+
+  // Round-3 P1 regressions: explicit worker isolation (uncatalogued workers stay unpriced; hydrogen aliases resolve cleanly)
+  const orchNeonWithHydroWorker = h.resolveModelInfo(
+    'gemini-pro-orchestrator-neon',
+    new Map(),
+    'API_PROVIDER_GOOGLE_GEMINI',
+    '',
+    'orchestrator-worker-hydrogen',
+    dec19Ms
+  );
+  assert.equal(orchNeonWithHydroWorker.label, 'Orchestrator Worker (Hydrogen)');
+  assert.equal(orchNeonWithHydroWorker.shortName, 'hydrogen-4');
+  assert.equal(orchNeonWithHydroWorker.pricing?.input, 1.5);
+
+  const m669WithHydroAlias = h.resolveModelInfo(
+    'MODEL_PLACEHOLDER_M669',
+    new Map(),
+    'API_PROVIDER_GOOGLE_GEMINI',
+    '',
+    'orchestrator-worker-hydrogen',
+    dec19Ms
+  );
+  assert.equal(m669WithHydroAlias.label, 'Orchestrator Worker (Hydrogen)');
+  assert.equal(m669WithHydroAlias.shortName, 'hydrogen-4');
+  assert.equal(m669WithHydroAlias.pricing?.input, 1.5);
+
+  const m537WithUncatWorker = h.resolveModelInfo(
+    'MODEL_PLACEHOLDER_M537',
+    new Map(),
+    'API_PROVIDER_GOOGLE_GEMINI',
+    'Gemini 4 Neon',
+    'orchestrator-worker-uncatalogued',
+    dec19Ms
+  );
+  assert.equal(m537WithUncatWorker.label, 'Orchestrator Worker (Uncatalogued)');
+  assert.equal(m537WithUncatWorker.pricing, null);
+  assert.equal(h.computeStepCost({ inputTokens: 1000, cacheReadTokens: 0, outputTokens: 1000 }, m537WithUncatWorker.pricing), null);
+
+  // Round-3 P2 regressions: M669 + gemini-helium-worker-agy conflict & M537 worker response not polluting subsequent planner step
+  const hWorkerIsolation = backendHarness({
+    clock: () => dec19Ms,
+    summaries: { workerIso: { stepCount: 4 } },
+    trajectories: {
+      workerIso: {
+        trajectory: {
+          steps: [
+            step(1, 'MODEL_PLACEHOLDER_M669'),
+            step(2, 'MODEL_PLACEHOLDER_M669'),
+            step(3, 'MODEL_PLACEHOLDER_M537'),
+            step(4, 'MODEL_PLACEHOLDER_M537'),
+          ],
+          generatorMetadata: [
+            {
+              stepIndices: [1],
+              chatModel: {
+                model: 'MODEL_PLACEHOLDER_M669',
+                responseModel: 'gemini-helium-worker-agy',
+                modelDisplayName: 'Gemini Flash',
+              },
+            },
+            {
+              stepIndices: [2],
+              chatModel: {
+                model: 'MODEL_PLACEHOLDER_M669',
+                responseModel: 'gemini-flash-worker-agy',
+                modelDisplayName: 'Gemini Flash',
+              },
+            },
+            {
+              stepIndices: [3],
+              chatModel: {
+                model: 'MODEL_PLACEHOLDER_M537',
+                responseModel: 'orchestrator-worker-helium',
+                modelDisplayName: 'Orchestrator (Neon)',
+              },
+            },
+            {
+              stepIndices: [4],
+              chatModel: {
+                model: 'MODEL_PLACEHOLDER_M537',
+                modelDisplayName: 'Orchestrator (Neon)',
+              },
+            },
+          ],
+        },
+      },
+    },
+  });
+  const pIso = await hWorkerIsolation.buildTelemetryPayloadInternal('workerIso');
+  const iso1 = pIso.activeConversation.recentSteps.find((s) => s.stepIndex === 1);
+  const iso2 = pIso.activeConversation.recentSteps.find((s) => s.stepIndex === 2);
+  const iso3 = pIso.activeConversation.recentSteps.find((s) => s.stepIndex === 3);
+  const iso4 = pIso.activeConversation.recentSteps.find((s) => s.stepIndex === 4);
+
+  assert.equal(iso1.modelLabel, 'Orchestrator Worker (Helium)');
+  assert.equal(iso1.modelShort, 'helium');
+  assert.equal(iso1.modelUpstream, 'gemini-helium-worker-agy (helium)');
+  assert.equal(resolveModelDisplayInfo(iso1, { orchestratorIdMode: 'compact' }).text, 'worker-agy-helium');
+  assert.equal(
+    resolveModelDisplayInfo(
+      { modelKey: 'MODEL_PLACEHOLDER_M669', modelUpstream: 'gemini-helium-worker-agy' },
+      { orchestratorIdMode: 'compact' }
+    ).text,
+    'worker-agy-helium'
+  );
+
+  assert.equal(iso2.modelLabel, 'Orchestrator Worker (Hydrogen)');
+  assert.equal(iso2.modelShort, 'hydrogen-4');
+  assert.equal(iso2.modelUpstream, 'gemini-flash-worker-agy (hydrogen-4)');
+  assert.equal(resolveModelDisplayInfo(iso2, { orchestratorIdMode: 'compact' }).text, 'worker-agy-hydrogen');
+  const breakdownLabels = new Set(pIso.activeConversation.modelBreakdown.map((r) => r.label));
+  assert.ok(breakdownLabels.has('Orchestrator Worker (Helium)'));
+  assert.ok(breakdownLabels.has('Orchestrator Worker (Hydrogen)'));
+  const globalBreakdownLabels = new Set(pIso.modelBreakdown.map((r) => r.label));
+  assert.ok(globalBreakdownLabels.has('Orchestrator Worker (Helium)'));
+  assert.ok(globalBreakdownLabels.has('Orchestrator Worker (Hydrogen)'));
+
+  assert.equal(iso3.modelShort, 'helium');
+  assert.equal(iso3.costUsd, 0.0097);
+  assert.equal(resolveModelDisplayInfo(iso3, { orchestratorIdMode: 'compact' }).text, 'worker-agy-helium');
+
+  assert.equal(iso4.modelLabel, 'Orchestrator (Neon)');
+  assert.equal(iso4.modelShort, 'orch-neon');
+  assert.equal(iso4.costUsd, 0.0193);
+  assert.equal(resolveModelDisplayInfo(iso4, { orchestratorIdMode: 'compact' }).text, 'orchestrator-neon');
+
+  // Round-3 P1 regression: stale imageGenTelemetry: 1 cache for Nano Banana 3 8K auto-upgrades to v2 (11,340 tokens / $0.3402)
+  const nb3ModIso = new Date(dec19Ms).toISOString();
+  const hNb3CacheUpgrade = backendHarness({
+    clock: () => dec19Ms,
+    summaries: {
+      nb3Cached8k: {
+        stepCount: 1,
+        lastModifiedTime: nb3ModIso,
+        status: 'CASCADE_RUN_STATUS_IDLE',
+      },
+    },
+    cache: {
+      nb3Cached8k: {
+        signature: `v10-model-identity:1:${nb3ModIso}`,
+        title: 'NB3 8K legacy v1 cache',
+        lastModifiedMs: dec19Ms,
+        rawStepCount: 1,
+        contextLimitTelemetry: true,
+        speedClearedTelemetry: true,
+        turnRailTelemetry: true,
+        wakeupTurnTelemetry: true,
+        contextGroupsTelemetry: 3,
+        anomalyTelemetry: 1,
+        imageGenTelemetry: 1,
+        subagentRefs: [],
+        steps: [
+          {
+            stepIndex: 1,
+            createdAtMs: dec19Ms - 5_000,
+            isComplete: true,
+            isImageGenStep: true,
+            modelKey: 'gemini-nano-banana-3',
+            modelIdentityVersion: 1,
+            modelSource: 'generateImage.modelName',
+            responseModel: 'gemini-nano-banana-3',
+            apiProvider: 'API_PROVIDER_GOOGLE_GEMINI',
+            inputTokens: 4,
+            cacheReadTokens: 0,
+            outputTokens: 2520,
+            thinkingTokens: 0,
+            responseTokens: 2520,
+            contextBreakdown: null,
+            toolResultsTokens: 0,
+            measurementVersion: 5,
+          },
+        ],
+      },
+    },
+    trajectories: {
+      nb3Cached8k: {
+        trajectory: {
+          steps: [
+            {
+              type: 'CORTEX_STEP_TYPE_GENERATE_IMAGE',
+              status: 'CORTEX_STEP_STATUS_DONE',
+              metadata: {
+                sourceTrajectoryStepInfo: { stepIndex: 1 },
+                createdAt: new Date(dec19Ms - 5_000).toISOString(),
+                completedAt: new Date(dec19Ms - 1_000).toISOString(),
+              },
+              generateImage: {
+                modelName: 'gemini-nano-banana-3',
+                prompt: 'ultra crisp 8K poster',
+                imageName: 'poster_8k.png',
+                imageSize: '8K',
+                imageDimensions: { width: 8192, height: 8192 },
+                generatedImageUri: 'file:///tmp/poster_8k.png',
+              },
+            },
+          ],
+        },
+      },
+    },
+  });
+  const pNb3Upgraded = await hNb3CacheUpgrade.buildTelemetryPayloadInternal('nb3Cached8k');
+  const upgradedStep = pNb3Upgraded.activeConversation.recentSteps[0];
+  assert.equal(upgradedStep.outputTokens, 11340);
+  assert.equal(Number(upgradedStep.outCostUsd.toFixed(4)), 0.3402);
+  assert.equal(hNb3CacheUpgrade.getCachedTrajectory('nb3Cached8k')?.imageGenTelemetry, 2);
+
+  // Round-4 P1 regression: uncatalogued *-worker-agy under M537 / M669 stays strictly unpriced and keeps its own upstream ID
+  const hUncatWorkerAgy = backendHarness({
+    clock: () => dec19Ms,
+    summaries: { uncatWorkerAgy: { stepCount: 5 } },
+    trajectories: {
+      uncatWorkerAgy: {
+        trajectory: {
+          steps: [
+            step(1, 'MODEL_PLACEHOLDER_M537'),
+            step(2, 'MODEL_PLACEHOLDER_M669'),
+            step(3, 'MODEL_PLACEHOLDER_M537'),
+            step(4, 'gemini-4-neon'),
+            step(5, 'gemini-4-neon'),
+          ],
+          generatorMetadata: [
+            {
+              stepIndices: [1],
+              chatModel: {
+                model: 'MODEL_PLACEHOLDER_M537',
+                responseModel: 'mystery-worker-agy',
+                modelDisplayName: 'Orchestrator (Neon)',
+              },
+            },
+            {
+              stepIndices: [2],
+              chatModel: {
+                model: 'MODEL_PLACEHOLDER_M669',
+                responseModel: 'mystery-worker-agy',
+                modelDisplayName: 'Gemini Flash',
+              },
+            },
+            {
+              stepIndices: [3],
+              chatModel: {
+                model: 'MODEL_PLACEHOLDER_M537',
+                responseModel: 'gemini-argon-worker-agy',
+                modelDisplayName: 'Orchestrator (Neon)',
+              },
+            },
+            {
+              stepIndices: [4],
+              chatModel: {
+                model: 'gemini-4-neon',
+                responseModel: 'gemini-helium-worker-agy',
+                modelDisplayName: 'Gemini 4 Neon',
+              },
+            },
+            {
+              stepIndices: [5],
+              chatModel: {
+                model: 'gemini-4-neon',
+                modelDisplayName: 'Gemini 4 Neon',
+              },
+            },
+          ],
+        },
+      },
+    },
+  });
+  const pR4 = await hUncatWorkerAgy.buildTelemetryPayloadInternal('uncatWorkerAgy');
+  const r4s1 = pR4.activeConversation.recentSteps.find((s) => s.stepIndex === 1);
+  const r4s2 = pR4.activeConversation.recentSteps.find((s) => s.stepIndex === 2);
+  const r4s3 = pR4.activeConversation.recentSteps.find((s) => s.stepIndex === 3);
+  const r4s4 = pR4.activeConversation.recentSteps.find((s) => s.stepIndex === 4);
+  const r4s5 = pR4.activeConversation.recentSteps.find((s) => s.stepIndex === 5);
+
+  assert.equal(r4s1.costUsd, null);
+  assert.equal(r4s1.modelUpstream, 'mystery-worker-agy');
+  assert.equal(r4s2.costUsd, null);
+  assert.equal(r4s2.modelUpstream, 'mystery-worker-agy');
+  assert.equal(r4s3.costUsd, null);
+  assert.equal(r4s3.modelUpstream, 'gemini-argon-worker-agy');
+
+  // Round-4 P2 regression: ordinary gemini-4-neon step never inherits prior worker upstream
+  assert.equal(r4s4.costUsd, 0.0097);
+  assert.equal(r4s4.modelShort, 'helium');
+  assert.equal(resolveModelDisplayInfo(r4s4, { orchestratorIdMode: 'compact' }).text, 'worker-agy-helium');
+  assert.equal(r4s5.costUsd, 0.0193);
+  assert.equal(r4s5.modelUpstream, 'gemini-4-neon');
+  assert.equal(resolveModelDisplayInfo(r4s5, { modelDisplayMode: 'short' }).text, '4-neon');
+  assert.equal(resolveModelDisplayInfo(r4s5, { modelDisplayMode: 'upstream' }).text, 'gemini-4-neon');
+
+  // Round-4 P2 regression: empty ImagePaths: [] must not mask generateImage.input, and non-empty lists never double-count
+  const upscaleEmptyArgsMask = estimateImageGenStepUsage({
+    metadata: {
+      toolCall: {
+        argumentsJson: JSON.stringify({ ImagePaths: [] }),
+      },
+    },
+    generateImage: {
+      modelName: 'gemini-nano-banana-3',
+      generation_config: { image_config: { task: 'upscale' } },
+      response_format: { image_size: '4K' },
+      input: [
+        { type: 'image', mime_type: 'image/png', data: 'aaa' },
+        { type: 'image', mime_type: 'image/png', data: 'bbb' },
+      ],
+      imageDimensions: { width: 4096, height: 4096 },
+    },
+  });
+  assert.equal(upscaleEmptyArgsMask.inputTokens, 2240);
+  assert.equal(upscaleEmptyArgsMask.outputTokens, 7560);
+
+  const upscaleBothPopulatedNoDouble = estimateImageGenStepUsage({
+    metadata: {
+      toolCall: {
+        argumentsJson: JSON.stringify({ ImagePaths: ['a.png', 'b.png'] }),
+      },
+    },
+    generateImage: {
+      modelName: 'gemini-nano-banana-3',
+      generation_config: { image_config: { task: 'upscale' } },
+      response_format: { image_size: '4K' },
+      input: [
+        { type: 'image', mime_type: 'image/png', data: 'aaa' },
+        { type: 'image', mime_type: 'image/png', data: 'bbb' },
+      ],
+      imageDimensions: { width: 4096, height: 4096 },
+    },
+  });
+  assert.equal(upscaleBothPopulatedNoDouble.inputTokens, 2240);
+  assert.equal(upscaleBothPopulatedNoDouble.outputTokens, 7560);
+
+  // Round-4 P2 regression: Hydrogen worker aliases preserve true upstream IDs in orchestratorIdMode: 'full'
+  assert.equal(
+    resolveModelDisplayInfo(
+      { modelLabel: 'Orchestrator Worker (Hydrogen)', modelUpstream: 'orchestrator-worker-hydrogen' },
+      { orchestratorIdMode: 'full' }
+    ).text,
+    'orchestrator-worker-hydrogen'
+  );
+  assert.equal(
+    resolveModelDisplayInfo(
+      { modelLabel: 'Orchestrator Worker (Hydrogen)', modelUpstream: 'orchestrator-worker-hydrogen' },
+      { orchestratorIdMode: 'compact' }
+    ).text,
+    'worker-agy-hydrogen'
+  );
+  assert.equal(
+    resolveModelDisplayInfo(
+      { modelLabel: 'Orchestrator Worker (Hydrogen)', modelUpstream: 'gemini-hydrogen-worker-agy (hydrogen-4)' },
+      { orchestratorIdMode: 'full' }
+    ).text,
+    'gemini-hydrogen-worker-agy (hydrogen-4)'
+  );
+  assert.equal(
+    resolveModelDisplayInfo(
+      { modelLabel: 'Orchestrator Worker (Hydrogen)', modelUpstream: 'gemini-4-hydrogen-worker-agy' },
+      { orchestratorIdMode: 'full' }
+    ).text,
+    'gemini-4-hydrogen-worker-agy (hydrogen-4)'
+  );
+  assert.equal(
+    resolveModelDisplayInfo({ modelKey: 'MODEL_PLACEHOLDER_M669' }, { orchestratorIdMode: 'full' }).text,
+    'gemini-flash-worker-agy (hydrogen-4)'
+  );
+
+  // Round-5 regressions: dynamic catalog unknown worker stays unpriced, and cross-worker fallback refuses variant conflicts
+  const hR5 = backendHarness({
+    clock: () => dec19Ms,
+    userStatus: {
+      cascadeModelConfigData: {
+        clientModelConfigs: [
+          {
+            label: 'Mystery Worker',
+            modelId: 'mystery-worker-agy',
+            modelOrAlias: { model: 'MODEL_PLACEHOLDER_M951' },
+          },
+        ],
+      },
+    },
+    summaries: { r5: { stepCount: 3 } },
+    trajectories: {
+      r5: {
+        trajectory: {
+          steps: [
+            step(1, 'MODEL_PLACEHOLDER_M951'),
+            step(2, 'MODEL_PLACEHOLDER_M959'),
+            step(3, 'MODEL_PLACEHOLDER_M959'),
+          ],
+          generatorMetadata: [
+            {
+              stepIndices: [1],
+              chatModel: {
+                model: 'MODEL_PLACEHOLDER_M951',
+                modelDisplayName: 'Gemini 4 Neon',
+              },
+            },
+            {
+              stepIndices: [2],
+              chatModel: {
+                model: 'MODEL_PLACEHOLDER_M959',
+                responseModel: 'gemini-helium-worker-agy',
+                modelDisplayName: 'Orchestrator Worker (Helium)',
+              },
+            },
+            {
+              stepIndices: [3],
+              chatModel: {
+                model: 'MODEL_PLACEHOLDER_M959',
+                modelDisplayName: 'Orchestrator Worker (Neon)',
+              },
+            },
+          ],
+        },
+      },
+    },
+  });
+  const pR5 = await hR5.buildTelemetryPayloadInternal('r5');
+  const r5s1 = pR5.activeConversation.recentSteps.find((s) => s.stepIndex === 1);
+  const r5s3 = pR5.activeConversation.recentSteps.find((s) => s.stepIndex === 3);
+  assert.equal(r5s1.costUsd, null);
+  assert.equal(r5s1.modelUpstream, 'mystery-worker-agy');
+  assert.equal(r5s3.costUsd, 0.0193);
+  assert.equal(
+    resolveModelDisplayInfo(r5s3, { orchestratorIdMode: 'compact' }).text,
+    'worker-agy-neon'
+  );
+  assert.notEqual(
+    resolveModelDisplayInfo(r5s3, { orchestratorIdMode: 'full' }).text,
+    'gemini-helium-worker-agy (helium)'
+  );
+});

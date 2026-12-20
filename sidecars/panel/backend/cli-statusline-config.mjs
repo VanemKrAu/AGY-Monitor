@@ -624,15 +624,23 @@ export function parseCliModelAndEffort(rawModelName, rawEffort = '') {
   const cleanModel = String(rawModelName || '').trim();
   let modelName = cleanModel;
   let inferredEffort = '';
-  const suffixMatch = cleanModel.match(/^(.*?)\s*\((minimal|low|medium|high|max|xhigh)\)\s*$/i);
+  const suffixMatch = cleanModel.match(
+    /^(.*?)\s*\((minimal|low|medium|high|max|xhigh|extra(?:\s+high)?)\)\s*$/i
+  );
+  const normalizeEffortToken = (raw) => {
+    const norm = String(raw || '')
+      .trim()
+      .replace(/^EFFORT_/i, '')
+      .toLowerCase()
+      .replace(/[\s_]+/g, '-');
+    if (norm === 'extra' || norm === 'extra-high') return 'xhigh';
+    return norm;
+  };
   if (suffixMatch) {
     modelName = suffixMatch[1].trim();
-    inferredEffort = suffixMatch[2].toLowerCase();
+    inferredEffort = normalizeEffortToken(suffixMatch[2]);
   }
-  const explicitEffort = String(rawEffort || '')
-    .trim()
-    .replace(/^EFFORT_/i, '')
-    .toLowerCase();
+  const explicitEffort = normalizeEffortToken(rawEffort);
   return {
     modelName,
     effort: explicitEffort || inferredEffort,

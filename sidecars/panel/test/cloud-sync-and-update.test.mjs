@@ -55,6 +55,7 @@ test('sanitizeCatalogPayload filters malformed/null/zero entries, untrusted URLs
         output: 15.0,
         short: 'ultra-4.5',
         family: 'Gemini',
+        longContext: { threshold: 200000, input: 7.0, cache: 0.7, output: 22.5 },
         phases: [
           { until: '2026-12-01T00:00:00Z', input: 1.75, cache: 0.175, output: 7.5 },
           { from: '2026-12-01T00:00:00Z', input: 3.5, cache: 0.35, output: 15.0 },
@@ -65,6 +66,14 @@ test('sanitizeCatalogPayload filters malformed/null/zero entries, untrusted URLs
           { until: '2026-12-01T00:00:00Z', input: 0, cache: 0, output: 0 },
           { until: '2026-12-01T00:00:00Z', input: '1.0', cache: 0.1, output: 5.0 },
         ],
+      },
+      'gemini-bad-long-ctx': {
+        input: 2.0,
+        cache: 0.2,
+        output: 10.0,
+        short: 'bad-lc',
+        family: 'Gemini',
+        longContext: { threshold: -100, input: 4.0, cache: 0.4, output: 15.0 },
       },
       'broken-negative': { input: -1, cache: 0.1, output: 5, short: 'bad', family: 'Gemini' },
       'broken-nan': { input: 'NaN', cache: 0.1, output: 5, short: 'bad', family: 'Gemini' },
@@ -83,11 +92,65 @@ test('sanitizeCatalogPayload filters malformed/null/zero entries, untrusted URLs
   assert.equal(sanitized.catalogVersion, '2026.11.03.9');
   assert.equal(sanitized.latestPluginVersion, '1.5.0');
   assert.ok(sanitized.downloadUrl.startsWith('https://github.com/infinitex233/AGY-Monitor/'));
-  assert.deepEqual(Object.keys(sanitized.pricing), ['gemini-4.5-ultra']);
+  assert.deepEqual(Object.keys(sanitized.pricing), ['gemini-4.5-ultra', 'gemini-bad-long-ctx']);
+  assert.deepEqual({ ...sanitized.pricing['gemini-4.5-ultra'].longContext }, {
+    threshold: 200000,
+    input: 7.0,
+    cache: 0.7,
+    output: 22.5,
+  });
+  assert.equal(sanitized.pricing['gemini-bad-long-ctx'].longContext, undefined);
   assert.equal(sanitized.pricing['gemini-4.5-ultra'].phases.length, 2);
   assert.equal(sanitized.pricing['gemini-4.5-ultra'].phases[0].input, 1.75);
   assert.equal(sanitized.pricing['gemini-4.5-ultra'].phases[1].input, 3.5);
   assert.deepEqual(Object.keys(sanitized.placeholders), ['MODEL_PLACEHOLDER_M999']);
+
+  // Legacy cloud cache stripped of `longContext` (same version/timestamp or newer) must not erase bundled `longContext` rates
+  const localCatalogRaw = JSON.parse(readFileSync(new URL('../../../pricing-catalog.json', import.meta.url), 'utf8'));
+  const strippedPricing = Object.fromEntries(
+    Object.entries(localCatalogRaw.pricing).map(([k, v]) => {
+      const { longContext: _drop, ...rest } = v;
+      if (Array.isArray(rest.phases)) {
+        rest.phases = rest.phases.map(({ longContext: _pDrop, ...pRest }) => pRest);
+      }
+      return [k, rest];
+    })
+  );
+  const hSameRev = backendHarness({
+    remoteCatalog: { ...localCatalogRaw, pricing: strippedPricing },
+  });
+  assert.ok(
+    Math.abs(
+      hSameRev.computeStepCost(
+        { inputTokens: 300_000, cacheReadTokens: 0, outputTokens: 0 },
+        hSameRev.resolveModelInfo('gpt-6.3-astra').pricing
+      ) - 4.8
+    ) < 1e-9
+  );
+  const hNewerStripped = backendHarness({
+    remoteCatalog: {
+      ...localCatalogRaw,
+      catalogVersion: '2026.12.25.1',
+      updatedAt: '2026-12-25T00:00:00Z',
+      pricing: strippedPricing,
+    },
+  });
+  assert.ok(
+    Math.abs(
+      hNewerStripped.computeStepCost(
+        { inputTokens: 300_000, cacheReadTokens: 0, outputTokens: 0 },
+        hNewerStripped.resolveModelInfo('gpt-6.3-astra').pricing
+      ) - 4.8
+    ) < 1e-9
+  );
+  assert.ok(
+    Math.abs(
+      hNewerStripped.computeStepCost(
+        { createdAtMs: Date.parse('2026-10-15T00:00:00Z'), inputTokens: 300_000, cacheReadTokens: 0, outputTokens: 0 },
+        hNewerStripped.resolveModelInfo('gpt-5.6').pricing
+      ) - 2.4
+    ) < 1e-9
+  );
 });
 
 test('time-phased promotional pricing resolves exact rates across Carbon/Argon (Dec 1) and 3.6-3.8 Flash (Jan 1) boundaries while preserving historical costs and flat models', async () => {
