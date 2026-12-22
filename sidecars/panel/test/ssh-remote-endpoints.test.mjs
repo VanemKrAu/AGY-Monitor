@@ -16,6 +16,7 @@ import {
   classifyWindowTargetEndpoint,
   createWindowBridgeController,
   extractRemoteHostMetadata,
+  isConfirmedDesktopTarget,
 } from '../backend/window-bridge.mjs';
 import {
   LOCAL_ENDPOINT_ID,
@@ -2463,6 +2464,1008 @@ test('remote RPC enforces single Tier-1->Tier-2 deadline, clamps per-poll trajec
   await h.executeTelemetryAction({ conversationId: activeSel, range: 'today' }, { endpointId: epSub.id });
   const bgSubFetchedPoll2 = subFetchLog.filter((id) => subIds.includes(id));
   assert.equal(bgSubFetchedPoll2.length, 2, 'subsequent poll drains 2 more historical subagents');
+});
+
+test('Antigravity 2.40+ Remote-SSH title formats, null appConfig HTTP targets, WS RPC fallback caching, and dual-controller lease protection', async () => {
+  // 1. Both (SSH: host) and [SSH: host] extract host metadata & anchored remote title tag without forging appConfig hasExplicitRemoteFlag
+  const parenMeta = extractRemoteHostMetadata(null, 'project (SSH: 10.11.98.15) - Antigravity');
+  assert.equal(parenMeta.hasExplicitRemoteFlag, false);
+  assert.equal(parenMeta.hasRemoteTitleTag, true);
+  assert.equal(parenMeta.stableHostKey, '10.11.98.15');
+  assert.equal(parenMeta.hostLabel, '10.11.98.15');
+
+  const bracketMeta = extractRemoteHostMetadata(null, 'project [SSH: 10.11.98.15] - Antigravity');
+  assert.equal(bracketMeta.hasExplicitRemoteFlag, false);
+  assert.equal(bracketMeta.hasRemoteTitleTag, true);
+  assert.equal(bracketMeta.stableHostKey, '10.11.98.15');
+  assert.equal(bracketMeta.hostLabel, '10.11.98.15');
+
+  const unanchoredMeta = extractRemoteHostMetadata(null, 'Fix (SSH: 10.11.98.15) bug - Antigravity');
+  assert.equal(unanchoredMeta.hasExplicitRemoteFlag, false);
+  assert.equal(unanchoredMeta.hasRemoteTitleTag, false);
+
+  // 2. HTTP 2.40+ SSH window with appConfig: null is recognized when corroborated by >= 2 host DOM signals + anchored Antigravity SSH title
+  const target = {
+    type: 'page',
+    url: 'http://127.0.0.1:54321/c/11111111-1111-1111-1111-111111111111',
+    title: 'project (SSH: 10.11.98.15) - Antigravity',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/abc',
+    isIdeWorkbench: false,
+  };
+  const probedInfo = {
+    origin: 'http://127.0.0.1:54321',
+    search: '',
+    title: 'project (SSH: 10.11.98.15) - Antigravity',
+    csrfToken: '',
+    appConfig: null,
+    hostDom: { hasTitlebar: true, hasAgentInputBox: true },
+  };
+  const localHubInfo = {
+    allPorts: new Set([41000]),
+    httpPorts: new Set([41000]),
+    httpsPorts: new Set(),
+    csrfTokens: new Set(['local-csrf']),
+  };
+  assert.equal(isConfirmedDesktopTarget({ target, probedInfo, localHubInfo }), true);
+  const cls = classifyWindowTargetEndpoint({ target, probedInfo, localHubInfo });
+  assert.equal(cls.isRemote, true);
+  assert.equal(cls.stableHostKey, '10.11.98.15');
+  assert.equal(cls.hostLabel, '10.11.98.15');
+
+  // Local window matching localHubInfo must NEVER be misclassified as remote solely due to (SSH: ...) in title
+  const localWindowWithSshTitle = classifyWindowTargetEndpoint({
+    target: {
+      type: 'page',
+      url: 'http://127.0.0.1:41000/c/11111111-1111-1111-1111-111111111111',
+      title: 'review (SSH: 10.11.98.15) - Antigravity',
+      webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/local-win',
+      isIdeWorkbench: false,
+    },
+    probedInfo: {
+      origin: 'http://127.0.0.1:41000',
+      title: 'review (SSH: 10.11.98.15) - Antigravity',
+      csrfToken: 'local-csrf',
+      appConfig: null,
+      hostDom: { hasTitlebar: true, hasAgentInputBox: true },
+    },
+    localHubInfo,
+  });
+  assert.equal(localWindowWithSshTitle.isRemote, false);
+  assert.equal(localWindowWithSshTitle.endpointId, LOCAL_ENDPOINT_ID);
+
+  // Unknown HTTP target with appConfig: null and only 1 DOM signal or unanchored SSH title must be rejected by Stage-2
+  assert.equal(
+    isConfirmedDesktopTarget({
+      target,
+      probedInfo: { ...probedInfo, hostDom: { hasTitlebar: true } },
+      localHubInfo,
+    }),
+    false
+  );
+  assert.equal(
+    isConfirmedDesktopTarget({
+      target: { ...target, title: 'Fix (SSH: 10.11.98.15) bug - DevServer' },
+      probedInfo: { ...probedInfo, title: 'Fix (SSH: 10.11.98.15) bug - DevServer' },
+      localHubInfo,
+    }),
+    false
+  );
+
+  // 3. Hanging HTTP fetch reserves budget for /connect-websocket fallback, caches ws transport,
+  //    and preserves ws transport cache when WS returns an application-level RPC error frame
+  let fetchCalls = 0;
+  let wsCalls = 0;
+  let nextWsAppError = '';
+  class FakeWebSocket {
+    constructor(url) {
+      wsCalls += 1;
+      this.url = url;
+      this.listeners = new Map();
+      setTimeout(() => this._emit('open', {}), 15);
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    }
+    _emit(type, ev) {
+      for (const fn of this.listeners.get(type) || []) fn(ev);
+    }
+    send(raw) {
+      const msg = JSON.parse(raw);
+      const errMsg = nextWsAppError;
+      nextWsAppError = '';
+      setTimeout(() => {
+        this._emit('message', {
+          data: JSON.stringify(
+            errMsg
+              ? { streamId: msg.streamId, type: 'error', error: errMsg }
+              : {
+                  streamId: msg.streamId,
+                  payload: { userStatus: { ok: true, method: msg.procedure } },
+                }
+          ),
+        });
+      }, 15);
+    }
+    close() {}
+  }
+
+  const fakeWindow = {
+    location: { origin: 'http://127.0.0.1:54321', protocol: 'http:', host: '127.0.0.1:54321' },
+    __APP_CONFIG__: {},
+    fetch: (_url, init) => {
+      fetchCalls += 1;
+      return new Promise((_resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('hanging fetch')), 10000);
+        init?.signal?.addEventListener('abort', () => {
+          clearTimeout(timer);
+          reject(new Error('fetch aborted'));
+        });
+      });
+    },
+    WebSocket: FakeWebSocket,
+  };
+  const ctx = vm.createContext({
+    window: fakeWindow,
+    AbortSignal,
+    Date,
+    Math,
+    Promise,
+    Error,
+    JSON,
+    Number,
+    String,
+    Boolean,
+    setTimeout,
+    clearTimeout,
+  });
+
+  const expr1 = buildWindowRemoteRpcExpression('GetUserStatus', {}, 2500, 'http://127.0.0.1:54321');
+  const t0 = Date.now();
+  const res1 = await vm.runInContext(expr1, ctx);
+  assert.equal(res1.ok, true);
+  assert.equal(res1.transport, 'ws');
+  assert.equal(fetchCalls, 1);
+  assert.equal(wsCalls, 1);
+  assert.equal(fakeWindow.__agUmRemoteRpcTransport, 'ws');
+  assert.ok(Date.now() - t0 < 2400);
+
+  const expr2 = buildWindowRemoteRpcExpression('GetAllCascadeTrajectories', {}, 2500, 'http://127.0.0.1:54321');
+  const res2 = await vm.runInContext(expr2, ctx);
+  assert.equal(res2.ok, true);
+  assert.equal(res2.transport, 'ws');
+  assert.equal(fetchCalls, 1, 'second call skips fetch after ws transport is cached');
+  assert.equal(wsCalls, 2);
+
+  nextWsAppError = 'cascade not found';
+  const expr3 = buildWindowRemoteRpcExpression('GetCascadeTrajectory', { cascadeId: 'deleted' }, 2500, 'http://127.0.0.1:54321');
+  const res3 = await vm.runInContext(expr3, ctx);
+  assert.equal(res3.ok, false);
+  assert.match(res3.error, /cascade not found/);
+  assert.equal(fetchCalls, 1, 'WS application error must not fall back to hanging fetch');
+  assert.equal(fakeWindow.__agUmRemoteRpcTransport, 'ws', 'WS application error must keep ws transport cached');
+
+  // 4. Dual-controller lease protection: follower start() & ensureBridgeServer() must not overwrite live leader or leak a listening socket,
+  //    and leader stop() releases leadership while preserving sticky bridgePort/bridgeToken
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-monitor-lease-test-'));
+  const leasePath = path.join(tempDir, 'window-bridge-lease.json');
+  try {
+    const otherLivePid = process.ppid;
+    assert.ok(otherLivePid > 0 && otherLivePid !== process.pid);
+    fs.writeFileSync(
+      leasePath,
+      JSON.stringify({
+        pid: otherLivePid,
+        bundleVersion: '1.3.7:9999999999999',
+        bridgePort: 51234,
+        bridgeToken: 'a'.repeat(64),
+        updatedAtMs: Date.now(),
+      })
+    );
+    const follower = createWindowBridgeController({
+      handleApiRequest: async () => ({ status: 200, body: '{}' }),
+      readAssetFn: async () => '',
+      getSettingsFn: () => ({ enableWindowOverlay: true, windowMountMode: 'composer' }),
+      getBundleVersionFn: () => '1.3.7:9999999999999',
+      env: { ANTIGRAVITY_DEVTOOLS_PORT_FILE: path.join(tempDir, 'nonexistent-port-file') },
+      leaseFilePath: leasePath,
+      autoConfigureIdeArgv: false,
+    });
+    follower.start();
+    const ensuredFollower = await follower.ensureBridgeServer();
+    assert.equal(ensuredFollower.port, 0);
+    await new Promise((r) => setTimeout(r, 200));
+    const afterStartLease = JSON.parse(fs.readFileSync(leasePath, 'utf8'));
+    assert.equal(afterStartLease.pid, otherLivePid);
+    assert.equal(afterStartLease.bridgePort, 51234);
+    assert.equal(follower.getBridgeInfo().running, false);
+    await follower.stop();
+
+    // Leader acquires fresh lease, then stop() releases pid/updatedAtMs while retaining sticky port/token
+    fs.rmSync(leasePath, { force: true });
+    const leader = createWindowBridgeController({
+      handleApiRequest: async () => ({ status: 200, body: '{}' }),
+      readAssetFn: async () => '',
+      getSettingsFn: () => ({ enableWindowOverlay: true, windowMountMode: 'composer' }),
+      getBundleVersionFn: () => '1.3.8:9999999999999',
+      env: { ANTIGRAVITY_DEVTOOLS_PORT_FILE: path.join(tempDir, 'nonexistent-port-file') },
+      leaseFilePath: leasePath,
+      autoConfigureIdeArgv: false,
+    });
+    const leaderInfo = await leader.ensureBridgeServer();
+    assert.ok(leaderInfo.port > 0);
+    const activeLease = JSON.parse(fs.readFileSync(leasePath, 'utf8'));
+    assert.equal(activeLease.pid, process.pid);
+    await leader.stop();
+    const releasedLease = JSON.parse(fs.readFileSync(leasePath, 'utf8'));
+    assert.equal(releasedLease.pid, 0);
+    assert.equal(releasedLease.updatedAtMs, 0);
+    assert.equal(releasedLease.bridgePort, leaderInfo.port);
+    assert.equal(releasedLease.bridgeToken, leaderInfo.token);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('Remote-SSH performance and retry hardening: Tier-1 gating matches ls-rpc, shared deadline clamps slow polls, and httpClient prevents cross-endpoint or 4x retries', async () => {
+  // 1. Endpoint without csrfToken (Antigravity 2.40+ SSH) runs GetUserStatus & GetAllCascadeTrajectories in parallel
+  let now = Date.UTC(2026, 11, 22, 10, 0, 0);
+  const h = backendHarness({ clock: () => now });
+  const epNoCsrf = h.registerRemoteEndpoint({
+    origin: 'http://127.0.0.1:54321',
+    baseUrl: 'http://127.0.0.1:54321',
+    csrfToken: '',
+    wsUrl: 'ws://127.0.0.1:9222/devtools/page/ssh-240',
+    label: 'ssh-240',
+    stableHostKey: 'ssh-240',
+  });
+  let inFlightCount = 0;
+  let maxConcurrentRpc = 0;
+  let releaseBoth;
+  const bothEntered = new Promise((resolve) => {
+    releaseBoth = resolve;
+  });
+  let enteredMethods = new Set();
+
+  h.setRemoteWindowRpcInvoker(async (_ep, method) => {
+    inFlightCount += 1;
+    maxConcurrentRpc = Math.max(maxConcurrentRpc, inFlightCount);
+    enteredMethods.add(method);
+    if (enteredMethods.has('GetUserStatus') && enteredMethods.has('GetAllCascadeTrajectories')) {
+      releaseBoth();
+    }
+    await Promise.race([bothEntered, new Promise((r) => setTimeout(r, 80))]);
+    inFlightCount -= 1;
+    if (method === 'GetUserStatus') return { userStatus: { cascadeModelConfigData: { clientModelConfigs: [] } } };
+    if (method === 'GetAllCascadeTrajectories') return { trajectorySummaries: {} };
+    return {};
+  });
+
+  const parallelRes = await h.executeTelemetryAction({ range: 'today' }, { endpointId: epNoCsrf.id });
+  assert.equal(parallelRes.status, 200);
+  assert.equal(maxConcurrentRpc, 2, '2.40+ remote endpoint without csrfToken must fetch models and sources in parallel');
+
+  // 2. Shared 22s remote telemetry deadline clamps trajectory RPC timeout after slow summary/status fetch
+  const epSlow = h.registerRemoteEndpoint({
+    origin: 'http://127.0.0.1:54322',
+    baseUrl: 'http://127.0.0.1:54322',
+    csrfToken: '',
+    wsUrl: 'ws://127.0.0.1:9222/devtools/page/ssh-slow',
+    label: 'ssh-slow',
+    stableHostKey: 'ssh-slow',
+  });
+  const slowCid = '55555555-5555-4555-8555-000000000001';
+  const observedTrajTimeouts = [];
+  h.setRemoteWindowRpcInvoker(async (_ep, method, _body, timeoutMs) => {
+    if (method === 'GetUserStatus') {
+      return { userStatus: { cascadeModelConfigData: { clientModelConfigs: [] } } };
+    }
+    if (method === 'GetAllCascadeTrajectories') {
+      now += 15_000;
+      return {
+        trajectorySummaries: {
+          [slowCid]: {
+            stepCount: 1,
+            createdTime: new Date(now).toISOString(),
+            lastModifiedTime: new Date(now).toISOString(),
+            status: 'CASCADE_RUN_STATUS_RUNNING',
+          },
+        },
+      };
+    }
+    if (method === 'GetCascadeTrajectory') {
+      observedTrajTimeouts.push(timeoutMs);
+      return { trajectory: { steps: [] } };
+    }
+    return {};
+  });
+  await h.executeTelemetryAction({ conversationId: slowCid, range: 'today' }, { endpointId: epSlow.id });
+  assert.equal(observedTrajTimeouts.length, 1);
+  assert.equal(observedTrajTimeouts[0], 7_000, 'trajectory RPC timeout must clamp to remaining 22s shared deadline (22s - 15s = 7s)');
+
+  // 3. httpClient retry & endpoint-isolation hardening
+  const { callSidecarApi, deliverCdpBridgeResponses, abortSidecarApiKey } = await import('../src/core/httpClient.js');
+  const prevWindow = globalThis.window;
+  try {
+    // 3a. Sidecar Webview (!bridge) GET 503 executes 3 attempts (initial + 2 backoff retries), NOT 4
+    let webviewAttempts = 0;
+    globalThis.window = {
+      sidecar: {
+        fetch: async () => {
+          webviewAttempts += 1;
+          return {
+            ok: false,
+            status: 503,
+            json: async () => ({ error: 'Backend worker is restarting', retryable: true }),
+          };
+        },
+      },
+    };
+    await assert.rejects(
+      () => callSidecarApi('/api/telemetry?range=today', { abortKey: 'webview-503' }),
+      (err) => err.httpStatus === 503
+    );
+    assert.equal(webviewAttempts, 3, 'Sidecar webview 503 must not stack an extra 180ms 4th retry');
+
+    // 3b. Bridge disappearing during 503 retry must abort instead of falling back to host relative URL
+    const seenUrls = [];
+    const disappearingBridge = {
+      port: 18766,
+      token: 'tok-disappear',
+      [WINDOW_BRIDGE_ENDPOINT_KEY]: 'remote:ssh-gone-1234567890ab',
+      transportMode: 'http',
+    };
+    globalThis.window = {
+      [WINDOW_BRIDGE_KEY]: disappearingBridge,
+      fetch: async (url) => {
+        seenUrls.push(url);
+        delete globalThis.window[WINDOW_BRIDGE_KEY];
+        return {
+          ok: false,
+          status: 503,
+          json: async () => ({ error: 'Remote endpoint initializing', retryable: true }),
+        };
+      },
+    };
+    await assert.rejects(
+      () => callSidecarApi('/api/telemetry?range=today', { abortKey: 'bridge-gone' }),
+      (err) => err.name === 'AbortError'
+    );
+    assert.deepEqual(seenUrls, ['http://127.0.0.1:18766/api/telemetry?range=today']);
+
+    // 3c. In-place endpoint switch during CDP 503 backoff must abort instead of enqueuing onto new endpoint
+    const cdpSwitchBridge = {
+      port: 18767,
+      token: 'tok-cdp-switch',
+      [WINDOW_BRIDGE_ENDPOINT_KEY]: 'remote:ssh-old-1234567890ab',
+      transportMode: 'cdp',
+      rpcQueue: [],
+      rpcPending: new Map(),
+    };
+    globalThis.window = {
+      [WINDOW_BRIDGE_KEY]: cdpSwitchBridge,
+      fetch: async () => {
+        throw new Error('HTTP must not be called');
+      },
+    };
+    const cdpSwitchPromise = callSidecarApi('/api/cache/rebuild', {
+      method: 'POST',
+      body: {},
+      cdpTimeoutMs: 5000,
+    });
+    assert.equal(cdpSwitchBridge.rpcQueue.length, 1);
+    const firstReqId = cdpSwitchBridge.rpcQueue.shift().id;
+    deliverCdpBridgeResponses([
+      { id: firstReqId, ok: false, status: 503, retryable: true, error: 'Remote endpoint initializing' },
+    ]);
+    // Mutate endpointId in-place (just like WindowOverlayShell.updateBridge) during the 750ms backoff
+    cdpSwitchBridge[WINDOW_BRIDGE_ENDPOINT_KEY] = LOCAL_ENDPOINT_ID;
+    await assert.rejects(cdpSwitchPromise, (err) => err.name === 'AbortError');
+    assert.equal(cdpSwitchBridge.rpcQueue.length, 0, 'stale remote POST must not enqueue onto switched local endpoint');
+
+    // 3d. deliverCdpBridgeResponses propagates retryable so POST /api/cache/rebuild retries once on CDP 503 and succeeds
+    const cdpRetryBridge = {
+      port: 18768,
+      token: 'tok-cdp-retry',
+      [WINDOW_BRIDGE_ENDPOINT_KEY]: 'remote:ssh-retry-1234567890ab',
+      transportMode: 'cdp',
+      rpcQueue: [],
+      rpcPending: new Map(),
+    };
+    globalThis.window = { [WINDOW_BRIDGE_KEY]: cdpRetryBridge };
+    const cdpRetryPromise = callSidecarApi('/api/cache/rebuild', {
+      method: 'POST',
+      body: {},
+      cdpTimeoutMs: 5000,
+    });
+    const req1 = cdpRetryBridge.rpcQueue.shift();
+    deliverCdpBridgeResponses([
+      { id: req1.id, ok: false, status: 503, retryable: true, error: 'Remote endpoint initializing' },
+    ]);
+    // Wait for 750ms backoff to enqueue the retry
+    await new Promise((r) => setTimeout(r, 850));
+    assert.equal(cdpRetryBridge.rpcQueue.length, 1, 'retryable CDP 503 POST must retry once');
+    const req2 = cdpRetryBridge.rpcQueue.shift();
+    deliverCdpBridgeResponses([{ id: req2.id, ok: true, status: 200, data: { ok: true } }]);
+    const cdpRetryOut = await cdpRetryPromise;
+    assert.equal(cdpRetryOut.ok, true);
+
+    // 3e. abortSidecarApiKey cancels sleeping 503 backoff immediately without waiting 650ms
+    globalThis.window = {
+      sidecar: {
+        fetch: async () => ({
+          ok: false,
+          status: 503,
+          json: async () => ({ error: 'restarting', retryable: true }),
+        }),
+      },
+    };
+    const tAbort0 = Date.now();
+    const abortablePromise = callSidecarApi('/api/telemetry?range=today', { abortKey: 'instant-abort' });
+    await new Promise((r) => setTimeout(r, 30));
+    abortSidecarApiKey('instant-abort');
+    await assert.rejects(abortablePromise, (err) => err.name === 'AbortError');
+    assert.ok(Date.now() - tAbort0 < 400, 'abort during 650ms backoff must reject immediately');
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
+
+  // 4. Unregistered remote endpoint recovery cooldown prevents repeated syncAllWindows storms
+  const cooldownDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-monitor-cooldown-'));
+  let cdpListHits = 0;
+  const mockCdpSrv = http.createServer((_req, res) => {
+    cdpListHits += 1;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end('[]');
+  });
+  await new Promise((resolve) => mockCdpSrv.listen(0, '127.0.0.1', resolve));
+  const cdpPortFile = path.join(cooldownDir, 'DevToolsActivePort');
+  fs.writeFileSync(cdpPortFile, `${mockCdpSrv.address().port}\n/devtools/browser/test`, 'utf8');
+  const cooldownCtrl = createWindowBridgeController({
+    handleApiRequest: async () => ({
+      status: 503,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'Remote endpoint initializing', retryable: true }),
+    }),
+    readAssetFn: async () => '',
+    getSettingsFn: () => ({ enableWindowOverlay: true, windowMountMode: 'composer' }),
+    getBundleVersionFn: () => '1.3.8:9999999999999',
+    env: { ANTIGRAVITY_DEVTOOLS_PORT_FILE: cdpPortFile },
+    autoConfigureIdeArgv: false,
+  });
+  try {
+    const { port, token } = await cooldownCtrl.ensureBridgeServer();
+    await cooldownCtrl.syncAllWindows();
+    const hitsAfterInit = cdpListHits;
+    for (let i = 0; i < 3; i += 1) {
+      const r = await fetch(`http://127.0.0.1:${port}/api/telemetry?range=today`, {
+        headers: {
+          Origin: 'https://127.0.0.1:54321',
+          'X-Usage-Monitor-Token': token,
+          [WINDOW_BRIDGE_ENDPOINT_HEADER]: 'remote:ssh-nonexistent-1234567890ab',
+        },
+      });
+      assert.equal(r.status, 503);
+    }
+    assert.equal(
+      cdpListHits,
+      hitsAfterInit + 1,
+      'repeated requests for a missing remote endpoint must hit cooldown after one recovery sync'
+    );
+  } finally {
+    await cooldownCtrl.stop();
+    await new Promise((resolve) => mockCdpSrv.close(resolve));
+    fs.rmSync(cooldownDir, { recursive: true, force: true });
+  }
+});
+
+test('Round-2 regressions: unanchored title isolation, connection-scoped telemetry dedup, fast lease release during slow HTTP, concurrent GET CDP batch delivery, and fetch-first WS appError preservation', async () => {
+  // 1. H1: Unanchored (SSH: ...) in conversation title must NOT generate stableHostKey or merge distinct remote targets
+  const unanchored = extractRemoteHostMetadata({ isRemote: true }, 'Fix (SSH: demo) bug - Antigravity');
+  assert.equal(unanchored.hasExplicitRemoteFlag, true);
+  assert.equal(unanchored.hasRemoteTitleTag, false);
+  assert.equal(unanchored.stableHostKey, '');
+
+  const epOne = registerRemoteEndpoint({
+    origin: 'http://127.0.0.1:54401',
+    baseUrl: 'http://127.0.0.1:54401',
+    wsUrl: 'ws://127.0.0.1:9222/devtools/page/unanchored-1',
+    stableHostKey: unanchored.stableHostKey,
+    label: unanchored.hostLabel || 'SSH:54401',
+  });
+  const epTwo = registerRemoteEndpoint({
+    origin: 'http://127.0.0.1:54402',
+    baseUrl: 'http://127.0.0.1:54402',
+    wsUrl: 'ws://127.0.0.1:9222/devtools/page/unanchored-2',
+    stableHostKey: unanchored.stableHostKey,
+    label: unanchored.hostLabel || 'SSH:54402',
+  });
+  try {
+    assert.notEqual(epOne.id, epTwo.id, 'distinct remote origins with unanchored SSH titles must keep distinct endpointIds');
+    assert.equal(epOne.targets.size, 1);
+    assert.equal(epTwo.targets.size, 1);
+  } finally {
+    clearRemoteEndpointRegistry();
+  }
+
+  // 2. H2: Outer inFlightRequests deduplication & fast snapshot must isolate reconnected remote connections
+  const h = backendHarness({});
+  const epReconn = h.registerRemoteEndpoint({
+    origin: 'http://127.0.0.1:51000',
+    baseUrl: 'http://127.0.0.1:51000',
+    csrfToken: '',
+    wsUrl: 'ws://127.0.0.1:9222/devtools/page/reconn-1',
+    label: 'old-conn',
+    stableHostKey: 'reconn-host',
+  });
+  let releaseFirstConn;
+  const firstConnGate = new Promise((resolve) => {
+    releaseFirstConn = resolve;
+  });
+  const seenBaseUrls = [];
+  h.setRemoteWindowRpcInvoker(async (ep, method) => {
+    const snapBaseUrl = ep.baseUrl;
+    if (method === 'GetAllCascadeTrajectories') {
+      seenBaseUrls.push(snapBaseUrl);
+      if (snapBaseUrl === 'http://127.0.0.1:51000') {
+        await firstConnGate;
+      }
+      return { trajectorySummaries: {} };
+    }
+    if (method === 'GetUserStatus') {
+      return { userStatus: { cascadeModelConfigData: { clientModelConfigs: [] } } };
+    }
+    return {};
+  });
+
+  const firstPromise = h.executeTelemetryAction({ range: 'today' }, { endpointId: epReconn.id });
+  await new Promise((r) => setTimeout(r, 25));
+  // Reconnect same stable endpoint to a new port while first request is still in-flight
+  h.registerRemoteEndpoint({
+    origin: 'http://127.0.0.1:52000',
+    baseUrl: 'http://127.0.0.1:52000',
+    csrfToken: '',
+    wsUrl: 'ws://127.0.0.1:9222/devtools/page/reconn-2',
+    label: 'new-conn',
+    stableHostKey: 'reconn-host',
+  });
+  const secondRes = await h.executeTelemetryAction({ range: 'today' }, { endpointId: epReconn.id });
+  assert.equal(secondRes.status, 200);
+  assert.equal(JSON.parse(secondRes.body).endpoint.label, 'new-conn');
+  assert.deepEqual(seenBaseUrls, ['http://127.0.0.1:51000', 'http://127.0.0.1:52000']);
+
+  // Now complete first request and verify it does NOT overwrite new connection's fast snapshot
+  releaseFirstConn();
+  const firstRes = await firstPromise;
+  assert.equal(firstRes.status, 200);
+  assert.equal(JSON.parse(firstRes.body).endpoint.label, 'old-conn');
+  const fastAfterStale = await h.executeTelemetryAction(
+    { range: 'today', scope: 'consumption' },
+    { endpointId: epReconn.id }
+  );
+  assert.equal(JSON.parse(fastAfterStale.body).endpoint.label, 'new-conn');
+
+  // 3. M1: Active slow HTTP request must NOT block stop() from releasing lease promptly within worker exit deadline
+  const leaseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-monitor-stop-lease-'));
+  const leaseFile = path.join(leaseDir, 'window-bridge-lease.json');
+  let releaseSlowHttp;
+  const slowHttpGate = new Promise((resolve) => {
+    releaseSlowHttp = resolve;
+  });
+  const slowHttpCtrl = createWindowBridgeController({
+    handleApiRequest: async () => {
+      await slowHttpGate;
+      return { status: 200, contentType: 'application/json', body: '{}' };
+    },
+    readAssetFn: async () => '',
+    getSettingsFn: () => ({ enableWindowOverlay: true, windowMountMode: 'composer' }),
+    getBundleVersionFn: () => '1.3.8:9999999999999',
+    env: { ANTIGRAVITY_DEVTOOLS_PORT_FILE: path.join(leaseDir, 'none') },
+    leaseFilePath: leaseFile,
+    autoConfigureIdeArgv: false,
+  });
+  try {
+    const { port, token } = await slowHttpCtrl.ensureBridgeServer();
+    const pendingHttp = fetch(`http://127.0.0.1:${port}/api/telemetry?range=today`, {
+      headers: {
+        Origin: 'https://127.0.0.1:54321',
+        'X-Usage-Monitor-Token': token,
+      },
+    }).catch(() => null);
+    await new Promise((r) => setTimeout(r, 30));
+    const stopStart = Date.now();
+    await slowHttpCtrl.stop();
+    const stopElapsed = Date.now() - stopStart;
+    const afterStopLease = JSON.parse(fs.readFileSync(leaseFile, 'utf8'));
+    assert.equal(afterStopLease.pid, 0, 'lease pid must be released immediately on stop()');
+    assert.equal(afterStopLease.updatedAtMs, 0);
+    assert.ok(stopElapsed < 1000, `stop() must finish well within 1200ms worker timeout (${stopElapsed}ms)`);
+    releaseSlowHttp();
+    await pendingHttp;
+  } finally {
+    fs.rmSync(leaseDir, { recursive: true, force: true });
+  }
+
+  // 4. M2: CDP rpcBatch executes independent GET items concurrently and delivers each result immediately
+  const batchDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-monitor-cdp-batch-'));
+  const batchCdpSrv = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(
+      JSON.stringify([
+        {
+          id: 'P1',
+          type: 'page',
+          url: 'https://127.0.0.1:54410/c/11111111-1111-1111-1111-111111111111',
+          title: 'Antigravity',
+          webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/P1',
+        },
+      ])
+    );
+  });
+  await new Promise((resolve) => batchCdpSrv.listen(0, '127.0.0.1', resolve));
+  const batchPortFile = path.join(batchDir, 'DevToolsActivePort');
+  fs.writeFileSync(batchPortFile, `${batchCdpSrv.address().port}\n/devtools/browser/batch`, 'utf8');
+  const deliveredBatches = [];
+  const batchCtx = vm.createContext({
+    window: {
+      location: { origin: 'https://127.0.0.1:54410', href: 'https://127.0.0.1:54410/c/11111111-1111-1111-1111-111111111111' },
+      innerWidth: 1200,
+      innerHeight: 800,
+      __APP_CONFIG__: { productName: 'Antigravity', appVersion: '2.42.0' },
+    },
+    document: { title: 'Antigravity', hidden: false, querySelector: () => ({}), querySelectorAll: () => [] },
+  });
+  batchCtx.window.__AGUsageMonitorBridge = {
+    port: 0,
+    token: 'tok',
+    endpointId: LOCAL_ENDPOINT_ID,
+    transportMode: 'cdp',
+    rpcQueue: [
+      { id: 'get-1', path: '/api/telemetry?range=today', method: 'GET' },
+      { id: 'get-2', path: '/api/telemetry?range=7d', method: 'GET' },
+    ],
+  };
+  batchCtx.window.__AGUsageMonitorOverlay = {
+    bundleVersion: '1.3.8:9999999999999',
+    ensureAlive: () => true,
+    getDockKind: () => 'composer',
+    getMountMode: () => 'composer',
+    updateBridge: (next) => Object.assign(batchCtx.window.__AGUsageMonitorBridge, next),
+    deliverRpc: (items) => {
+      deliveredBatches.push(items);
+    },
+    dispose: () => {},
+  };
+  class BatchMockWs {
+    constructor() {
+      this.listeners = new Map();
+      queueMicrotask(() => this._emit('open', {}));
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    }
+    _emit(type, ev) {
+      for (const fn of this.listeners.get(type) || []) fn(ev);
+    }
+    send(raw) {
+      const msg = JSON.parse(raw);
+      const val = vm.runInContext(msg.params.expression, batchCtx);
+      queueMicrotask(() =>
+        this._emit('message', { data: JSON.stringify({ id: msg.id, result: { result: { value: val } } }) })
+      );
+    }
+    close() {}
+  }
+  let concurrentGets = 0;
+  let maxConcurrentGets = 0;
+  let releaseBothGets;
+  const bothGetsEntered = new Promise((r) => {
+    releaseBothGets = r;
+  });
+  const batchCtrl = createWindowBridgeController({
+    handleApiRequest: async (_pathname, _method, data) => {
+      concurrentGets += 1;
+      maxConcurrentGets = Math.max(maxConcurrentGets, concurrentGets);
+      if (concurrentGets >= 2) releaseBothGets();
+      await Promise.race([bothGetsEntered, new Promise((r) => setTimeout(r, 100))]);
+      concurrentGets -= 1;
+      return { status: 200, contentType: 'application/json', body: JSON.stringify({ range: data.range }) };
+    },
+    readAssetFn: async () => '',
+    getSettingsFn: () => ({ enableWindowOverlay: true, windowMountMode: 'composer' }),
+    getBundleVersionFn: () => '1.3.8:9999999999999',
+    getLocalHubPortsFn: () => ({
+      allPorts: new Set([54410]),
+      httpPorts: new Set(),
+      httpsPorts: new Set([54410]),
+      csrfTokens: new Set(),
+    }),
+    env: { ANTIGRAVITY_DEVTOOLS_PORT_FILE: batchPortFile },
+    WebSocketImpl: BatchMockWs,
+    autoConfigureIdeArgv: false,
+  });
+  try {
+    const syncRes = await batchCtrl.syncAllWindows();
+    assert.equal(syncRes.relayedRpcCount, 2);
+    assert.equal(maxConcurrentGets, 2, 'independent GET items in CDP rpcBatch must run concurrently');
+    assert.equal(deliveredBatches.length, 2, 'each completed GET item is delivered immediately');
+  } finally {
+    await batchCtrl.stop();
+    await new Promise((resolve) => batchCdpSrv.close(resolve));
+    fs.rmSync(batchDir, { recursive: true, force: true });
+  }
+
+  // 5. M3: Fetch-first 401 -> WS application error preserves WS error, caches ws transport, and avoids cross-target retries
+  let evalTargetCalls = 0;
+  const appErrWindow = {
+    location: { origin: 'http://127.0.0.1:54420', protocol: 'http:', host: '127.0.0.1:54420' },
+    __APP_CONFIG__: {},
+    fetch: async () => ({ ok: false, status: 401, text: async () => 'Unauthorized' }),
+    WebSocket: class {
+      constructor() {
+        this.listeners = new Map();
+        queueMicrotask(() => this._emit('open', {}));
+      }
+      addEventListener(type, fn) {
+        if (!this.listeners.has(type)) this.listeners.set(type, []);
+        this.listeners.get(type).push(fn);
+      }
+      _emit(type, ev) {
+        for (const fn of this.listeners.get(type) || []) fn(ev);
+      }
+      send(raw) {
+        const msg = JSON.parse(raw);
+        queueMicrotask(() =>
+          this._emit('message', {
+            data: JSON.stringify({ streamId: msg.streamId, type: 'error', error: 'cascade not found' }),
+          })
+        );
+      }
+      close() {}
+    },
+  };
+  const appErrCtx = vm.createContext({
+    window: appErrWindow,
+    AbortController,
+    Date,
+    Math,
+    Promise,
+    Error,
+    JSON,
+    Number,
+    String,
+    Boolean,
+    setTimeout,
+    clearTimeout,
+  });
+  const appErrExpr = buildWindowRemoteRpcExpression('GetCascadeTrajectory', { cascadeId: 'missing' }, 2500, 'http://127.0.0.1:54420');
+  const appErrVal = await vm.runInContext(appErrExpr, appErrCtx);
+  assert.equal(appErrVal.ok, false);
+  assert.equal(appErrVal.appError, true);
+  assert.match(appErrVal.error, /cascade not found/);
+  assert.equal(appErrWindow.__agUmRemoteRpcTransport, 'ws', 'fetch-first WS appError must still cache ws transport');
+
+  class AppErrTargetWs {
+    constructor() {
+      evalTargetCalls += 1;
+      this.listeners = new Map();
+      queueMicrotask(() => this._emit('open', {}));
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    }
+    _emit(type, ev) {
+      for (const fn of this.listeners.get(type) || []) fn(ev);
+    }
+    send(raw) {
+      const msg = JSON.parse(raw);
+      queueMicrotask(() =>
+        this._emit('message', {
+          data: JSON.stringify({
+            id: msg.id,
+            result: { result: { value: { ok: false, appError: true, status: 0, error: 'cascade not found' } } },
+          }),
+        })
+      );
+    }
+    close() {}
+  }
+  const appErrCtrl = createWindowBridgeController({
+    handleApiRequest: async () => ({ status: 200, body: '{}' }),
+    readAssetFn: async () => '',
+    WebSocketImpl: AppErrTargetWs,
+    autoConfigureIdeArgv: false,
+  });
+  const multiTargetEp = {
+    id: 'remote:ssh-app-err-1234567890ab',
+    origin: 'http://127.0.0.1:54420',
+    targets: new Map([
+      ['ws://127.0.0.1:9222/devtools/page/T1', { wsUrl: 'ws://127.0.0.1:9222/devtools/page/T1', origin: 'http://127.0.0.1:54420', lastSeenMs: 200 }],
+      ['ws://127.0.0.1:9222/devtools/page/T2', { wsUrl: 'ws://127.0.0.1:9222/devtools/page/T2', origin: 'http://127.0.0.1:54420', lastSeenMs: 100 }],
+    ]),
+  };
+  await assert.rejects(
+    () => appErrCtrl.invokeRemoteWindowRpc(multiTargetEp, 'GetCascadeTrajectory', { cascadeId: 'missing' }, 2500),
+    /cascade not found/
+  );
+  assert.equal(evalTargetCalls, 1, 'WS application error must fail fast without retrying sibling CDP targets');
+
+  // 6. Round-3 edge checks:
+  // 6a. invokeRemoteWindowRpc respects tight 1000ms total timeout without adding +500ms floor overshoot
+  class HangingCdpWs {
+    constructor() {
+      this.listeners = new Map();
+      queueMicrotask(() => this._emit('open', {}));
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    }
+    _emit(type, ev) {
+      for (const fn of this.listeners.get(type) || []) fn(ev);
+    }
+    send() {}
+    close() {}
+  }
+  const tightCtrl = createWindowBridgeController({
+    handleApiRequest: async () => ({ status: 200, body: '{}' }),
+    readAssetFn: async () => '',
+    WebSocketImpl: HangingCdpWs,
+    autoConfigureIdeArgv: false,
+  });
+  const tTight0 = Date.now();
+  await assert.rejects(
+    () => tightCtrl.invokeRemoteWindowRpc(multiTargetEp, 'GetUserStatus', {}, 1000),
+    /timeout/i
+  );
+  assert.ok(Date.now() - tTight0 < 1350, `1000ms invokeRemoteWindowRpc must not overshoot to 1500ms (${Date.now() - tTight0}ms)`);
+
+  // 6b. ABA reconnect (A -> B -> A) increments connectionGen so in-flight dedup & fast snapshot never reuse stale A1
+  const hAba = backendHarness({});
+  const epAba = hAba.registerRemoteEndpoint({
+    origin: 'http://127.0.0.1:51000',
+    baseUrl: 'http://127.0.0.1:51000',
+    csrfToken: '',
+    wsUrl: 'ws://127.0.0.1:9222/devtools/page/aba-1',
+    label: 'conn-A1',
+    stableHostKey: 'aba-host',
+  });
+  let releaseA1;
+  const a1Gate = new Promise((resolve) => {
+    releaseA1 = resolve;
+  });
+  let abaTrajCalls = 0;
+  hAba.setRemoteWindowRpcInvoker(async (ep, method) => {
+    if (method === 'GetUserStatus') {
+      return { userStatus: { cascadeModelConfigData: { clientModelConfigs: [] } } };
+    }
+    if (method === 'GetAllCascadeTrajectories') {
+      abaTrajCalls += 1;
+      if (abaTrajCalls === 1) await a1Gate;
+      return { trajectorySummaries: {} };
+    }
+    return {};
+  });
+  const pA1 = hAba.executeTelemetryAction({ range: 'today' }, { endpointId: epAba.id });
+  await new Promise((r) => setTimeout(r, 25));
+  hAba.registerRemoteEndpoint({
+    origin: 'http://127.0.0.1:52000',
+    baseUrl: 'http://127.0.0.1:52000',
+    csrfToken: '',
+    wsUrl: 'ws://127.0.0.1:9222/devtools/page/aba-1',
+    label: 'conn-B',
+    stableHostKey: 'aba-host',
+  });
+  hAba.registerRemoteEndpoint({
+    origin: 'http://127.0.0.1:51000',
+    baseUrl: 'http://127.0.0.1:51000',
+    csrfToken: '',
+    wsUrl: 'ws://127.0.0.1:9222/devtools/page/aba-1',
+    label: 'conn-A2',
+    stableHostKey: 'aba-host',
+  });
+  assert.equal(epAba.connectionGen, 3, 'A -> B -> A reconnect must monotonically increment connectionGen');
+  const pA2Res = await hAba.executeTelemetryAction({ range: 'today' }, { endpointId: epAba.id });
+  assert.equal(JSON.parse(pA2Res.body).endpoint.label, 'conn-A2');
+  assert.equal(abaTrajCalls, 2, 'ABA reconnect must not reuse stale in-flight Promise from A1');
+  releaseA1();
+  await pA1;
+  const fastAfterAba = await hAba.executeTelemetryAction(
+    { range: 'today', scope: 'consumption' },
+    { endpointId: epAba.id }
+  );
+  assert.equal(JSON.parse(fastAfterAba.body).endpoint.label, 'conn-A2');
+
+  // 6c. Multi-window same SSH host steady-state polls must keep connectionGen and fast snapshot cache stable
+  const hMulti = backendHarness({});
+  const epMulti1 = hMulti.registerRemoteEndpoint({
+    origin: 'http://127.0.0.1:57201',
+    baseUrl: 'http://127.0.0.1:57201',
+    csrfToken: '',
+    wsUrl: 'ws://127.0.0.1:9222/devtools/page/multi-w1',
+    label: 'multi-host',
+    stableHostKey: 'multi-host',
+  });
+  hMulti.registerRemoteEndpoint({
+    origin: 'http://127.0.0.1:57202',
+    baseUrl: 'http://127.0.0.1:57202',
+    csrfToken: '',
+    wsUrl: 'ws://127.0.0.1:9222/devtools/page/multi-w2',
+    label: 'multi-host',
+    stableHostKey: 'multi-host',
+  });
+  const steadyGen = epMulti1.connectionGen;
+  assert.equal(steadyGen, 2);
+  let multiRpcCalls = 0;
+  hMulti.setRemoteWindowRpcInvoker(async (_ep, method) => {
+    multiRpcCalls += 1;
+    if (method === 'GetUserStatus') {
+      return { userStatus: { cascadeModelConfigData: { clientModelConfigs: [] } } };
+    }
+    if (method === 'GetAllCascadeTrajectories') {
+      return { trajectorySummaries: {} };
+    }
+    return {};
+  });
+  await hMulti.executeTelemetryAction({ range: 'today' }, { endpointId: epMulti1.id });
+  const rpcCallsAfterWarmup = multiRpcCalls;
+  // Simulate 3 repeated syncAllWindows passes registering the same two unchanged windows
+  for (let i = 0; i < 3; i += 1) {
+    hMulti.registerRemoteEndpoint({
+      origin: 'http://127.0.0.1:57201',
+      baseUrl: 'http://127.0.0.1:57201',
+      csrfToken: '',
+      wsUrl: 'ws://127.0.0.1:9222/devtools/page/multi-w1',
+      label: 'multi-host',
+      stableHostKey: 'multi-host',
+    });
+    hMulti.registerRemoteEndpoint({
+      origin: 'http://127.0.0.1:57202',
+      baseUrl: 'http://127.0.0.1:57202',
+      csrfToken: '',
+      wsUrl: 'ws://127.0.0.1:9222/devtools/page/multi-w2',
+      label: 'multi-host',
+      stableHostKey: 'multi-host',
+    });
+  }
+  assert.equal(epMulti1.connectionGen, steadyGen, 'unchanged multi-window polls must not increment connectionGen');
+  const fastMultiRes = await hMulti.executeTelemetryAction(
+    { range: 'today', scope: 'consumption' },
+    { endpointId: epMulti1.id }
+  );
+  assert.equal(fastMultiRes.status, 200);
+  assert.equal(multiRpcCalls, rpcCallsAfterWarmup, 'fast consumption snapshot must stay warm across unchanged multi-window polls');
+
+  // 6d. CDP 503 skips 750ms backoff retry when total cdpTimeoutMs (500ms) cannot fit retry budget
+  const { callSidecarApi, deliverCdpBridgeResponses } = await import('../src/core/httpClient.js');
+  const prevWin = globalThis.window;
+  try {
+    const tightBridge = {
+      port: 18769,
+      token: 'tok-tight-cdp',
+      [WINDOW_BRIDGE_ENDPOINT_KEY]: 'remote:ssh-tight-1234567890ab',
+      transportMode: 'cdp',
+      rpcQueue: [],
+      rpcPending: new Map(),
+    };
+    globalThis.window = { [WINDOW_BRIDGE_KEY]: tightBridge };
+    const tCdp0 = Date.now();
+    const tightPromise = callSidecarApi('/api/telemetry?range=today', { cdpTimeoutMs: 500 });
+    assert.equal(tightBridge.rpcQueue.length, 1);
+    const reqTight = tightBridge.rpcQueue.shift();
+    deliverCdpBridgeResponses([
+      { id: reqTight.id, ok: false, status: 503, retryable: true, error: 'Remote endpoint initializing' },
+    ]);
+    await assert.rejects(tightPromise, (err) => err.httpStatus === 503);
+    assert.equal(tightBridge.rpcQueue.length, 0, 'exhausted 500ms CDP budget must not enqueue retry past deadline');
+    assert.ok(Date.now() - tCdp0 < 300, 'skipped CDP retry must fail immediately without sleeping 750ms');
+  } finally {
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+  }
 });
 
 

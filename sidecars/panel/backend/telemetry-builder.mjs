@@ -37,7 +37,7 @@ import { getCliStatusLineRuntimeStatus } from './cli-statusline-config.mjs';
 import { readLocalSummarySnapshot } from './cli-sqlite-reader.mjs';
 import { enumerateAndSyncConversations } from './local-scanner.mjs';
 import { ensureLsEndpointDiscovered } from './ls-discovery.mjs';
-import { callLsRpc } from './ls-rpc.mjs';
+import { callLsRpc, canRemoteEndpointTryTier1 } from './ls-rpc.mjs';
 import {
   buildDynamicModelMap,
   computeStepCost,
@@ -973,18 +973,33 @@ export function buildAgentUnitTelemetry({
   };
 }
 
+const REMOTE_TELEMETRY_TOTAL_BUDGET_MS = 22_000;
+
 async function readTelemetrySources(
   requestedConvId,
   forceRefresh,
-  endpoint = null
+  endpoint = null,
+  remoteDeadlineMs = 0
 ) {
   const isRemote = Boolean(endpoint && endpoint.isRemote);
   const localSummaries = isRemote
     ? { available: false, summariesObj: {}, sideQuestionParents: {} }
     : readLocalSummarySnapshot(undefined, { forceRefresh });
-  const allTrajRes = localSummaries.available
-    ? null
-    : await callLsRpc('GetAllCascadeTrajectories', {}, 5000, endpoint).catch(() => ({}));
+  let allTrajRes = null;
+  if (!localSummaries.available) {
+    const remainingBudgetMs =
+      isRemote && remoteDeadlineMs > 0 ? remoteDeadlineMs - Date.now() : 12000;
+    if (isRemote && remoteDeadlineMs > 0 && remainingBudgetMs < 1000) {
+      allTrajRes = {};
+    } else {
+      const rpcTimeoutMs = isRemote
+        ? Math.max(1000, Math.min(12000, remainingBudgetMs))
+        : 5000;
+      allTrajRes = await callLsRpc('GetAllCascadeTrajectories', {}, rpcTimeoutMs, endpoint).catch(
+        () => ({})
+      );
+    }
+  }
 
   return enumerateAndSyncConversations({
     summariesObj: localSummaries.available
@@ -995,16 +1010,20 @@ async function readTelemetrySources(
     requestedConvId,
     forceRefresh,
     endpoint,
+    remoteDeadlineMs: isRemote ? remoteDeadlineMs : 0,
   });
 }
 
 function getTelemetrySources(
   requestedConvId,
   forceRefresh,
-  endpoint = null
+  endpoint = null,
+  remoteDeadlineMs = 0
 ) {
-  const endpointKey = endpoint?.isRemote ? String(endpoint.id || 'remote') : LOCAL_ENDPOINT_ID;
-  const read = () => readTelemetrySources(requestedConvId, forceRefresh, endpoint);
+  const endpointKey = endpoint?.isRemote
+    ? `${endpoint.id || 'remote'}#${computeTelemetryEndpointConnectionSig(endpoint)}`
+    : LOCAL_ENDPOINT_ID;
+  const read = () => readTelemetrySources(requestedConvId, forceRefresh, endpoint, remoteDeadlineMs);
   if (forceRefresh) return read();
   const key = JSON.stringify([endpointKey, requestedConvId || '']);
   const existing = inFlightTelemetrySources.get(key);
@@ -1612,11 +1631,20 @@ function buildActiveConversationAssembly({
   return result;
 }
 
-async function queryTelemetryModels(endpoint, forceRefresh) {
+async function queryTelemetryModels(endpoint, forceRefresh, remoteDeadlineMs = 0) {
   const isRemote = Boolean(endpoint);
-  let userStatus = await callLsRpc('GetUserStatus', {}, 5000, endpoint)
-    .then((data) => data?.userStatus)
-    .catch(() => null);
+  const remainingBudgetMs = isRemote && remoteDeadlineMs > 0 ? remoteDeadlineMs - Date.now() : 8000;
+  let userStatus =
+    isRemote && remoteDeadlineMs > 0 && remainingBudgetMs < 1000
+      ? null
+      : await callLsRpc(
+          'GetUserStatus',
+          {},
+          isRemote ? Math.max(1000, Math.min(8000, remainingBudgetMs)) : 5000,
+          endpoint
+        )
+          .then((data) => data?.userStatus)
+          .catch(() => null);
   if (
     !isRemote &&
     !userStatus &&
@@ -1645,13 +1673,21 @@ async function queryTelemetryModels(endpoint, forceRefresh) {
 
 // Retain only model aliases, never the user status response. A replacement connection
 // (including a reused remote ID) must not inherit an earlier request or its result.
-function getTelemetryModels(endpoint, forceRefresh) {
+function getTelemetryModels(endpoint, forceRefresh, remoteDeadlineMs = 0) {
   const key = endpoint?.id || LOCAL_ENDPOINT_ID;
   const connection = endpoint || lsRuntimeEndpoint;
   const now = Date.now();
   const old = modelMaps.get(key);
-  const matches = old && old.instance === connection.instanceId &&
-    old.url === connection.baseUrl && old.token === connection.csrfToken &&
+  const connGen = Number(connection.connectionGen || 0);
+  const useMultiTargetGenOnly = Boolean(
+    endpoint?.isRemote && connGen > 0 && endpoint.targets instanceof Map && endpoint.targets.size > 1
+  );
+  const matches =
+    old &&
+    old.instance === connection.instanceId &&
+    old.connGen === connGen &&
+    (useMultiTargetGenOnly ||
+      (old.url === connection.baseUrl && old.token === connection.csrfToken)) &&
     old.revision === pricingCatalogRevision;
   if (!forceRefresh && matches) {
     if (old.pending) return old.pending;
@@ -1661,9 +1697,9 @@ function getTelemetryModels(endpoint, forceRefresh) {
     modelMaps.delete(modelMaps.keys().next().value);
   }
   const entry = { url: connection.baseUrl, token: connection.csrfToken,
-    instance: connection.instanceId, revision: pricingCatalogRevision };
+    instance: connection.instanceId, connGen, revision: pricingCatalogRevision };
   modelMaps.set(key, entry);
-  entry.pending = queryTelemetryModels(endpoint, forceRefresh).then((map) => {
+  entry.pending = queryTelemetryModels(endpoint, forceRefresh, remoteDeadlineMs).then((map) => {
     entry.at = Date.now();
     entry.map = map;
     return map || new Map();
@@ -1698,6 +1734,17 @@ function capsuleConversation(active) {
   };
 }
 
+function computeTelemetryEndpointConnectionSig(endpoint = null) {
+  if (endpoint?.isRemote) {
+    const connGen = Number(endpoint.connectionGen || 0);
+    if (connGen > 0 && endpoint.targets instanceof Map && endpoint.targets.size > 1) {
+      return `${Number(endpoint.instanceId || 0)}:${connGen}`;
+    }
+    return `${Number(endpoint.instanceId || 0)}:${connGen}|${String(endpoint.baseUrl || '')}|${String(endpoint.csrfToken || '')}`;
+  }
+  return String(lsRuntimeEndpoint.addr || '');
+}
+
 export async function buildTelemetryPayloadInternal(
   requestedConvId,
   forceRefresh = false,
@@ -1707,10 +1754,25 @@ export async function buildTelemetryPayloadInternal(
   const isRemote = Boolean(endpoint);
   const endpointId = isRemote ? String(endpoint.id || 'remote') : LOCAL_ENDPOINT_ID;
   const endpointLabel = isRemote ? String(endpoint.label || 'SSH') : '';
+  const initialEndpointSig =
+    typeof filterOpts?.frozenEndpointSig === 'string'
+      ? filterOpts.frozenEndpointSig
+      : computeTelemetryEndpointConnectionSig(endpoint);
   const cacheStore = getEndpointCacheStore(endpoint);
   const settings = loadSettings();
-  const dynamicModelMap = await getTelemetryModels(endpoint, forceRefresh);
-  const sessions = await getTelemetrySources(requestedConvId, forceRefresh, endpoint);
+  const remoteDeadlineMs = isRemote ? Date.now() + REMOTE_TELEMETRY_TOTAL_BUDGET_MS : 0;
+  const mayProbeTier1 = canRemoteEndpointTryTier1(endpoint);
+  let dynamicModelMap;
+  let sessions;
+  if (mayProbeTier1) {
+    dynamicModelMap = await getTelemetryModels(endpoint, forceRefresh, remoteDeadlineMs);
+    sessions = await getTelemetrySources(requestedConvId, forceRefresh, endpoint, remoteDeadlineMs);
+  } else {
+    [dynamicModelMap, sessions] = await Promise.all([
+      getTelemetryModels(endpoint, forceRefresh, remoteDeadlineMs),
+      getTelemetrySources(requestedConvId, forceRefresh, endpoint, remoteDeadlineMs),
+    ]);
+  }
   const { conversations, activeConvSummary, activeCascadeId } = sessions;
   const capsule = filterOpts.scope === 'capsule';
 
@@ -2181,33 +2243,33 @@ export async function buildTelemetryPayloadInternal(
     modelBreakdown,
   });
 
-  const endpointSig = isRemote
-    ? `${Number(endpoint?.instanceId || 0)}|${String(endpoint?.baseUrl || '')}|${String(endpoint?.csrfToken || '')}`
-    : String(lsRuntimeEndpoint.addr || '');
-  lastCompletedTelemetrySnapshotsByEndpoint.delete(endpointId);
-  if (lastCompletedTelemetrySnapshotsByEndpoint.size >= MAX_TELEMETRY_SNAPSHOT_ENDPOINTS) {
-    const oldestKey = lastCompletedTelemetrySnapshotsByEndpoint.keys().next().value;
-    if (oldestKey !== undefined) {
-      lastCompletedTelemetrySnapshotsByEndpoint.delete(oldestKey);
+  const liveEndpointSig = computeTelemetryEndpointConnectionSig(endpoint);
+  if (liveEndpointSig === initialEndpointSig) {
+    lastCompletedTelemetrySnapshotsByEndpoint.delete(endpointId);
+    if (lastCompletedTelemetrySnapshotsByEndpoint.size >= MAX_TELEMETRY_SNAPSHOT_ENDPOINTS) {
+      const oldestKey = lastCompletedTelemetrySnapshotsByEndpoint.keys().next().value;
+      if (oldestKey !== undefined) {
+        lastCompletedTelemetrySnapshotsByEndpoint.delete(oldestKey);
+      }
     }
+    lastCompletedTelemetrySnapshotsByEndpoint.set(endpointId, {
+      endpointId,
+      isRemote,
+      endpointSig: initialEndpointSig,
+      catalogRevision: modelInputs.catalogRevision,
+      phaseEpoch: modelInputs.phaseEpoch,
+      basePayload: finalPayload,
+      sessions,
+      knownUpstreamByModelKey,
+      aggContext: {
+        activeCascadeId,
+        activeFamilyCascadeIds,
+        resolveStepModel,
+        modelInputs,
+        endpoint,
+      },
+    });
   }
-  lastCompletedTelemetrySnapshotsByEndpoint.set(endpointId, {
-    endpointId,
-    isRemote,
-    endpointSig,
-    catalogRevision: modelInputs.catalogRevision,
-    phaseEpoch: modelInputs.phaseEpoch,
-    basePayload: finalPayload,
-    sessions,
-    knownUpstreamByModelKey,
-    aggContext: {
-      activeCascadeId,
-      activeFamilyCascadeIds,
-      resolveStepModel,
-      modelInputs,
-      endpoint,
-    },
-  });
 
   return finalPayload;
 }
@@ -2217,9 +2279,7 @@ function resolveValidFastSnapshot(endpoint = null) {
   const endpointId = isRemote ? String(endpoint.id || 'remote') : LOCAL_ENDPOINT_ID;
   const snap = lastCompletedTelemetrySnapshotsByEndpoint.get(endpointId);
   if (!snap || !snap.basePayload || !snap.aggContext) return null;
-  const expectedSig = isRemote
-    ? `${Number(endpoint?.instanceId || 0)}|${String(endpoint?.baseUrl || '')}|${String(endpoint?.csrfToken || '')}`
-    : String(lsRuntimeEndpoint.addr || '');
+  const expectedSig = computeTelemetryEndpointConnectionSig(endpoint);
   if (snap.endpointSig !== expectedSig) return null;
   if (
     snap.catalogRevision !== pricingCatalogRevision ||
@@ -2579,9 +2639,11 @@ export function buildTelemetryPayload(
   forceRefresh = false,
   filterOpts = {}
 ) {
-  const endpointKey = filterOpts?.endpoint?.isRemote
-    ? String(filterOpts.endpoint.id || 'remote')
-    : LOCAL_ENDPOINT_ID;
+  const endpoint = filterOpts?.endpoint?.isRemote ? filterOpts.endpoint : null;
+  const frozenEndpointSig = computeTelemetryEndpointConnectionSig(endpoint);
+  const endpointKey = endpoint
+    ? `${String(endpoint.id || 'remote')}#${frozenEndpointSig}`
+    : `${LOCAL_ENDPOINT_ID}#${frozenEndpointSig}`;
   if (!forceRefresh) {
     if (filterOpts?.scope === 'conversation') {
       const convPayload = tryBuildFastConversationPayload(requestedConvId, filterOpts);
@@ -2599,10 +2661,10 @@ export function buildTelemetryPayload(
         return inFlightRequests.get(key);
       }
       const coldFilterOpts = filterOpts?.endpoint
-        ? { range: 'today', endpoint: filterOpts.endpoint }
-        : { range: 'today' };
+        ? { range: 'today', endpoint: filterOpts.endpoint, frozenEndpointSig }
+        : { range: 'today', frozenEndpointSig };
       const p = buildTelemetryPayloadInternal(requestedConvId, false, coldFilterOpts)
-        .then(() => tryBuildConsumptionPresetsPayload(requestedConvId, filterOpts))
+        .then((payload) => tryBuildConsumptionPresetsPayload(requestedConvId, filterOpts) || payload)
         .finally(() => {
           inFlightRequests.delete(key);
         });
@@ -2621,7 +2683,8 @@ export function buildTelemetryPayload(
   if (inFlightRequests.has(key)) {
     return inFlightRequests.get(key);
   }
-  const p = buildTelemetryPayloadInternal(requestedConvId, forceRefresh, filterOpts).finally(
+  const internalFilterOpts = { ...filterOpts, frozenEndpointSig };
+  const p = buildTelemetryPayloadInternal(requestedConvId, forceRefresh, internalFilterOpts).finally(
     () => {
       inFlightRequests.delete(key);
     }

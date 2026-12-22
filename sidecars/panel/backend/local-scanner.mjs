@@ -1965,6 +1965,7 @@ export async function enumerateAndSyncConversations({
   requestedConvId = '',
   forceRefresh = false,
   endpoint = null,
+  remoteDeadlineMs = 0,
 }) {
   const isRemote = Boolean(endpoint && endpoint.isRemote);
   const cacheStore = getEndpointCacheStore(endpoint);
@@ -1990,8 +1991,13 @@ export async function enumerateAndSyncConversations({
 
   const getRemoteRemainingBudgetMs = () => {
     if (!isRemote) return Infinity;
-    if (remoteFetchStartedAtMs <= 0) return REMOTE_POLL_TRAJECTORY_BUDGET_MS;
-    return Math.max(0, REMOTE_POLL_TRAJECTORY_BUDGET_MS - (Date.now() - remoteFetchStartedAtMs));
+    const localBudgetRemaining =
+      remoteFetchStartedAtMs <= 0
+        ? REMOTE_POLL_TRAJECTORY_BUDGET_MS
+        : Math.max(0, REMOTE_POLL_TRAJECTORY_BUDGET_MS - (Date.now() - remoteFetchStartedAtMs));
+    const sharedDeadlineRemaining =
+      remoteDeadlineMs > 0 ? Math.max(0, remoteDeadlineMs - Date.now()) : Infinity;
+    return Math.min(localBudgetRemaining, sharedDeadlineRemaining);
   };
 
   const isRemoteFetchHalted = () =>

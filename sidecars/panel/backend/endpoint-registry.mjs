@@ -175,6 +175,7 @@ export function registerRemoteEndpoint(info = {}) {
     entry = {
       id: identity.id,
       instanceId: ++nextEndpointInstanceId,
+      connectionGen: 1,
       isRemote: true,
       label: identity.label,
       stableHostKey: identity.stableHostKey,
@@ -194,6 +195,9 @@ export function registerRemoteEndpoint(info = {}) {
     remoteEndpointRegistry.set(identity.id, entry);
   } else {
     entry.lastSeenMs = nowMs;
+    const prevBaseUrl = entry.baseUrl;
+    const prevCsrf = entry.csrfToken;
+    const prevLabel = entry.label;
     if (identity.label) entry.label = identity.label;
     if (cleanOrigin) entry.origin = cleanOrigin;
 
@@ -222,6 +226,16 @@ export function registerRemoteEndpoint(info = {}) {
       entry.csrfToken = cleanCsrf;
     } else if (existingTarget && baseUrlChanged && !isAlreadyKnownPair) {
       entry.csrfToken = '';
+    }
+    const connectionChanged =
+      entry.label !== prevLabel ||
+      (cleanWsUrl
+        ? !existingTarget ||
+          (Boolean(cleanBaseUrl) && existingTarget.baseUrl !== cleanBaseUrl) ||
+          existingTarget.csrfToken !== cleanCsrf
+        : entry.baseUrl !== prevBaseUrl || entry.csrfToken !== prevCsrf);
+    if (connectionChanged) {
+      entry.connectionGen = (Number(entry.connectionGen) || 1) + 1;
     }
   }
 
