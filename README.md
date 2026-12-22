@@ -73,11 +73,11 @@ When working inside Antigravity, two questions matter most: **how fast is the cu
       <sub>Today / 24h / 7d / 14d / 30d / 26-week heatmap / custom windows, token composition bar, smooth trend curve, and sortable model breakdown</sub>
     </td>
     <td align="center" width="50%">
-      <img src="assets/screenshots/sidebar-live.png" alt="Auxiliary Sidebar View" width="100%" />
+      <img src="assets/screenshots/floating-live.png" alt="In-Page Floating Window" width="100%" />
       <br />
-      <b>Auxiliary Sidebar View</b>
+      <b>In-Page Floating Window</b>
       <br />
-      <sub>Full-height sidebar layout showing session overview, context breakdown, and centered step details table</sub>
+      <sub>Compact bottom-right floating panel anchored flush to the viewport edge — supports titlebar drag, edge/corner resizing, lock/reset, and collapsible floating pill</sub>
     </td>
   </tr>
 </table>
@@ -89,7 +89,7 @@ When working inside Antigravity, two questions matter most: **how fast is the cu
 ### 1. Composer / Titlebar Capsule, Quick Hover Card & Floating Window
 - **Non-Invasive Mounting**: Injects overlays cleanly in memory over local CDP — **never modifies** the host `app.asar` bundle.
 - **Composer-First Capsule & Hover Preview**: Mounts by default in the Antigravity composer toolbar (**Composer Capsule**) or docks to the titlebar (**Titlebar Capsule**), showing live decode speed, TTFT, cache hit rate, and context ring; hover for a 4-card live snapshot and 10-channel context bar, click to toggle the 3-tab popover, or right-click to refresh.
-- **In-Page Floating Window & Pill Badge**: Pin the full 3-tab panel directly inside the page — defaulting to a compact bottom-right layout that persists position, size, lock, and collapsed state across Antigravity restarts — with titlebar dragging, edge/corner resizing, lock/reset controls, and one-click collapse into a draggable floating pill showing live status, speed, and context usage.
+- **In-Page Floating Window & Pill Badge**: Pin the full 3-tab panel directly inside the page — defaulting to a compact bottom-right layout anchored flush to the viewport drag boundary that persists position, size, lock, and collapsed state across Antigravity restarts — with titlebar dragging, edge/corner resizing, lock/reset controls, and one-click collapse into a draggable floating pill showing live status, speed, and context usage.
 
 ### 2. Live Monitor: Pure Decode TPS, Context Channels & 2×2 Trend Switch
 - **Pure Decode TPS & Median Aggregation**: Excludes native TTFT, ultra-short decodes, buffered bursts, and extreme outliers, aggregating valid steps via **median** alongside TTFT, cache hit rate, and estimated cost.
@@ -112,8 +112,8 @@ When working inside Antigravity, two questions matter most: **how fast is the cu
 
 | Client / Environment | Status Bar / Capsule | Monitor Panel | Offline History | Modifies `app.asar` |
 | :--- | :---: | :---: | :---: | :---: |
-| **Antigravity 2.0 Desktop** | Composer / Titlebar | Hover Popover + Auxiliary Pane | Yes | No |
-| **Antigravity IDE** | Composer / Titlebar | Capsule Popover | Yes | No |
+| **Antigravity 2.0 Desktop** | Composer / Titlebar | Hover Popover / Floating Window + Auxiliary Pane | Yes | No |
+| **Antigravity IDE** | Composer / Titlebar | Capsule Popover / Floating Window | Yes | No |
 | **Antigravity CLI (`agy`) / ACP** | Terminal `statusLine` | Standalone Web (`--port`) | Yes | No |
 | **SSH Remote / Headless** | Isolated per endpoint | Popover / `--token` Web UI | Yes | No |
 
