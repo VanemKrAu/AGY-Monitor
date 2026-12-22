@@ -2,6 +2,24 @@
 
 All notable changes to **AGY Monitor** are documented in this file.
 
+## [1.3.9] - 2026-12
+
+### 更新内容
+
+- 全面兼容 Antigravity 2.40+ / 2.42.0 Remote-SSH 窗口识别与跨端口 Sidecar 请求（#7，感谢 @YuanLearned）：支持 `(SSH: <host>)` 与 `[SSH: <host>]` 锚定标题识别、`window.__APP_CONFIG__` 缺失场景的双信号宿主校验，以及内置 Sidecar 对跨端口回环与同主机内网地址的访问校验（保持严格同主机限制与写接口 `Content-Type: application/json` 校验，独立 Web 面板 `standalone.mjs` 维持原回环约束）。
+- 增强远端 SSH RPC 回退、多目标故障转移与双控制器租约稳定性：在远端窗口 RPC 中为 `/connect-websocket` 预留动态预算并缓存已验证的 WS 传输通道，按剩余目标均分多窗口故障转移超时；延长桥接租约 TTL 至 30 秒，新增活跃 Leader 守卫、控制器级引用计数续租心跳与停止前优先释放租约机制，并支持同轮多窗口并发同步与未注册端点事件唤醒。
+- 提升 Remote-SSH 遥测性能与重连数据一致性：不再阻塞等待云端定价目录同步，在无法直连 Tier-1 时并行获取模型与轨迹数据，为 503 重启态请求增加可取消退避与跨通道端点校验；按连接代次与冻结签名隔离重连后的轨迹缓存写入、去重请求与 Tier-2 熔断状态，并将多窗口 `(baseUrl, csrfToken)` 作为原子连接对同步（大小写标题切换不再误触发缓存失效）。
+- 升级提示：若通过应用内热更新从 `v1.3.8` 及更早版本升级，因 Sidecar 父进程（`main.mjs`）常驻宿主网关，请重启一次 Antigravity 以使跨端口请求校验立即生效。
+
+### What's Changed
+
+- Support Antigravity 2.40+ / 2.42.0 Remote-SSH windows and cross-port Sidecar requests (#7, thanks @YuanLearned): recognize anchored `(SSH: <host>)` and `[SSH: <host>]` titles, add dual-signal host verification when `window.__APP_CONFIG__` is absent, and allow same-host cross-port loopback and RFC1918 requests in the embedded Sidecar (enforcing same-host isolation and `application/json` checks on mutating POST routes while keeping `standalone.mjs` strictly loopback-only).
+- Improve remote SSH RPC fallback, multi-target failover, and dual-controller lease resilience: reserve dynamic `/connect-websocket` fallback budgets with cached WS transport selection, distribute failover timeouts across all remaining CDP targets, extend the bridge lease TTL to 30s with live-leader guards, ref-counted controller heartbeats, early lease release on stop, within-poll concurrent window sync, and event-driven wakeups for newly registering remote endpoints.
+- Optimize Remote-SSH telemetry throughput and reconnect isolation: stop blocking remote telemetry on cloud pricing catalog sync, parallelize model and session fetches when Tier-1 direct RPC is unavailable, add abortable backoff retries and endpoint-switch guards on transient 503 responses, isolate stale reconnect trajectory cache writes, in-flight dedup keys, and Tier-2 circuit-breaker state by connection generation, and keep multi-window `(baseUrl, csrfToken)` pairs atomic with case-insensitive host label checks.
+- Upgrade note: when upgrading via in-app hot update from `v1.3.8` or earlier, restart Antigravity once so the resident Sidecar parent process (`main.mjs`) loads the updated cross-port origin check.
+
+[Full Changelog](https://github.com/infinitex233/AGY-Monitor/compare/v1.3.8...v1.3.9)
+
 ## [1.3.8] - 2026-12
 
 ### 更新内容
