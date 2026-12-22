@@ -2,6 +2,24 @@
 
 All notable changes to **AGY Monitor** are documented in this file.
 
+## [1.3.8] - 2026-12
+
+### 更新内容
+
+- 优化「页内悬浮窗」默认尺寸与贴边锚点：默认尺寸调整为 `418×618` 并直接贴紧右下角 `12px` 拖动边界（空闲态完整展示 3 条调用明细，运行中任务态收紧任务卡片垂直间距以完整显示首行模型与下伸部），默认状态下无法继续向右下方向拖动。
+- 改进紧凑悬浮窗明细表的跨字体列宽适配：在 `>= 5` 列的紧凑布局下自动对齐前 5 列至「缓存命中率」（右侧「费用」列横向滚动可见），并在开启子代理徽章（`has-agent-badge`）或轮次导轨（`has-turn-rail`）时自动从模型列回收宽度、少于 5 列或拉宽窗口时恢复无截断自动列宽。
+- 修复悬浮窗手势持久化与缩放边界问题：贴边阻断拖动/缩放或拖离后拖回原位不再误写入存储或固化动态默认锚点，同时允许期间到达的外部状态更新正常补放；修复缩小视口下拖动边角单轴缩放覆盖未变动轴尺寸及极窄侧栏默认宽拖回跳变的问题。
+- 更新中英文 README 全部 5 张预览图，并将原右侧辅助栏预览卡片替换为新的「页内悬浮窗」视图。
+
+### What's Changed
+
+- Refine the default in-page floating panel geometry to `418×618` anchored flush against the bottom-right `12px` drag boundary (fitting 3 detail rows cleanly when idle and tightening the single running-task card's vertical spacing so Row 1 clears descenders across 100%–200% DPI), eliminating outward down-right drift from the default position.
+- Stabilize compact floating step-table column sizing across host fonts and long model names: tables with 5+ columns cleanly fit the first 5 columns through Cache while keeping Cost accessible via horizontal scroll, reclaim width when subagent badges (`has-agent-badge`) or turn rails (`has-turn-rail`) widen column 1, and preserve unconstrained auto-sizing for fewer-column layouts or widened panels.
+- Fix floating gesture persistence and resize edge cases: blocked outward drags/resizes and return-to-origin gestures no longer write storage or freeze dynamic bottom-right reanchoring (and still flush deferred external state), shrunken-viewport corner resizes preserve unchanged preferred axes independently, and sub-min-width sidebar defaults no longer snap on return-to-origin drags.
+- Refresh all 5 preview screenshots in the English and Chinese READMEs and update the fourth preview card to showcase the In-Page Floating Window view.
+
+[Full Changelog](https://github.com/infinitex233/AGY-Monitor/compare/v1.3.7...v1.3.8)
+
 ## [1.3.7] - 2026-12
 
 ### 更新内容
