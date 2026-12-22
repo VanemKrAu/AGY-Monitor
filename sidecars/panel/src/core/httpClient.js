@@ -214,6 +214,12 @@ export async function callSidecarApi(path, { method = 'GET', body, abortKey = ''
     signal = requestController.signal;
   }
 
+  const createAbortError = (message = 'Request aborted') => {
+    const abortErr = new Error(message);
+    abortErr.name = 'AbortError';
+    return abortErr;
+  };
+
   const isRetryableTransientError = (err) =>
     !nonIdempotent && Boolean(err?.retryable || (upperMethod === 'GET' && err?.httpStatus === 503));
 
@@ -302,7 +308,10 @@ export async function callSidecarApi(path, { method = 'GET', body, abortKey = ''
     try {
       return await runCdpOnce(initialBridge, effectiveCdpTimeoutMs);
     } catch (cdpErr) {
-      if (signal?.aborted || cdpErr?.name === 'AbortError') {
+      if (signal?.aborted) {
+        throw cdpErr?.name === 'AbortError' ? cdpErr : createAbortError();
+      }
+      if (cdpErr?.name === 'AbortError') {
         throw cdpErr;
       }
       finalCdpErr = cdpErr;
@@ -318,7 +327,10 @@ export async function callSidecarApi(path, { method = 'GET', body, abortKey = ''
             try {
               return await runCdpOnce(retryBridge, retryBudgetMs);
             } catch (retryErr) {
-              if (signal?.aborted || retryErr?.name === 'AbortError') {
+              if (signal?.aborted) {
+                throw retryErr?.name === 'AbortError' ? retryErr : createAbortError();
+              }
+              if (retryErr?.name === 'AbortError') {
                 throw retryErr;
               }
               finalCdpErr = retryErr;
@@ -350,7 +362,10 @@ export async function callSidecarApi(path, { method = 'GET', body, abortKey = ''
     try {
       return await execHttpOnce(activeBridge);
     } catch (fetchErr) {
-      if (signal?.aborted || fetchErr?.name === 'AbortError') {
+      if (signal?.aborted) {
+        throw fetchErr?.name === 'AbortError' ? fetchErr : createAbortError();
+      }
+      if (fetchErr?.name === 'AbortError') {
         throw fetchErr;
       }
       let lastErr = fetchErr;
@@ -365,7 +380,10 @@ export async function callSidecarApi(path, { method = 'GET', body, abortKey = ''
           try {
             return await execHttpOnce(latestBr);
           } catch (retryErr) {
-            if (signal?.aborted || retryErr?.name === 'AbortError') {
+            if (signal?.aborted) {
+              throw retryErr?.name === 'AbortError' ? retryErr : createAbortError();
+            }
+            if (retryErr?.name === 'AbortError') {
               throw retryErr;
             }
             lastErr = retryErr;

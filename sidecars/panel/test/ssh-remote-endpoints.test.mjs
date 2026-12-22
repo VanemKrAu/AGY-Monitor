@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
 import {
+  buildRemoteEndpointIdentity,
   clearRemoteEndpointRegistry,
   getRegisteredRemoteEndpoint,
   registerRemoteEndpoint,
@@ -2864,12 +2865,23 @@ test('Remote-SSH performance and retry hardening: Tier-1 gating matches ls-rpc, 
     assert.equal(cdpSwitchBridge.rpcQueue.length, 0, 'stale remote POST must not enqueue onto switched local endpoint');
 
     // 3d. deliverCdpBridgeResponses propagates retryable so POST /api/cache/rebuild retries once on CDP 503 and succeeds
+    let resolveRetryEnqueued;
+    const retryEnqueued = new Promise((resolve) => {
+      resolveRetryEnqueued = resolve;
+    });
+    const cdpRetryQueue = [];
+    const origRetryPush = cdpRetryQueue.push.bind(cdpRetryQueue);
+    cdpRetryQueue.push = (...args) => {
+      const n = origRetryPush(...args);
+      if (cdpRetryQueue.length >= 1) resolveRetryEnqueued?.();
+      return n;
+    };
     const cdpRetryBridge = {
       port: 18768,
       token: 'tok-cdp-retry',
       [WINDOW_BRIDGE_ENDPOINT_KEY]: 'remote:ssh-retry-1234567890ab',
       transportMode: 'cdp',
-      rpcQueue: [],
+      rpcQueue: cdpRetryQueue,
       rpcPending: new Map(),
     };
     globalThis.window = { [WINDOW_BRIDGE_KEY]: cdpRetryBridge };
@@ -2879,33 +2891,52 @@ test('Remote-SSH performance and retry hardening: Tier-1 gating matches ls-rpc, 
       cdpTimeoutMs: 5000,
     });
     const req1 = cdpRetryBridge.rpcQueue.shift();
+    let resolveSecondQueued;
+    const secondQueued = new Promise((resolve) => {
+      resolveSecondQueued = resolve;
+    });
+    resolveRetryEnqueued = resolveSecondQueued;
     deliverCdpBridgeResponses([
       { id: req1.id, ok: false, status: 503, retryable: true, error: 'Remote endpoint initializing' },
     ]);
-    // Wait for 750ms backoff to enqueue the retry
-    await new Promise((r) => setTimeout(r, 850));
+    await Promise.race([
+      secondQueued,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('CDP retry did not enqueue in time')), 2500)),
+    ]);
     assert.equal(cdpRetryBridge.rpcQueue.length, 1, 'retryable CDP 503 POST must retry once');
     const req2 = cdpRetryBridge.rpcQueue.shift();
     deliverCdpBridgeResponses([{ id: req2.id, ok: true, status: 200, data: { ok: true } }]);
     const cdpRetryOut = await cdpRetryPromise;
     assert.equal(cdpRetryOut.ok, true);
+    void retryEnqueued;
 
     // 3e. abortSidecarApiKey cancels sleeping 503 backoff immediately without waiting 650ms
+    let resolveAbortJsonRead;
+    const abortJsonRead = new Promise((resolve) => {
+      resolveAbortJsonRead = resolve;
+    });
+    let abortFetchCalls = 0;
     globalThis.window = {
       sidecar: {
-        fetch: async () => ({
-          ok: false,
-          status: 503,
-          json: async () => ({ error: 'restarting', retryable: true }),
-        }),
+        fetch: async () => {
+          abortFetchCalls += 1;
+          return {
+            ok: false,
+            status: 503,
+            json: async () => {
+              resolveAbortJsonRead();
+              return { error: 'restarting', retryable: true };
+            },
+          };
+        },
       },
     };
-    const tAbort0 = Date.now();
     const abortablePromise = callSidecarApi('/api/telemetry?range=today', { abortKey: 'instant-abort' });
-    await new Promise((r) => setTimeout(r, 30));
+    await abortJsonRead;
+    await new Promise((r) => setImmediate(r));
     abortSidecarApiKey('instant-abort');
     await assert.rejects(abortablePromise, (err) => err.name === 'AbortError');
-    assert.ok(Date.now() - tAbort0 < 400, 'abort during 650ms backoff must reject immediately');
+    assert.equal(abortFetchCalls, 1, 'abort during 650ms backoff must cancel before any retry fires');
   } finally {
     if (prevWindow === undefined) delete globalThis.window;
     else globalThis.window = prevWindow;
@@ -3003,12 +3034,17 @@ test('Round-2 regressions: unanchored title isolation, connection-scoped telemet
   const firstConnGate = new Promise((resolve) => {
     releaseFirstConn = resolve;
   });
+  let markFirstConnEntered;
+  const firstConnEntered = new Promise((resolve) => {
+    markFirstConnEntered = resolve;
+  });
   const seenBaseUrls = [];
   h.setRemoteWindowRpcInvoker(async (ep, method) => {
     const snapBaseUrl = ep.baseUrl;
     if (method === 'GetAllCascadeTrajectories') {
       seenBaseUrls.push(snapBaseUrl);
       if (snapBaseUrl === 'http://127.0.0.1:51000') {
+        markFirstConnEntered();
         await firstConnGate;
       }
       return { trajectorySummaries: {} };
@@ -3020,7 +3056,7 @@ test('Round-2 regressions: unanchored title isolation, connection-scoped telemet
   });
 
   const firstPromise = h.executeTelemetryAction({ range: 'today' }, { endpointId: epReconn.id });
-  await new Promise((r) => setTimeout(r, 25));
+  await firstConnEntered;
   // Reconnect same stable endpoint to a new port while first request is still in-flight
   h.registerRemoteEndpoint({
     origin: 'http://127.0.0.1:52000',
@@ -3053,8 +3089,13 @@ test('Round-2 regressions: unanchored title isolation, connection-scoped telemet
   const slowHttpGate = new Promise((resolve) => {
     releaseSlowHttp = resolve;
   });
+  let markSlowHttpEntered;
+  const slowHttpEntered = new Promise((resolve) => {
+    markSlowHttpEntered = resolve;
+  });
   const slowHttpCtrl = createWindowBridgeController({
     handleApiRequest: async () => {
+      markSlowHttpEntered();
       await slowHttpGate;
       return { status: 200, contentType: 'application/json', body: '{}' };
     },
@@ -3073,7 +3114,7 @@ test('Round-2 regressions: unanchored title isolation, connection-scoped telemet
         'X-Usage-Monitor-Token': token,
       },
     }).catch(() => null);
-    await new Promise((r) => setTimeout(r, 30));
+    await slowHttpEntered;
     const stopStart = Date.now();
     await slowHttpCtrl.stop();
     const stopElapsed = Date.now() - stopStart;
@@ -3337,6 +3378,10 @@ test('Round-2 regressions: unanchored title isolation, connection-scoped telemet
   const a1Gate = new Promise((resolve) => {
     releaseA1 = resolve;
   });
+  let markA1Entered;
+  const a1Entered = new Promise((resolve) => {
+    markA1Entered = resolve;
+  });
   let abaTrajCalls = 0;
   hAba.setRemoteWindowRpcInvoker(async (ep, method) => {
     if (method === 'GetUserStatus') {
@@ -3344,13 +3389,16 @@ test('Round-2 regressions: unanchored title isolation, connection-scoped telemet
     }
     if (method === 'GetAllCascadeTrajectories') {
       abaTrajCalls += 1;
-      if (abaTrajCalls === 1) await a1Gate;
+      if (abaTrajCalls === 1) {
+        markA1Entered();
+        await a1Gate;
+      }
       return { trajectorySummaries: {} };
     }
     return {};
   });
   const pA1 = hAba.executeTelemetryAction({ range: 'today' }, { endpointId: epAba.id });
-  await new Promise((r) => setTimeout(r, 25));
+  await a1Entered;
   hAba.registerRemoteEndpoint({
     origin: 'http://127.0.0.1:52000',
     baseUrl: 'http://127.0.0.1:52000',
@@ -3466,6 +3514,616 @@ test('Round-2 regressions: unanchored title isolation, connection-scoped telemet
     if (prevWin === undefined) delete globalThis.window;
     else globalThis.window = prevWin;
   }
+});
+
+test('Pre-release v1.3.9 hardening: stale remote scan cannot overwrite trajectory cache, atomic baseUrl/csrfToken pair, multi-target failover budget reservation, and non-blocking cross-window CDP sync', async () => {
+  // 1. H1: Stale in-flight remote scan from older connectionGen must NOT overwrite newer connection's trajectory cache
+  const nowIso = new Date().toISOString();
+  const hStale = backendHarness({});
+  const staleCid = '66666666-6666-4666-8666-000000000001';
+  const epStale = hStale.registerRemoteEndpoint({
+    origin: 'http://127.0.0.1:51100',
+    baseUrl: 'http://127.0.0.1:51100',
+    csrfToken: '',
+    wsUrl: 'ws://127.0.0.1:9222/devtools/page/stale-1',
+    label: 'stale-A1',
+    stableHostKey: 'stale-host',
+  });
+  let markOldTrajEntered;
+  const oldTrajEntered = new Promise((resolve) => {
+    markOldTrajEntered = resolve;
+  });
+  let releaseOldTraj;
+  const oldTrajGate = new Promise((resolve) => {
+    releaseOldTraj = resolve;
+  });
+  let trajFetchSeq = 0;
+  const makeStep = (inTok, outTok) => ({
+    type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+    status: 'CORTEX_STEP_STATUS_DONE',
+    metadata: {
+      createdAt: nowIso,
+      completedAt: nowIso,
+      generatorModel: 'gemini-4-carbon-high',
+      modelUsage: {
+        model: 'gemini-4-carbon-high',
+        inputTokens: String(inTok),
+        outputTokens: String(outTok),
+      },
+    },
+  });
+  hStale.setRemoteWindowRpcInvoker(async (_ep, method) => {
+    if (method === 'GetUserStatus') {
+      return { userStatus: { cascadeModelConfigData: { clientModelConfigs: [] } } };
+    }
+    if (method === 'GetAllCascadeTrajectories') {
+      return {
+        trajectorySummaries: {
+          [staleCid]: {
+            stepCount: 2,
+            createdTime: nowIso,
+            lastModifiedTime: nowIso,
+            status: 'CASCADE_RUN_STATUS_IDLE',
+          },
+        },
+      };
+    }
+    if (method === 'GetCascadeTrajectory') {
+      trajFetchSeq += 1;
+      if (trajFetchSeq === 1) {
+        markOldTrajEntered();
+        await oldTrajGate;
+        return { trajectory: { steps: [makeStep(100, 50)] } };
+      }
+      return { trajectory: { steps: [makeStep(200, 50)] } };
+    }
+    return {};
+  });
+
+  const oldPollPromise = hStale.executeTelemetryAction(
+    { conversationId: staleCid, range: 'today' },
+    { endpointId: epStale.id }
+  );
+  await oldTrajEntered;
+
+  // ABA reconnect: A -> B -> A while oldPollPromise is suspended in GetCascadeTrajectory
+  hStale.registerRemoteEndpoint({
+    origin: 'http://127.0.0.1:52100',
+    baseUrl: 'http://127.0.0.1:52100',
+    csrfToken: '',
+    wsUrl: 'ws://127.0.0.1:9222/devtools/page/stale-1',
+    label: 'stale-B',
+    stableHostKey: 'stale-host',
+  });
+  hStale.registerRemoteEndpoint({
+    origin: 'http://127.0.0.1:51100',
+    baseUrl: 'http://127.0.0.1:51100',
+    csrfToken: '',
+    wsUrl: 'ws://127.0.0.1:9222/devtools/page/stale-1',
+    label: 'stale-A2',
+    stableHostKey: 'stale-host',
+  });
+
+  const freshRes = await hStale.executeTelemetryAction(
+    { conversationId: staleCid, range: 'today' },
+    { endpointId: epStale.id }
+  );
+  assert.equal(JSON.parse(freshRes.body).activeConversation.totalTokens, 250);
+
+  // Now let stale A1 finish with 150 tokens; it must NOT overwrite A2's 250-token cache entry
+  releaseOldTraj();
+  await oldPollPromise;
+  const cachedAfterStale = epStale.store.getCachedTrajectory(staleCid);
+  assert.equal(cachedAfterStale.steps[0].inputTokens, 200, 'stale remote scan must not overwrite newer connection trajectory cache');
+  const nextPollRes = await hStale.executeTelemetryAction(
+    { conversationId: staleCid, range: 'today' },
+    { endpointId: epStale.id }
+  );
+  assert.equal(JSON.parse(nextPollRes.body).activeConversation.totalTokens, 250);
+
+  // 2. H2: Multi-window mixed CSRF (non-empty + empty) keeps (baseUrl, csrfToken) atomic and never leaks A's token to B's port
+  const epMixA = registerRemoteEndpoint({
+    origin: 'http://127.0.0.1:57301',
+    baseUrl: 'http://127.0.0.1:57301',
+    csrfToken: 'tok-window-a',
+    wsUrl: 'ws://127.0.0.1:9222/devtools/page/mix-a',
+    label: 'mix-host',
+    stableHostKey: 'mix-host',
+  });
+  registerRemoteEndpoint({
+    origin: 'http://127.0.0.1:57302',
+    baseUrl: 'http://127.0.0.1:57302',
+    csrfToken: '',
+    wsUrl: 'ws://127.0.0.1:9222/devtools/page/mix-b',
+    label: 'mix-host',
+    stableHostKey: 'mix-host',
+  });
+  try {
+    assert.equal(epMixA.baseUrl, 'http://127.0.0.1:57302');
+    assert.equal(epMixA.csrfToken, '');
+    const steadyMixGen = epMixA.connectionGen;
+    // Repeat steady-state poll for A then B: B must STILL have empty csrfToken (never inherit A's token) and gen stays steady
+    registerRemoteEndpoint({
+      origin: 'http://127.0.0.1:57301',
+      baseUrl: 'http://127.0.0.1:57301',
+      csrfToken: 'tok-window-a',
+      wsUrl: 'ws://127.0.0.1:9222/devtools/page/mix-a',
+      label: 'mix-host',
+      stableHostKey: 'mix-host',
+    });
+    assert.equal(epMixA.baseUrl, 'http://127.0.0.1:57301');
+    assert.equal(epMixA.csrfToken, 'tok-window-a');
+    registerRemoteEndpoint({
+      origin: 'http://127.0.0.1:57302',
+      baseUrl: 'http://127.0.0.1:57302',
+      csrfToken: '',
+      wsUrl: 'ws://127.0.0.1:9222/devtools/page/mix-b',
+      label: 'mix-host',
+      stableHostKey: 'mix-host',
+    });
+    assert.equal(epMixA.baseUrl, 'http://127.0.0.1:57302');
+    assert.equal(epMixA.csrfToken, '', 'Window B with empty csrfToken must never inherit Window A token');
+    assert.equal(epMixA.connectionGen, steadyMixGen);
+
+    // Same port CSRF disappearing (non-empty -> empty) clears token and bumps connectionGen
+    registerRemoteEndpoint({
+      origin: 'http://127.0.0.1:57301',
+      baseUrl: 'http://127.0.0.1:57301',
+      csrfToken: '',
+      wsUrl: 'ws://127.0.0.1:9222/devtools/page/mix-a',
+      label: 'mix-host',
+      stableHostKey: 'mix-host',
+    });
+    assert.equal(epMixA.csrfToken, '');
+    assert.equal(epMixA.connectionGen, steadyMixGen + 1);
+  } finally {
+    clearRemoteEndpointRegistry();
+  }
+
+  // 3. M1: Hanging first CDP target reserves budget so failover reaches healthy second target within 1000ms total
+  const triedTargets = [];
+  class FailoverBudgetWs {
+    constructor(url) {
+      this.url = url;
+      triedTargets.push(url);
+      this.listeners = new Map();
+      queueMicrotask(() => this._emit('open', {}));
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    }
+    _emit(type, ev) {
+      for (const fn of this.listeners.get(type) || []) fn(ev);
+    }
+    send(raw) {
+      const msg = JSON.parse(raw);
+      if (this.url.endsWith('/hang')) {
+        return; // Simulate completely hanging first target
+      }
+      queueMicrotask(() =>
+        this._emit('message', {
+          data: JSON.stringify({
+            id: msg.id,
+            result: { result: { value: { ok: true, status: 200, transport: 'ws', data: { userStatus: { ok: true } } } } },
+          }),
+        })
+      );
+    }
+    close() {}
+  }
+  const failoverCtrl = createWindowBridgeController({
+    handleApiRequest: async () => ({ status: 200, body: '{}' }),
+    readAssetFn: async () => '',
+    WebSocketImpl: FailoverBudgetWs,
+    autoConfigureIdeArgv: false,
+  });
+  const failoverEp = {
+    id: 'remote:ssh-failover-1234567890ab',
+    origin: 'http://127.0.0.1:54430',
+    targets: new Map([
+      ['ws://127.0.0.1:9222/devtools/page/hang', { wsUrl: 'ws://127.0.0.1:9222/devtools/page/hang', origin: 'http://127.0.0.1:54430', lastSeenMs: 200 }],
+      ['ws://127.0.0.1:9222/devtools/page/ok', { wsUrl: 'ws://127.0.0.1:9222/devtools/page/ok', origin: 'http://127.0.0.1:54430', lastSeenMs: 100 }],
+    ]),
+  };
+  const tFailover0 = Date.now();
+  const failoverRes = await failoverCtrl.invokeRemoteWindowRpc(failoverEp, 'GetUserStatus', {}, 1000);
+  assert.equal(failoverRes.userStatus.ok, true);
+  assert.deepEqual(triedTargets, [
+    'ws://127.0.0.1:9222/devtools/page/hang',
+    'ws://127.0.0.1:9222/devtools/page/ok',
+  ]);
+  assert.ok(Date.now() - tFailover0 < 1000, 'failover to healthy second target must finish within 1000ms budget');
+
+  // 4. M2: Slow remote SSH window CDP RPC must NOT block local window CDP RPC delivery during syncAllWindows
+  const concDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-monitor-conc-win-'));
+  const concCdpSrv = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(
+      JSON.stringify([
+        {
+          id: 'SSH1',
+          type: 'page',
+          url: 'https://127.0.0.1:54441/c/11111111-1111-1111-1111-111111111111',
+          title: 'proj (SSH: slow-box) - Antigravity',
+          webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/SSH1',
+        },
+        {
+          id: 'LOC1',
+          type: 'page',
+          url: 'https://127.0.0.1:54440/c/22222222-2222-2222-2222-222222222222',
+          title: 'Antigravity',
+          webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/LOC1',
+        },
+      ])
+    );
+  });
+  await new Promise((resolve) => concCdpSrv.listen(0, '127.0.0.1', resolve));
+  concCdpSrv.unref?.();
+  const concPortFile = path.join(concDir, 'DevToolsActivePort');
+  fs.writeFileSync(concPortFile, `${concCdpSrv.address().port}\n/devtools/browser/conc`, 'utf8');
+
+  let markLocalDelivered;
+  const localDelivered = new Promise((resolve) => {
+    markLocalDelivered = resolve;
+  });
+  let releaseSlowSshRpc;
+  const slowSshGate = new Promise((resolve) => {
+    releaseSlowSshRpc = resolve;
+  });
+  let sshRpcFinished = false;
+  const makeWinCtx = (origin, title, epId, rpcId) => {
+    const ctx = vm.createContext({
+      window: {
+        location: { origin, href: `${origin}/c/11111111-1111-1111-1111-111111111111` },
+        innerWidth: 1200,
+        innerHeight: 800,
+        __APP_CONFIG__: { productName: 'Antigravity', appVersion: '2.42.0' },
+      },
+      document: { title, hidden: false, querySelector: () => ({}), querySelectorAll: () => [] },
+    });
+    ctx.window.__AGUsageMonitorBridge = {
+      port: 0,
+      token: 'tok',
+      endpointId: epId,
+      transportMode: 'cdp',
+      rpcQueue: [{ id: rpcId, path: '/api/telemetry?range=today', method: 'GET' }],
+    };
+    ctx.window.__AGUsageMonitorOverlay = {
+      bundleVersion: '1.3.8:9999999999999',
+      ensureAlive: () => true,
+      getDockKind: () => 'composer',
+      getMountMode: () => 'composer',
+      updateBridge: (next) => Object.assign(ctx.window.__AGUsageMonitorBridge, next),
+      deliverRpc: (items) => {
+        if (rpcId === 'local-fast') markLocalDelivered(items);
+      },
+      dispose: () => {},
+    };
+    return ctx;
+  };
+  const sshEpIdentity = buildRemoteEndpointIdentity({ stableHostKey: 'slow-box', hostLabel: 'slow-box' });
+  const concContexts = new Map([
+    [
+      'ws://127.0.0.1:9222/devtools/page/SSH1',
+      makeWinCtx('https://127.0.0.1:54441', 'proj (SSH: slow-box) - Antigravity', sshEpIdentity.id, 'ssh-slow'),
+    ],
+    [
+      'ws://127.0.0.1:9222/devtools/page/LOC1',
+      makeWinCtx('https://127.0.0.1:54440', 'Antigravity', LOCAL_ENDPOINT_ID, 'local-fast'),
+    ],
+  ]);
+  class ConcWinWs {
+    constructor(url) {
+      this.url = url;
+      this.listeners = new Map();
+      queueMicrotask(() => this._emit('open', {}));
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    }
+    _emit(type, ev) {
+      for (const fn of this.listeners.get(type) || []) fn(ev);
+    }
+    send(raw) {
+      const msg = JSON.parse(raw);
+      const val = vm.runInContext(msg.params.expression, concContexts.get(this.url));
+      queueMicrotask(() =>
+        this._emit('message', { data: JSON.stringify({ id: msg.id, result: { result: { value: val } } }) })
+      );
+    }
+    close() {}
+  }
+  const concCtrl = createWindowBridgeController({
+    handleApiRequest: async (_pathname, _method, _data, ctx) => {
+      if (ctx?.endpointId === sshEpIdentity.id) {
+        await slowSshGate;
+        sshRpcFinished = true;
+      }
+      return { status: 200, contentType: 'application/json', body: '{"ok":true}' };
+    },
+    readAssetFn: async () => '',
+    getSettingsFn: () => ({ enableWindowOverlay: true, windowMountMode: 'composer' }),
+    getBundleVersionFn: () => '1.3.8:9999999999999',
+    getLocalHubPortsFn: () => ({
+      allPorts: new Set([54440]),
+      httpPorts: new Set(),
+      httpsPorts: new Set([54440]),
+      csrfTokens: new Set(),
+    }),
+    env: { ANTIGRAVITY_DEVTOOLS_PORT_FILE: concPortFile },
+    WebSocketImpl: ConcWinWs,
+    autoConfigureIdeArgv: false,
+  });
+  try {
+    const syncPromise = concCtrl.syncAllWindows();
+    const localItems = await Promise.race([
+      localDelivered,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('local window was blocked by slow SSH window')), 1500)),
+    ]);
+    assert.equal(sshRpcFinished, false, 'local window must receive CDP delivery while slow SSH window is still in-flight');
+    assert.equal(localItems[0].id, 'local-fast');
+    releaseSlowSshRpc();
+    const syncOut = await syncPromise;
+    assert.equal(syncOut.relayedRpcCount, 2);
+  } finally {
+    releaseSlowSshRpc?.();
+    await concCtrl.stop();
+    await new Promise((resolve) => concCdpSrv.close(resolve));
+    fs.rmSync(concDir, { recursive: true, force: true });
+    clearRemoteEndpointRegistry();
+  }
+
+  // 5. Follow-up regressions:
+  // 5a. Reconnect during Tier-1 GetUserStatus must NOT register old inFlightTelemetrySources under new connection signature
+  //     and stale Tier-1 failure must NOT trip the new connection's Tier-2 circuit breaker
+  const t1Cid = '77777777-7777-4777-8777-000000000001';
+  let markOldUserStatusEntered;
+  const oldUserStatusEntered = new Promise((resolve) => {
+    markOldUserStatusEntered = resolve;
+  });
+  let releaseOldUserStatus;
+  const oldUserStatusGate = new Promise((resolve) => {
+    releaseOldUserStatus = resolve;
+  });
+  let newPortTrajCalls = 0;
+  let tier2FallbackCalls = 0;
+  const hTier1Reconn = backendHarness({
+    remoteFetch: async (url) => {
+      if (String(url).startsWith('http://127.0.0.1:51200/')) {
+        markOldUserStatusEntered();
+        await oldUserStatusGate;
+        return { ok: false, status: 403, text: async () => 'stale-403' };
+      }
+      if (String(url).includes('/GetUserStatus')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ userStatus: { cascadeModelConfigData: { clientModelConfigs: [] } } }),
+        };
+      }
+      if (String(url).includes('/GetAllCascadeTrajectories')) {
+        newPortTrajCalls += 1;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            trajectorySummaries: {
+              [t1Cid]: { stepCount: 1, createdTime: nowIso, lastModifiedTime: nowIso, status: 'CASCADE_RUN_STATUS_IDLE' },
+            },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ trajectory: { steps: [makeStep(200, 50)] } }),
+      };
+    },
+  });
+  const epT1 = hTier1Reconn.registerRemoteEndpoint({
+    origin: 'http://127.0.0.1:51200',
+    baseUrl: 'http://127.0.0.1:51200',
+    csrfToken: 'tok-old-1',
+    wsUrl: 'ws://127.0.0.1:9222/devtools/page/t1-reconn',
+    label: 't1-host',
+    stableHostKey: 't1-host',
+  });
+  hTier1Reconn.setRemoteWindowRpcInvoker(async (_ep, method) => {
+    tier2FallbackCalls += 1;
+    if (method === 'GetUserStatus') {
+      return { userStatus: { cascadeModelConfigData: { clientModelConfigs: [] } } };
+    }
+    if (method === 'GetAllCascadeTrajectories') {
+      return {
+        trajectorySummaries: {
+          [t1Cid]: { stepCount: 1, createdTime: nowIso, lastModifiedTime: nowIso, status: 'CASCADE_RUN_STATUS_IDLE' },
+        },
+      };
+    }
+    return { trajectory: { steps: [makeStep(200, 50)] } };
+  });
+
+  const oldT1Promise = hTier1Reconn.executeTelemetryAction(
+    { conversationId: t1Cid, range: 'today' },
+    { endpointId: epT1.id }
+  );
+  await oldUserStatusEntered;
+  // Reconnect with a new port + fresh csrfToken while old Tier-1 GetUserStatus is still pending
+  hTier1Reconn.registerRemoteEndpoint({
+    origin: 'http://127.0.0.1:52200',
+    baseUrl: 'http://127.0.0.1:52200',
+    csrfToken: 'tok-new-2',
+    wsUrl: 'ws://127.0.0.1:9222/devtools/page/t1-reconn',
+    label: 't1-host',
+    stableHostKey: 't1-host',
+  });
+  // Release old Tier-1 request and concurrently fire a new-connection telemetry request
+  releaseOldUserStatus();
+  const [, newConnRes] = await Promise.all([
+    oldT1Promise,
+    hTier1Reconn.executeTelemetryAction(
+      { conversationId: t1Cid, range: 'today' },
+      { endpointId: epT1.id }
+    ),
+  ]);
+  assert.equal(
+    hTier1Reconn.shouldRemoteEndpointPreferTier2(epT1),
+    false,
+    'stale Tier-1 failure from old connection must NOT trip new connection Tier-2 breaker'
+  );
+  assert.equal(tier2FallbackCalls, 0, 'stale Tier-1 failure after reconnect must NOT fall back to Tier-2 on the new connection');
+  assert.equal(newPortTrajCalls, 1, 'stale old-connection request must NOT fire GetAllCascadeTrajectories against the new connection');
+  assert.equal(JSON.parse(newConnRes.body).activeConversation.totalTokens, 250);
+
+  // 5b. Case-only label flip (MYBOX vs mybox) on same host must NOT increment connectionGen
+  const epCase = registerRemoteEndpoint({
+    origin: 'http://127.0.0.1:57401',
+    baseUrl: 'http://127.0.0.1:57401',
+    csrfToken: '',
+    wsUrl: 'ws://127.0.0.1:9222/devtools/page/case-1',
+    label: 'MYBOX',
+    stableHostKey: 'MYBOX',
+  });
+  registerRemoteEndpoint({
+    origin: 'http://127.0.0.1:57402',
+    baseUrl: 'http://127.0.0.1:57402',
+    csrfToken: '',
+    wsUrl: 'ws://127.0.0.1:9222/devtools/page/case-2',
+    label: 'mybox',
+    stableHostKey: 'mybox',
+  });
+  try {
+    const genBeforeFlip = epCase.connectionGen;
+    for (let i = 0; i < 3; i += 1) {
+      registerRemoteEndpoint({
+        origin: 'http://127.0.0.1:57401',
+        baseUrl: 'http://127.0.0.1:57401',
+        csrfToken: '',
+        wsUrl: 'ws://127.0.0.1:9222/devtools/page/case-1',
+        label: 'MYBOX',
+        stableHostKey: 'MYBOX',
+      });
+      registerRemoteEndpoint({
+        origin: 'http://127.0.0.1:57402',
+        baseUrl: 'http://127.0.0.1:57402',
+        csrfToken: '',
+        wsUrl: 'ws://127.0.0.1:9222/devtools/page/case-2',
+        label: 'mybox',
+        stableHostKey: 'mybox',
+      });
+    }
+    assert.equal(epCase.connectionGen, genBeforeFlip, 'case-only label alternation must not increment connectionGen');
+  } finally {
+    clearRemoteEndpointRegistry();
+  }
+
+  // 5c. 4-target failover under 1000ms budget reaches healthy 4th target AND 375ms tight fetch 401 falls back to WS
+  const tried4 = [];
+  class Failover4Ws {
+    constructor(url) {
+      this.url = url;
+      tried4.push(url);
+      this.listeners = new Map();
+      queueMicrotask(() => this._emit('open', {}));
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    }
+    _emit(type, ev) {
+      for (const fn of this.listeners.get(type) || []) fn(ev);
+    }
+    send(raw) {
+      const msg = JSON.parse(raw);
+      if (!this.url.endsWith('/ok4')) return;
+      queueMicrotask(() =>
+        this._emit('message', {
+          data: JSON.stringify({
+            id: msg.id,
+            result: { result: { value: { ok: true, status: 200, transport: 'ws', data: { userStatus: { ok: true } } } } },
+          }),
+        })
+      );
+    }
+    close() {}
+  }
+  const failover4Ctrl = createWindowBridgeController({
+    handleApiRequest: async () => ({ status: 200, body: '{}' }),
+    readAssetFn: async () => '',
+    WebSocketImpl: Failover4Ws,
+    autoConfigureIdeArgv: false,
+  });
+  const failover4Ep = {
+    id: 'remote:ssh-failover4-1234567890ab',
+    origin: 'http://127.0.0.1:54431',
+    targets: new Map([
+      ['ws://127.0.0.1:9222/devtools/page/h1', { wsUrl: 'ws://127.0.0.1:9222/devtools/page/h1', origin: 'http://127.0.0.1:54431', lastSeenMs: 400 }],
+      ['ws://127.0.0.1:9222/devtools/page/h2', { wsUrl: 'ws://127.0.0.1:9222/devtools/page/h2', origin: 'http://127.0.0.1:54431', lastSeenMs: 300 }],
+      ['ws://127.0.0.1:9222/devtools/page/h3', { wsUrl: 'ws://127.0.0.1:9222/devtools/page/h3', origin: 'http://127.0.0.1:54431', lastSeenMs: 200 }],
+      ['ws://127.0.0.1:9222/devtools/page/ok4', { wsUrl: 'ws://127.0.0.1:9222/devtools/page/ok4', origin: 'http://127.0.0.1:54431', lastSeenMs: 100 }],
+    ]),
+  };
+  const res4 = await failover4Ctrl.invokeRemoteWindowRpc(failover4Ep, 'GetUserStatus', {}, 1000);
+  assert.equal(res4.userStatus.ok, true);
+  assert.deepEqual(tried4, [
+    'ws://127.0.0.1:9222/devtools/page/h1',
+    'ws://127.0.0.1:9222/devtools/page/h2',
+    'ws://127.0.0.1:9222/devtools/page/h3',
+    'ws://127.0.0.1:9222/devtools/page/ok4',
+  ]);
+
+  const tight401Win = {
+    location: { origin: 'http://127.0.0.1:54432', protocol: 'http:', host: '127.0.0.1:54432' },
+    __APP_CONFIG__: {},
+    fetch: () =>
+      new Promise((resolve) =>
+        setTimeout(() => resolve({ ok: false, status: 401, text: async () => 'Unauthorized' }), 85)
+      ),
+    WebSocket: class {
+      constructor() {
+        this.listeners = new Map();
+        queueMicrotask(() => this._emit('open', {}));
+      }
+      addEventListener(type, fn) {
+        if (!this.listeners.has(type)) this.listeners.set(type, []);
+        this.listeners.get(type).push(fn);
+      }
+      _emit(type, ev) {
+        for (const fn of this.listeners.get(type) || []) fn(ev);
+      }
+      send(raw) {
+        const msg = JSON.parse(raw);
+        queueMicrotask(() =>
+          this._emit('message', {
+            data: JSON.stringify({ streamId: msg.streamId, payload: { userStatus: { ok: true } } }),
+          })
+        );
+      }
+      close() {}
+    },
+  };
+  const tight401Ctx = vm.createContext({
+    window: tight401Win,
+    AbortController,
+    Date,
+    Math,
+    Promise,
+    Error,
+    JSON,
+    Number,
+    String,
+    Boolean,
+    setTimeout,
+    clearTimeout,
+  });
+  const tight401Res = await vm.runInContext(
+    buildWindowRemoteRpcExpression('GetUserStatus', {}, 375, 'http://127.0.0.1:54432'),
+    tight401Ctx
+  );
+  assert.equal(tight401Res.ok, true, '85ms HTTP 401 within 375ms budget must still fall back to WS');
+  assert.equal(tight401Res.transport, 'ws');
 });
 
 

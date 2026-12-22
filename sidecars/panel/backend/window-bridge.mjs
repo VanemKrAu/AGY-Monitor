@@ -1217,7 +1217,7 @@ export function buildWindowRemoteRpcExpression(
   if (!isReadOnlyLsMethod(method)) {
     throw new Error(`RPC method ${method} is not allowed on remote endpoints`);
   }
-  const safeTimeout = Math.max(500, Math.min(30000, Number(timeoutMs) || 5000));
+  const safeTimeout = Math.max(150, Math.min(30000, Number(timeoutMs) || 5000));
   const cleanExpectedOrigin = String(expectedOrigin || '').trim().replace(/\/+$/, '');
   return `(async () => {
     const methodName = ${JSON.stringify(method)};
@@ -1255,7 +1255,7 @@ export function buildWindowRemoteRpcExpression(
           headers,
           body: JSON.stringify(payloadObj),
         };
-        const safeBudgetMs = Math.max(250, budgetMs);
+        const safeBudgetMs = Math.max(120, budgetMs);
         if (typeof AbortController === 'function') {
           const ctrl = new AbortController();
           init.signal = ctrl.signal;
@@ -1280,8 +1280,9 @@ export function buildWindowRemoteRpcExpression(
       return null;
     };
 
+    const minWsBudgetMs = Math.min(300, Math.max(120, Math.floor(timeoutMs * 0.4)));
     const tryWs = async (budgetMs) => {
-      if (!hasWs || budgetMs < 300) return null;
+      if (!hasWs || budgetMs < minWsBudgetMs) return null;
       try {
         const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const wsUrl = wsProto + '//' + window.location.host + '/connect-websocket';
@@ -1367,15 +1368,22 @@ export function buildWindowRemoteRpcExpression(
 
     const preferWs = window.__agUmRemoteRpcTransport === 'ws' && hasWs;
     if (preferWs) {
-      const fetchReserveMs = hasFetch ? Math.min(2000, Math.max(600, Math.floor(timeoutMs * 0.25))) : 0;
-      const wsOut = await tryWs(Math.max(500, deadlineMs - Date.now() - fetchReserveMs));
+      const remainingBeforeWs = Math.max(0, deadlineMs - Date.now());
+      const fetchReserveMs = hasFetch
+        ? Math.min(2000, Math.max(minWsBudgetMs, Math.floor(timeoutMs * 0.25)))
+        : 0;
+      const wsBudgetMs = Math.min(
+        remainingBeforeWs,
+        Math.max(minWsBudgetMs, remainingBeforeWs - fetchReserveMs)
+      );
+      const wsOut = await tryWs(wsBudgetMs);
       if (wsOut?.ok) return wsOut;
       if (wsOut?.appError) {
         return { ok: false, appError: true, status: 0, error: wsOut.error };
       }
       window.__agUmRemoteRpcTransport = '';
       const remainingForFetch = deadlineMs - Date.now();
-      if (hasFetch && remainingForFetch >= 300) {
+      if (hasFetch && remainingForFetch >= minWsBudgetMs) {
         const fetchOut = await tryFetch(remainingForFetch);
         if (fetchOut) {
           window.__agUmRemoteRpcTransport = 'fetch';
@@ -1384,15 +1392,22 @@ export function buildWindowRemoteRpcExpression(
       }
     } else {
       if (hasFetch) {
-        const wsReserveMs = hasWs ? Math.min(3500, Math.max(1200, Math.floor(timeoutMs * 0.5))) : 0;
-        const fetchOut = await tryFetch(Math.max(400, deadlineMs - Date.now() - wsReserveMs));
+        const remainingBeforeFetch = Math.max(0, deadlineMs - Date.now());
+        const wsReserveMs = hasWs
+          ? Math.min(3500, Math.max(minWsBudgetMs, Math.floor(timeoutMs * 0.5)))
+          : 0;
+        const fetchBudgetMs = Math.min(
+          remainingBeforeFetch,
+          Math.max(minWsBudgetMs, remainingBeforeFetch - wsReserveMs)
+        );
+        const fetchOut = await tryFetch(fetchBudgetMs);
         if (fetchOut) {
           window.__agUmRemoteRpcTransport = 'fetch';
           return fetchOut;
         }
       }
       const remainingForWs = deadlineMs - Date.now();
-      if (hasWs && remainingForWs >= 300) {
+      if (hasWs && remainingForWs >= minWsBudgetMs) {
         const wsOut = await tryWs(remainingForWs);
         if (wsOut?.ok) {
           window.__agUmRemoteRpcTransport = 'ws';
@@ -1621,32 +1636,39 @@ export function createWindowBridgeController(options) {
   const INITIAL_ORIGIN_RECOVERY_TIMEOUT_MS = 3600;
   const REMOTE_ENDPOINT_RECOVERY_COOLDOWN_MS = 5_000;
   let activeLeaseHeartbeat = null;
+  let leaseHeartbeatRefCount = 0;
   const remoteEndpointRecoveryCooldown = new Map();
 
-  function stopLeaseHeartbeat() {
-    if (activeLeaseHeartbeat) {
+  function stopLeaseHeartbeat({ force = false } = {}) {
+    if (force) {
+      leaseHeartbeatRefCount = 0;
+    } else if (leaseHeartbeatRefCount > 0) {
+      leaseHeartbeatRefCount -= 1;
+    }
+    if (leaseHeartbeatRefCount === 0 && activeLeaseHeartbeat) {
       clearInterval(activeLeaseHeartbeat);
       activeLeaseHeartbeat = null;
     }
   }
 
   function startLeaseHeartbeat({ runGen, runSettingGen, bundleVersion }) {
-    stopLeaseHeartbeat();
-    if (!leaseFilePath || stopped) return;
+    if (!leaseFilePath || stopped) return false;
+    leaseHeartbeatRefCount += 1;
+    if (activeLeaseHeartbeat) return true;
     activeLeaseHeartbeat = setInterval(() => {
       if (stopped || runGen !== lifecycleGen || runSettingGen !== settingGen) {
-        stopLeaseHeartbeat();
+        stopLeaseHeartbeat({ force: true });
         return;
       }
       try {
         const liveLease = loadJson(leaseFilePath, null);
         if (isLeaseOwnedByOtherLiveLeader(liveLease, bundleVersion)) {
-          stopLeaseHeartbeat();
+          stopLeaseHeartbeat({ force: true });
           return;
         }
         const livePid = Number(liveLease?.pid || 0);
         if (livePid > 0 && livePid !== process.pid && isPidAlive(livePid)) {
-          stopLeaseHeartbeat();
+          stopLeaseHeartbeat({ force: true });
           return;
         }
         saveJson(leaseFilePath, {
@@ -1662,6 +1684,7 @@ export function createWindowBridgeController(options) {
       }
     }, 5000);
     activeLeaseHeartbeat.unref?.();
+    return true;
   }
 
   function isLeaseOwnedByOtherLiveLeader(lease, currentBundleVer = String(getBundleVersionFn() || '')) {
@@ -2398,7 +2421,7 @@ export function createWindowBridgeController(options) {
     if (signal?.aborted) {
       throw new Error('CDP Runtime.evaluate aborted');
     }
-    const effectiveTimeoutMs = Math.max(500, Number(timeoutMsOverride) || cdpTimeoutMs);
+    const effectiveTimeoutMs = Math.max(150, Number(timeoutMsOverride) || cdpTimeoutMs);
     let ws = null;
     let timer = null;
     let onAbort = null;
@@ -3203,7 +3226,15 @@ export function createWindowBridgeController(options) {
       });
     }
 
-    let cachedAssets = null;
+    let cachedAssetsPromise = null;
+    const getCachedAssets = () => {
+      if (!cachedAssetsPromise) {
+        cachedAssetsPromise = Promise.all([readAssetFn('styles.css'), readAssetFn('app.js')]).then(
+          ([stylesCss, appJs]) => ({ stylesCss, appJs })
+        );
+      }
+      return cachedAssetsPromise;
+    };
     let injected = 0;
     let aliveCount = 0;
     let relayedRpcCount = 0;
@@ -3321,9 +3352,10 @@ export function createWindowBridgeController(options) {
             }
             if (snapEndpointId === targetEndpointId && Array.isArray(snap.rpcBatch) && snap.rpcBatch.length > 0) {
               sawCdpTransport = true;
-              if (leasedBySelf && leaseFilePath && !isStaleRun()) {
-                startLeaseHeartbeat({ runGen, runSettingGen, bundleVersion });
-              }
+              const heartbeatAcquired =
+                leasedBySelf && leaseFilePath && !isStaleRun()
+                  ? startLeaseHeartbeat({ runGen, runSettingGen, bundleVersion })
+                  : false;
               let deliverFailed = false;
               let deliveredInBatch = 0;
               const deliverSingleResult = async (resultItem) => {
@@ -3347,7 +3379,7 @@ export function createWindowBridgeController(options) {
                   isAborted: () => deliverFailed || isStaleRun(),
                 });
               } finally {
-                stopLeaseHeartbeat();
+                if (heartbeatAcquired) stopLeaseHeartbeat();
               }
               if (isStaleRun() || deliverFailed) {
                 return { alive: false, dockKind: '', visible: false };
@@ -3390,14 +3422,14 @@ export function createWindowBridgeController(options) {
         return JSON.parse(out.body);
       }).catch(() => null);
       let deadline;
+      let loadedAssets;
       let initialTelemetry;
       try {
         const budget = new Promise((resolve) => {
           deadline = setTimeout(resolve, 120, null);
         });
-        [cachedAssets, initialTelemetry] = await Promise.all([
-          cachedAssets || Promise.all([readAssetFn('styles.css'), readAssetFn('app.js')])
-            .then(([stylesCss, appJs]) => ({ stylesCss, appJs })),
+        [loadedAssets, initialTelemetry] = await Promise.all([
+          getCachedAssets(),
           Promise.race([prefetch, budget]),
         ]);
       } finally {
@@ -3416,7 +3448,7 @@ export function createWindowBridgeController(options) {
         endpointLabel: targetEndpointLabel,
         [WINDOW_BRIDGE_ROUTE_KEY]: ideRouteId || probedRouteId || '',
         isIdeChatFrame: Boolean(isIdeChatFrame),
-        stylesCss: cachedAssets.stylesCss,
+        stylesCss: loadedAssets.stylesCss,
         initialTelemetry,
       });
       const injectionScript = `(() => {
@@ -3424,7 +3456,7 @@ export function createWindowBridgeController(options) {
           return { alive: false, dockKind: '', visible: false, originMismatch: true };
         }
         ${windowBridgeRef} = ${bridgeConfigJson};
-        ${cachedAssets.appJs}
+        ${loadedAssets.appJs}
         const ov = ${windowOverlayRef};
         const alive = Boolean(ov?.[${overlayMethods.ensureAlive}]?.());
         const visible = Boolean(
@@ -3466,47 +3498,50 @@ export function createWindowBridgeController(options) {
       hadInjectedChatFrames = false;
     }
 
-    for (const target of verifiedTargets) {
-      if (isStaleRun()) return { ok: false, reason: 'stopped' };
-      try {
-        if (mountMode === 'composer' && target.isIdeWorkbench) {
-          const chatList = Array.isArray(target.verifiedIdeChatTargets)
-            ? target.verifiedIdeChatTargets
-            : [];
-          let chatComposerActive = false;
-          for (const chatTarget of chatList) {
-            if (isStaleRun()) return { ok: false, reason: 'stopped' };
-            if (!chatTarget.webSocketDebuggerUrl) continue;
-            try {
-              const chatState = await syncSingleTarget(chatTarget, {
-                ideRouteOverride: chatTarget.cascadeId || target.verifiedIdeRouteCascadeId,
-                isIdeChatFrame: true,
-              });
-              if (chatState.alive && chatState.visible && chatState.dockKind === 'composer') {
-                chatComposerActive = true;
+    // 各已验证窗口相互独立，并发巡检与投递 CDP RPC，防止单个慢速 SSH 窗口阻塞其他本地/IDE 窗口。
+    await Promise.allSettled(
+      verifiedTargets.map(async (target) => {
+        if (isStaleRun()) return;
+        try {
+          if (mountMode === 'composer' && target.isIdeWorkbench) {
+            const chatList = Array.isArray(target.verifiedIdeChatTargets)
+              ? target.verifiedIdeChatTargets
+              : [];
+            let chatComposerActive = false;
+            for (const chatTarget of chatList) {
+              if (isStaleRun()) return;
+              if (!chatTarget.webSocketDebuggerUrl) continue;
+              try {
+                const chatState = await syncSingleTarget(chatTarget, {
+                  ideRouteOverride: chatTarget.cascadeId || target.verifiedIdeRouteCascadeId,
+                  isIdeChatFrame: true,
+                });
+                if (chatState.alive && chatState.visible && chatState.dockKind === 'composer') {
+                  chatComposerActive = true;
+                }
+              } catch {
+                // 单个聊天子视图异常不阻断主窗口兜底
               }
-            } catch {
-              // 单个聊天子视图异常不阻断主窗口兜底
             }
+            if (isStaleRun()) return;
+            if (chatComposerActive) {
+              await disposeSingleTarget(target.webSocketDebuggerUrl);
+            } else {
+              const ideRouteOverride = await resolveIdeWorkbenchRouteId(target);
+              await syncSingleTarget(target, { ideRouteOverride });
+            }
+            return;
           }
-          if (isStaleRun()) return { ok: false, reason: 'stopped' };
-          if (chatComposerActive) {
-            await disposeSingleTarget(target.webSocketDebuggerUrl);
-          } else {
-            const ideRouteOverride = await resolveIdeWorkbenchRouteId(target);
-            await syncSingleTarget(target, { ideRouteOverride });
-          }
-          continue;
-        }
 
-        const ideRouteOverride = target.isIdeWorkbench
-          ? await resolveIdeWorkbenchRouteId(target)
-          : '';
-        await syncSingleTarget(target, { ideRouteOverride });
-      } catch {
-        // 单个窗口注入异常不阻断其他窗口
-      }
-    }
+          const ideRouteOverride = target.isIdeWorkbench
+            ? await resolveIdeWorkbenchRouteId(target)
+            : '';
+          await syncSingleTarget(target, { ideRouteOverride });
+        } catch {
+          // 单个窗口注入异常不阻断其他窗口
+        }
+      })
+    );
 
     if (isStaleRun()) return { ok: false, reason: 'stopped' };
     completedInitialSync = true;
@@ -3541,19 +3576,24 @@ export function createWindowBridgeController(options) {
     if (wsUrls.length === 0) {
       throw new Error(`No live CDP target for remote endpoint ${endpoint?.id || ''}`);
     }
-    const totalTimeoutMs = Math.max(500, Math.min(30000, Number(timeoutMs) || 5000));
+    const totalTimeoutMs = Math.max(300, Math.min(30000, Number(timeoutMs) || 5000));
     const deadlineMs = Date.now() + totalTimeoutMs;
     let lastError = null;
     for (let i = 0; i < wsUrls.length; i += 1) {
       const wsUrl = wsUrls[i];
       const remainingMs = deadlineMs - Date.now();
-      if (remainingMs < 500) {
+      if (remainingMs < 180) {
         break;
       }
-      const evalTimeoutMs = Math.max(500, Math.min(totalTimeoutMs, remainingMs));
+      const remainingTargets = wsUrls.length - i;
+      const targetBudgetMs =
+        remainingTargets > 1
+          ? Math.min(remainingMs, Math.max(180, Math.floor(remainingMs / remainingTargets)))
+          : remainingMs;
+      const evalTimeoutMs = Math.max(150, Math.min(remainingMs, targetBudgetMs));
       const attemptTimeoutMs = Math.max(
-        500,
-        evalTimeoutMs - Math.min(500, Math.floor(evalTimeoutMs * 0.25))
+        150,
+        evalTimeoutMs - Math.min(500, Math.floor(evalTimeoutMs * 0.2))
       );
       const targetRec = endpoint?.targets instanceof Map ? endpoint.targets.get(wsUrl) : null;
       const expectedOrigin = String(
@@ -3673,7 +3713,7 @@ export function createWindowBridgeController(options) {
     stopped = true;
     started = false;
     completedInitialSync = false;
-    stopLeaseHeartbeat();
+    stopLeaseHeartbeat({ force: true });
     remoteEndpointRecoveryCooldown.clear();
     dynamicOriginEntries.clear();
     notifyOriginReconciled();

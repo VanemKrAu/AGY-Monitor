@@ -195,6 +195,9 @@ export function canRemoteEndpointTryTier1(endpoint) {
 async function callRemoteEndpointLsRpc(endpoint, method, body, timeoutMs) {
   const safeTimeoutMs = Math.max(1000, Number(timeoutMs) || 5000);
   const deadlineMs = Date.now() + safeTimeoutMs;
+  const initialConnGen = Number(endpoint.connectionGen || 0);
+  const isSameConnection = () =>
+    initialConnGen <= 0 || Number(endpoint.connectionGen || 0) === initialConnGen;
   const baseUrl = String(endpoint.baseUrl || endpoint.origin || '').trim().replace(/\/+$/, '');
   const csrfToken = String(endpoint.csrfToken || '').trim();
   const windowInvoker = getRemoteWindowRpcInvoker();
@@ -220,7 +223,9 @@ async function callRemoteEndpointLsRpc(endpoint, method, body, timeoutMs) {
         status === 403 ||
         (status === 404 && method !== 'GetCascadeTrajectory');
       if (isTransportAuthOrRouteMiss) {
-        markRemoteEndpointPreferTier2(endpoint);
+        if (isSameConnection()) {
+          markRemoteEndpointPreferTier2(endpoint);
+        }
       } else {
         // 业务级 4xx（如单个会话已被删除导致的 GetCascadeTrajectory 404）直接上抛，不误触熔断
         throw tier1Err;
@@ -230,11 +235,16 @@ async function callRemoteEndpointLsRpc(endpoint, method, body, timeoutMs) {
         throw err;
       }
       tier1Err = err;
-      markRemoteEndpointPreferTier2(endpoint);
+      if (isSameConnection()) {
+        markRemoteEndpointPreferTier2(endpoint);
+      }
     }
   }
 
   if (typeof windowInvoker === 'function') {
+    if (canTryTier1 && !isSameConnection()) {
+      throw tier1Err || new Error(`Remote endpoint ${endpoint.id} reconnected during Tier-1 RPC`);
+    }
     const remainingMs = canTryTier1 ? deadlineMs - Date.now() : safeTimeoutMs;
     if (!canTryTier1 || remainingMs >= REMOTE_TIER2_MIN_REMAINING_MS) {
       return windowInvoker(

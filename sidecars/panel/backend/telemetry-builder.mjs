@@ -979,9 +979,25 @@ async function readTelemetrySources(
   requestedConvId,
   forceRefresh,
   endpoint = null,
-  remoteDeadlineMs = 0
+  remoteDeadlineMs = 0,
+  remoteConnGen = 0
 ) {
   const isRemote = Boolean(endpoint && endpoint.isRemote);
+  const frozenRemoteConnGen = isRemote
+    ? Number(remoteConnGen > 0 ? remoteConnGen : endpoint.connectionGen || 0)
+    : 0;
+  if (
+    isRemote &&
+    frozenRemoteConnGen > 0 &&
+    Number(endpoint.connectionGen || 0) !== frozenRemoteConnGen
+  ) {
+    return {
+      conversations: [],
+      activeConvSummary: null,
+      activeCascadeId: '',
+      requestOnlyConversationId: '',
+    };
+  }
   const localSummaries = isRemote
     ? { available: false, summariesObj: {}, sideQuestionParents: {} }
     : readLocalSummarySnapshot(undefined, { forceRefresh });
@@ -1011,6 +1027,7 @@ async function readTelemetrySources(
     forceRefresh,
     endpoint,
     remoteDeadlineMs: isRemote ? remoteDeadlineMs : 0,
+    remoteConnGen: frozenRemoteConnGen,
   });
 }
 
@@ -1018,12 +1035,15 @@ function getTelemetrySources(
   requestedConvId,
   forceRefresh,
   endpoint = null,
-  remoteDeadlineMs = 0
+  remoteDeadlineMs = 0,
+  remoteConnGen = 0,
+  frozenEndpointSig = ''
 ) {
   const endpointKey = endpoint?.isRemote
-    ? `${endpoint.id || 'remote'}#${computeTelemetryEndpointConnectionSig(endpoint)}`
+    ? `${endpoint.id || 'remote'}#${frozenEndpointSig || computeTelemetryEndpointConnectionSig(endpoint)}`
     : LOCAL_ENDPOINT_ID;
-  const read = () => readTelemetrySources(requestedConvId, forceRefresh, endpoint, remoteDeadlineMs);
+  const read = () =>
+    readTelemetrySources(requestedConvId, forceRefresh, endpoint, remoteDeadlineMs, remoteConnGen);
   if (forceRefresh) return read();
   const key = JSON.stringify([endpointKey, requestedConvId || '']);
   const existing = inFlightTelemetrySources.get(key);
@@ -1758,6 +1778,7 @@ export async function buildTelemetryPayloadInternal(
     typeof filterOpts?.frozenEndpointSig === 'string'
       ? filterOpts.frozenEndpointSig
       : computeTelemetryEndpointConnectionSig(endpoint);
+  const initialRemoteConnGen = isRemote ? Number(endpoint.connectionGen || 0) : 0;
   const cacheStore = getEndpointCacheStore(endpoint);
   const settings = loadSettings();
   const remoteDeadlineMs = isRemote ? Date.now() + REMOTE_TELEMETRY_TOTAL_BUDGET_MS : 0;
@@ -1766,11 +1787,25 @@ export async function buildTelemetryPayloadInternal(
   let sessions;
   if (mayProbeTier1) {
     dynamicModelMap = await getTelemetryModels(endpoint, forceRefresh, remoteDeadlineMs);
-    sessions = await getTelemetrySources(requestedConvId, forceRefresh, endpoint, remoteDeadlineMs);
+    sessions = await getTelemetrySources(
+      requestedConvId,
+      forceRefresh,
+      endpoint,
+      remoteDeadlineMs,
+      initialRemoteConnGen,
+      initialEndpointSig
+    );
   } else {
     [dynamicModelMap, sessions] = await Promise.all([
       getTelemetryModels(endpoint, forceRefresh, remoteDeadlineMs),
-      getTelemetrySources(requestedConvId, forceRefresh, endpoint, remoteDeadlineMs),
+      getTelemetrySources(
+        requestedConvId,
+        forceRefresh,
+        endpoint,
+        remoteDeadlineMs,
+        initialRemoteConnGen,
+        initialEndpointSig
+      ),
     ]);
   }
   const { conversations, activeConvSummary, activeCascadeId } = sessions;
