@@ -23,7 +23,11 @@ Default Liquid Glass & Classic dual themes · Composer / Titlebar capsule & Floa
 
 <br />
 
-<img src="assets/screenshots/hero-live.png" alt="AGY Monitor Live Popover Preview" width="100%" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/hero-live-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/hero-live.png" />
+  <img src="assets/screenshots/hero-live.png" alt="AGY Monitor Live Popover Preview" width="100%" />
+</picture>
 
 <br />
 
@@ -50,14 +54,22 @@ When working inside Antigravity, two questions matter most: **how fast is the cu
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="assets/screenshots/capsule-hover.png" alt="Composer Capsule and Hover Preview" width="100%" />
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/capsule-hover-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/capsule-hover.png" />
+        <img src="assets/screenshots/capsule-hover.png" alt="Composer Capsule and Hover Preview" width="100%" />
+      </picture>
       <br />
       <b>Composer Capsule &amp; Hover Card</b>
       <br />
       <sub>Live speed, TTFT, cache hit, and context ring mounted in the composer toolbar (or titlebar) — hover for 4 KPI cards &amp; 10-channel context bar</sub>
     </td>
     <td align="center" width="50%">
-      <img src="assets/screenshots/popover-live.png" alt="Live Monitor Popover" width="100%" />
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/popover-live-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/popover-live.png" />
+        <img src="assets/screenshots/popover-live.png" alt="Live Monitor Popover" width="100%" />
+      </picture>
       <br />
       <b>Live Monitor Popover</b>
       <br />
@@ -66,14 +78,22 @@ When working inside Antigravity, two questions matter most: **how fast is the cu
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="assets/screenshots/popover-analytics.png" alt="Usage Analytics" width="100%" />
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/popover-analytics-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/popover-analytics.png" />
+        <img src="assets/screenshots/popover-analytics.png" alt="Usage Analytics" width="100%" />
+      </picture>
       <br />
       <b>Usage Analytics</b>
       <br />
       <sub>Today / 24h / 7d / 14d / 30d / 26-week heatmap / custom windows, token composition bar, smooth trend curve, and sortable model breakdown</sub>
     </td>
     <td align="center" width="50%">
-      <img src="assets/screenshots/floating-live.png" alt="In-Page Floating Window" width="100%" />
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/floating-live-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/floating-live.png" />
+        <img src="assets/screenshots/floating-live.png" alt="In-Page Floating Window" width="100%" />
+      </picture>
       <br />
       <b>In-Page Floating Window</b>
       <br />

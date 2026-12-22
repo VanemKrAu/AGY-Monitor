@@ -23,7 +23,11 @@
 
 <br />
 
-<img src="assets/screenshots/hero-live.png" alt="AGY Monitor 实时监控浮窗" width="100%" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/hero-live-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/hero-live.png" />
+  <img src="assets/screenshots/hero-live.png" alt="AGY Monitor 实时监控浮窗" width="100%" />
+</picture>
 
 <br />
 
@@ -50,14 +54,22 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="assets/screenshots/capsule-hover.png" alt="输入框胶囊与悬浮速览" width="100%" />
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/capsule-hover-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/capsule-hover.png" />
+        <img src="assets/screenshots/capsule-hover.png" alt="输入框胶囊与悬浮速览" width="100%" />
+      </picture>
       <br />
       <b>输入框胶囊与悬浮速览</b>
       <br />
       <sub>默认挂载于输入框工具栏（亦支持切换至顶栏），常显实时速度、首字延迟、缓存命中率与上下文环，悬停即见 4 格速览与 10 通道上下文条</sub>
     </td>
     <td align="center" width="50%">
-      <img src="assets/screenshots/popover-live.png" alt="实时监控浮窗" width="100%" />
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/popover-live-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/popover-live.png" />
+        <img src="assets/screenshots/popover-live.png" alt="实时监控浮窗" width="100%" />
+      </picture>
       <br />
       <b>实时监控浮窗</b>
       <br />
@@ -66,14 +78,22 @@
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="assets/screenshots/popover-analytics.png" alt="用量统计面板" width="100%" />
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/popover-analytics-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/popover-analytics.png" />
+        <img src="assets/screenshots/popover-analytics.png" alt="用量统计面板" width="100%" />
+      </picture>
       <br />
       <b>用量统计</b>
       <br />
       <sub>支持今天 / 24 小时 / 7 天 / 14 天 / 30 天 / 半年热力图与自定义周期，提供 Token 构成条、平滑趋势曲线与可排序模型用量表</sub>
     </td>
     <td align="center" width="50%">
-      <img src="assets/screenshots/floating-live.png" alt="页内悬浮窗" width="100%" />
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/floating-live-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/floating-live.png" />
+        <img src="assets/screenshots/floating-live.png" alt="页内悬浮窗" width="100%" />
+      </picture>
       <br />
       <b>页内悬浮窗</b>
       <br />
