@@ -2,6 +2,42 @@
 
 All notable changes to **AGY Monitor** are documented in this file.
 
+## [1.3.9] - 2026-12
+
+### 更新内容
+
+- 全面兼容 Antigravity 2.40+ / 2.42.0 Remote-SSH 窗口识别与跨端口 Sidecar 请求（#7，感谢 @YuanLearned）：支持 `(SSH: <host>)` 与 `[SSH: <host>]` 锚定标题识别、`window.__APP_CONFIG__` 缺失场景的双信号宿主校验，以及内置 Sidecar 对跨端口回环与同主机内网地址的访问校验（保持严格同主机限制与写接口 `Content-Type: application/json` 校验，独立 Web 面板 `standalone.mjs` 维持原回环约束）。
+- 增强远端 SSH RPC 回退、多目标故障转移与双控制器租约稳定性：在远端窗口 RPC 中为 `/connect-websocket` 预留动态预算并缓存已验证的 WS 传输通道，按剩余目标均分多窗口故障转移超时；延长桥接租约 TTL 至 30 秒，新增活跃 Leader 守卫、控制器级引用计数续租心跳与停止前优先释放租约机制，并支持同轮多窗口并发同步与未注册端点事件唤醒。
+- 提升 Remote-SSH 遥测性能与重连数据一致性：不再阻塞等待云端定价目录同步，在无法直连 Tier-1 时并行获取模型与轨迹数据，为 503 重启态请求增加可取消退避与跨通道端点校验；按连接代次与冻结签名隔离重连后的轨迹缓存写入、去重请求与 Tier-2 熔断状态，并将多窗口 `(baseUrl, csrfToken)` 作为原子连接对同步（大小写标题切换不再误触发缓存失效）。
+- 升级提示：若通过应用内热更新从 `v1.3.8` 及更早版本升级，因 Sidecar 父进程（`main.mjs`）常驻宿主网关，请重启一次 Antigravity 以使跨端口请求校验立即生效。
+
+### What's Changed
+
+- Support Antigravity 2.40+ / 2.42.0 Remote-SSH windows and cross-port Sidecar requests (#7, thanks @YuanLearned): recognize anchored `(SSH: <host>)` and `[SSH: <host>]` titles, add dual-signal host verification when `window.__APP_CONFIG__` is absent, and allow same-host cross-port loopback and RFC1918 requests in the embedded Sidecar (enforcing same-host isolation and `application/json` checks on mutating POST routes while keeping `standalone.mjs` strictly loopback-only).
+- Improve remote SSH RPC fallback, multi-target failover, and dual-controller lease resilience: reserve dynamic `/connect-websocket` fallback budgets with cached WS transport selection, distribute failover timeouts across all remaining CDP targets, extend the bridge lease TTL to 30s with live-leader guards, ref-counted controller heartbeats, early lease release on stop, within-poll concurrent window sync, and event-driven wakeups for newly registering remote endpoints.
+- Optimize Remote-SSH telemetry throughput and reconnect isolation: stop blocking remote telemetry on cloud pricing catalog sync, parallelize model and session fetches when Tier-1 direct RPC is unavailable, add abortable backoff retries and endpoint-switch guards on transient 503 responses, isolate stale reconnect trajectory cache writes, in-flight dedup keys, and Tier-2 circuit-breaker state by connection generation, and keep multi-window `(baseUrl, csrfToken)` pairs atomic with case-insensitive host label checks.
+- Upgrade note: when upgrading via in-app hot update from `v1.3.8` or earlier, restart Antigravity once so the resident Sidecar parent process (`main.mjs`) loads the updated cross-port origin check.
+
+[Full Changelog](https://github.com/infinitex233/AGY-Monitor/compare/v1.3.8...v1.3.9)
+
+## [1.3.8] - 2026-12
+
+### 更新内容
+
+- 优化「页内悬浮窗」默认尺寸与贴边锚点：默认尺寸调整为 `418×618` 并直接贴紧右下角 `12px` 拖动边界（空闲态完整展示 3 条调用明细，运行中任务态收紧任务卡片垂直间距以完整显示首行模型与下伸部），默认状态下无法继续向右下方向拖动。
+- 改进紧凑悬浮窗明细表的跨字体列宽适配：在 `>= 5` 列的紧凑布局下自动对齐前 5 列至「缓存命中率」（右侧「费用」列横向滚动可见），并在开启子代理徽章（`has-agent-badge`）或轮次导轨（`has-turn-rail`）时自动从模型列回收宽度、少于 5 列或拉宽窗口时恢复无截断自动列宽。
+- 修复悬浮窗手势持久化与缩放边界问题：贴边阻断拖动/缩放或拖离后拖回原位不再误写入存储或固化动态默认锚点，同时允许期间到达的外部状态更新正常补放；修复缩小视口下拖动边角单轴缩放覆盖未变动轴尺寸及极窄侧栏默认宽拖回跳变的问题。
+- 更新中英文 README 全部 5 张预览图，并将原右侧辅助栏预览卡片替换为新的「页内悬浮窗」视图。
+
+### What's Changed
+
+- Refine the default in-page floating panel geometry to `418×618` anchored flush against the bottom-right `12px` drag boundary (fitting 3 detail rows cleanly when idle and tightening the single running-task card's vertical spacing so Row 1 clears descenders across 100%–200% DPI), eliminating outward down-right drift from the default position.
+- Stabilize compact floating step-table column sizing across host fonts and long model names: tables with 5+ columns cleanly fit the first 5 columns through Cache while keeping Cost accessible via horizontal scroll, reclaim width when subagent badges (`has-agent-badge`) or turn rails (`has-turn-rail`) widen column 1, and preserve unconstrained auto-sizing for fewer-column layouts or widened panels.
+- Fix floating gesture persistence and resize edge cases: blocked outward drags/resizes and return-to-origin gestures no longer write storage or freeze dynamic bottom-right reanchoring (and still flush deferred external state), shrunken-viewport corner resizes preserve unchanged preferred axes independently, and sub-min-width sidebar defaults no longer snap on return-to-origin drags.
+- Refresh all 5 preview screenshots in the English and Chinese READMEs and update the fourth preview card to showcase the In-Page Floating Window view.
+
+[Full Changelog](https://github.com/infinitex233/AGY-Monitor/compare/v1.3.7...v1.3.8)
+
 ## [1.3.7] - 2026-12
 
 ### 更新内容

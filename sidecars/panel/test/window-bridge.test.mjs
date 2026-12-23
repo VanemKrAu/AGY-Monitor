@@ -50,7 +50,7 @@ import {
 import { handleMcpJsonRpcMessage } from '../mcp-entry.mjs';
 import { computeCapsuleLayoutMode } from '../src/components/layout/WindowOverlayShell.js';
 import { callSidecarApi, deliverCdpBridgeResponses } from '../src/core/httpClient.js';
-import { isLocalHostRequest } from '../backend/http-helpers.mjs';
+import { isLocalHostRequest, isTrustedSidecarRequest } from '../backend/http-helpers.mjs';
 import {
   getCacheToneClass,
   getSpeedToneClass,
@@ -3988,6 +3988,164 @@ test('Standalone Web server enforces loopback/non-loopback security boundaries, 
       headers: { host: `${host}:9090`, origin: `http://${host}:9000` },
     }), false);
   }
+  // Built-in SidecarApp trust boundary: allow cross-port loopback & same-host RFC1918, reject cross-host LAN, public origins/hosts, and simple non-JSON POSTs
+  assert.equal(
+    isTrustedSidecarRequest({
+      headers: { host: '127.0.0.1:41892', origin: 'http://127.0.0.1:52341', 'sec-fetch-site': 'cross-site' },
+    }),
+    true
+  );
+  assert.equal(
+    isLocalHostRequest({
+      headers: { host: '127.0.0.1:41892', origin: 'http://127.0.0.1:52341', 'sec-fetch-site': 'cross-site' },
+    }),
+    false
+  );
+  assert.equal(
+    isTrustedSidecarRequest({
+      headers: { host: '10.11.98.15:41892', origin: 'http://127.0.0.1:52341', 'sec-fetch-site': 'cross-site' },
+    }),
+    true
+  );
+  assert.equal(
+    isTrustedSidecarRequest({
+      headers: { host: '10.11.98.15:41892', origin: 'http://10.11.98.15:52341', 'sec-fetch-site': 'cross-site' },
+    }),
+    true
+  );
+  assert.equal(
+    isTrustedSidecarRequest({
+      headers: { host: '127.0.0.1:41892', origin: 'http://192.168.1.99:8080', 'sec-fetch-site': 'cross-site' },
+    }),
+    false
+  );
+  assert.equal(
+    isTrustedSidecarRequest({
+      headers: { host: '10.11.98.15:41892', origin: 'http://192.168.1.99:8080', 'sec-fetch-site': 'cross-site' },
+    }),
+    false
+  );
+  assert.equal(
+    isTrustedSidecarRequest({
+      headers: { origin: 'http://10.11.98.15:52341' },
+    }),
+    false
+  );
+  assert.equal(
+    isTrustedSidecarRequest({
+      headers: { host: '192.168.1.25:41892', origin: 'vscode-webview://abc123' },
+    }),
+    true
+  );
+  assert.equal(
+    isTrustedSidecarRequest({
+      headers: { host: '127.0.0.1:41892', origin: 'vscode-file://vscode-app' },
+    }),
+    true
+  );
+  assert.equal(
+    isTrustedSidecarRequest({
+      headers: { host: '[::ffff:127.0.0.1]:41892', origin: 'http://[::ffff:7f00:1]:52341' },
+    }),
+    true
+  );
+  assert.equal(
+    isTrustedSidecarRequest({
+      headers: { host: '[0:0:0:0:0:ffff:7f00:1]:41892', origin: 'http://[0:0:0:0:0:ffff:127.0.0.1]:52341' },
+    }),
+    true
+  );
+  // SDK internal / headless calls with Host only (no browser Origin/Sec-Fetch-Site) remain compatible
+  assert.equal(
+    isTrustedSidecarRequest({ headers: { host: '127.0.0.1:41892' } }, { method: 'POST' }),
+    true
+  );
+  assert.equal(
+    isTrustedSidecarRequest({
+      headers: { host: '[0::1]:41892', origin: 'http://[::1]:52341' },
+    }),
+    true
+  );
+  assert.equal(
+    isTrustedSidecarRequest(
+      {
+        headers: {
+          host: '127.0.0.1:41892',
+          origin: 'http://127.0.0.1:52341',
+          'content-type': 'application/json; charset=utf-8',
+        },
+      },
+      { method: 'POST' }
+    ),
+    true
+  );
+  assert.equal(
+    isTrustedSidecarRequest(
+      {
+        headers: {
+          host: '127.0.0.1:41892',
+          origin: 'http://127.0.0.1:52341',
+          'content-type': 'text/plain',
+        },
+      },
+      { method: 'POST' }
+    ),
+    false
+  );
+  assert.equal(
+    isTrustedSidecarRequest(
+      {
+        headers: {
+          host: '127.0.0.1:41892',
+          origin: 'http://127.0.0.1:52341',
+        },
+      },
+      { method: 'POST' }
+    ),
+    false
+  );
+  assert.equal(
+    isTrustedSidecarRequest({
+      headers: { host: '127.0.0.1:41892', origin: 'https://evil.com', 'sec-fetch-site': 'cross-site' },
+    }),
+    false
+  );
+  assert.equal(
+    isTrustedSidecarRequest({
+      headers: { host: 'evil.com:41892' },
+    }),
+    false
+  );
+  assert.equal(
+    isTrustedSidecarRequest({
+      headers: { host: '10.01.02.03:41892' },
+    }),
+    false
+  );
+  assert.equal(
+    isTrustedSidecarRequest({
+      headers: { host: '[10.0.0.1]:41892' },
+    }),
+    false
+  );
+  assert.equal(
+    isTrustedSidecarRequest({
+      headers: { host: '127.0.0.1:99999' },
+    }),
+    false
+  );
+  assert.equal(
+    isTrustedSidecarRequest({
+      headers: { host: '   ' },
+    }),
+    false
+  );
+  assert.equal(
+    isTrustedSidecarRequest({
+      headers: { host: '127.0.0.1:41892', 'sec-fetch-site': 'cross-site' },
+    }),
+    false
+  );
   for (const args of [['--port'], ['--port='], ['-p', ' ']]) {
     assert.throws(() => parseStandaloneCliArgs(args, {}), /Invalid --port value/);
   }

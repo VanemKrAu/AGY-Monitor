@@ -2119,6 +2119,7 @@ export const StepTableWidget = defineComponent({
       const isVirtualized = !standalone && tableSteps.length > VIRTUAL_ROW_THRESHOLD;
       patchClasses(stepsTableEl, {
         'has-turn-rail': railActive,
+        'has-agent-badge': showAgentBadge,
         'is-virtualized': isVirtualized,
       });
 

@@ -6223,6 +6223,7 @@ entry.resolve(item.data);
 } else {
 const err = new Error(item.error || `HTTP ${item.status || 500}`);
 err.httpStatus = item.status;
+if (item.retryable) err.retryable = true;
 entry.reject(err);
 }
 }
@@ -6303,12 +6304,42 @@ return Boolean(
 pathname === '/api/settings' && (body?.__exportFileAction || body?.__bridgeAction === 'relaunch')
 );
 }
-async function callSidecarApi(path, { method = 'GET', body, abortKey = '', cdpTimeoutMs = 3500 } = {}) {
+function sleepWithAbort(delayMs, signal) {
+return new Promise((resolve, reject) => {
+if (signal?.aborted) {
+const abortErr = new Error('Request aborted');
+abortErr.name = 'AbortError';
+reject(abortErr);
+return;
+}
+const onAbort = () => {
+clearTimeout(timer);
+const abortErr = new Error('Request aborted');
+abortErr.name = 'AbortError';
+reject(abortErr);
+};
+const timer = setTimeout(() => {
+if (signal) signal.removeEventListener('abort', onAbort);
+resolve();
+}, delayMs);
+if (signal) {
+signal.addEventListener('abort', onAbort, { once: true });
+}
+});
+}
+async function callSidecarApi(path, { method = 'GET', body, abortKey = '', cdpTimeoutMs = 0 } = {}) {
 const upperMethod = method.toUpperCase();
 const nonIdempotent = isNonIdempotentPost(path, upperMethod, body);
+const initialSidecar = typeof window !== 'undefined' ? window.sidecar : null;
+const initialBridgeCfg = !initialSidecar?.fetch ? getWindowBridgeConfig() : null;
+const startedWithBridge = Boolean(initialBridgeCfg);
 const activeEndpointId =
-String(getWindowBridgeConfig()?.[WINDOW_BRIDGE_ENDPOINT_KEY] || LOCAL_ENDPOINT_ID).trim() ||
+String(initialBridgeCfg?.[WINDOW_BRIDGE_ENDPOINT_KEY] || LOCAL_ENDPOINT_ID).trim() ||
 LOCAL_ENDPOINT_ID;
+const isRemoteEp =
+activeEndpointId !== LOCAL_ENDPOINT_ID || Boolean(initialBridgeCfg?.isRemoteEndpoint);
+const effectiveCdpTimeoutMs =
+Number(cdpTimeoutMs) > 0 ? Number(cdpTimeoutMs) : isRemoteEp ? 25000 : 3500;
 const dedupKey = upperMethod === 'GET' && !abortKey ? `${activeEndpointId}::${path}` : '';
 if (dedupKey && inFlightGets.has(dedupKey)) {
 return inFlightGets.get(dedupKey);
@@ -6324,7 +6355,19 @@ requestController = new AbortController();
 activeControllers.set(abortKey, requestController);
 signal = requestController.signal;
 }
+const createAbortError = (message = 'Request aborted') => {
+const abortErr = new Error(message);
+abortErr.name = 'AbortError';
+return abortErr;
+};
+const isRetryableTransientError = (err) =>
+!nonIdempotent && Boolean(err?.retryable || (upperMethod === 'GET' && err?.httpStatus === 503));
 const ensureEndpointUnchanged = (targetBridge) => {
+if (startedWithBridge && !targetBridge) {
+const goneErr = new Error('Bridge disconnected');
+goneErr.name = 'AbortError';
+throw goneErr;
+}
 if (!targetBridge) return;
 const currentEndpointId =
 String(targetBridge[WINDOW_BRIDGE_ENDPOINT_KEY] || LOCAL_ENDPOINT_ID).trim() ||
@@ -6386,58 +6429,119 @@ activeBridge.transportMode = 'http';
 return data;
 };
 const fallbackViaCdpWithRecovery = async (initialBridge) => {
+ensureEndpointUnchanged(initialBridge);
 initialBridge.transportMode = 'cdp';
-try {
-return await callViaCdpBridge(initialBridge, path, {
+const cdpDeadlineMs = Date.now() + effectiveCdpTimeoutMs;
+const runCdpOnce = (targetBridge, timeoutBudgetMs) => {
+ensureEndpointUnchanged(targetBridge);
+return callViaCdpBridge(targetBridge, path, {
 method: upperMethod,
 body,
 signal,
-cdpTimeoutMs,
+cdpTimeoutMs: timeoutBudgetMs,
 });
+};
+let finalCdpErr = null;
+try {
+return await runCdpOnce(initialBridge, effectiveCdpTimeoutMs);
 } catch (cdpErr) {
-if (signal?.aborted || cdpErr?.name === 'AbortError') {
+if (signal?.aborted) {
+throw cdpErr?.name === 'AbortError' ? cdpErr : createAbortError();
+}
+if (cdpErr?.name === 'AbortError') {
 throw cdpErr;
 }
-if (cdpErr?.httpStatus && cdpErr.httpStatus !== 403) {
-throw cdpErr;
+finalCdpErr = cdpErr;
+if (isRetryableTransientError(cdpErr)) {
+const retryDelayMs = 750;
+const remainingBeforeSleep = cdpDeadlineMs - Date.now();
+if (remainingBeforeSleep > retryDelayMs + 200) {
+await sleepWithAbort(retryDelayMs, signal);
+const retryBridge = getWindowBridgeConfig();
+ensureEndpointUnchanged(retryBridge);
+const retryBudgetMs = cdpDeadlineMs - Date.now();
+if (retryBudgetMs >= 200) {
+try {
+return await runCdpOnce(retryBridge, retryBudgetMs);
+} catch (retryErr) {
+if (signal?.aborted) {
+throw retryErr?.name === 'AbortError' ? retryErr : createAbortError();
 }
-if (nonIdempotent && !cdpErr?.notDelivered) {
-throw cdpErr;
+if (retryErr?.name === 'AbortError') {
+throw retryErr;
 }
-const latestBridge = getWindowBridgeConfig() || initialBridge;
+finalCdpErr = retryErr;
+}
+}
+}
+}
+if (finalCdpErr?.httpStatus && finalCdpErr.httpStatus !== 403) {
+throw finalCdpErr;
+}
+if (nonIdempotent && !finalCdpErr?.notDelivered) {
+throw finalCdpErr;
+}
+const latestBridge = getWindowBridgeConfig();
 ensureEndpointUnchanged(latestBridge);
 latestBridge.transportMode = 'http';
 return execHttpOnce(latestBridge);
 }
 };
 const runRequest = async () => {
-const sidecar = typeof window !== 'undefined' ? window.sidecar : null;
-const bridge = !sidecar?.fetch ? getWindowBridgeConfig() : null;
-if (bridge && bridge.transportMode === 'cdp') {
-return fallbackViaCdpWithRecovery(bridge);
+let activeBridge = initialBridgeCfg;
+if (activeBridge && activeBridge.transportMode === 'cdp') {
+return fallbackViaCdpWithRecovery(activeBridge);
 }
 try {
-return await execHttpOnce(bridge);
+return await execHttpOnce(activeBridge);
 } catch (fetchErr) {
-if (signal?.aborted || fetchErr?.name === 'AbortError') {
+if (signal?.aborted) {
+throw fetchErr?.name === 'AbortError' ? fetchErr : createAbortError();
+}
+if (fetchErr?.name === 'AbortError') {
 throw fetchErr;
 }
-if (!bridge) {
-if (upperMethod === 'GET') {
-await new Promise((r) => setTimeout(r, 180));
-if (!signal?.aborted) {
+let lastErr = fetchErr;
+let didTransientRetry = false;
+if (isRetryableTransientError(lastErr)) {
+didTransientRetry = true;
+for (const delayMs of [650, 1400]) {
+await sleepWithAbort(delayMs, signal);
+const latestBr = startedWithBridge ? getWindowBridgeConfig() : null;
+ensureEndpointUnchanged(latestBr);
+activeBridge = latestBr;
+try {
+return await execHttpOnce(latestBr);
+} catch (retryErr) {
+if (signal?.aborted) {
+throw retryErr?.name === 'AbortError' ? retryErr : createAbortError();
+}
+if (retryErr?.name === 'AbortError') {
+throw retryErr;
+}
+lastErr = retryErr;
+if (!isRetryableTransientError(retryErr)) {
+break;
+}
+}
+}
+}
+if (!startedWithBridge) {
+if (upperMethod === 'GET' && !didTransientRetry) {
+await sleepWithAbort(180, signal);
 return execHttpOnce(null);
 }
+throw lastErr;
 }
-throw fetchErr;
+if (nonIdempotent && !lastErr?.bridgeTokenRejected) {
+throw lastErr;
 }
-if (nonIdempotent && !fetchErr?.bridgeTokenRejected) {
-throw fetchErr;
+if (lastErr?.httpStatus && lastErr.httpStatus !== 403) {
+throw lastErr;
 }
-if (fetchErr?.httpStatus && fetchErr.httpStatus !== 403) {
-throw fetchErr;
-}
-return fallbackViaCdpWithRecovery(bridge);
+const latestBridgeForCdp = getWindowBridgeConfig();
+ensureEndpointUnchanged(latestBridgeForCdp);
+return fallbackViaCdpWithRecovery(latestBridgeForCdp);
 }
 };
 const promise = runRequest().finally(() => {
@@ -19744,6 +19848,7 @@ hideTurnTip();
 const isVirtualized = !standalone && tableSteps.length > VIRTUAL_ROW_THRESHOLD;
 patchClasses(stepsTableEl, {
 'has-turn-rail': railActive,
+'has-agent-badge': showAgentBadge,
 'is-virtualized': isVirtualized,
 });
 let hasReasonFlags = null;
@@ -24375,8 +24480,8 @@ return { CAPSULE_HOST_ID, PORTAL_HOST_ID, computeCapsuleLayoutMode, isImmediatel
 // --- src/components/layout/floatingPanelController.js ---
 const { FLOATING_PANEL_STORAGE_KEY, createFloatingPanelController } = (() => {
 const FLOATING_PANEL_STORAGE_KEY = 'agy-monitor.floating-panel.v1';
-const FLOATING_PANEL_WIDTH = 420;
-const FLOATING_PANEL_HEIGHT = 620;
+const FLOATING_PANEL_WIDTH = 418;
+const FLOATING_PANEL_HEIGHT = 618;
 const FLOATING_PANEL_MIN_WIDTH = 400;
 const FLOATING_PANEL_MIN_HEIGHT = 340;
 const FLOATING_PANEL_THRESHOLD = 4;
@@ -24399,14 +24504,14 @@ height,
 };
 }
 function getDefaultFloatingRect(bounds, scale, sidebarRight) {
-const right = Math.max(bounds.left + 1, bounds.right - 8);
+const right = bounds.right;
 const sidebarClearance = sidebarRight + 12;
 const left = sidebarClearance < right ? Math.max(bounds.left, sidebarClearance) : bounds.left;
 const availW = Math.max(1, right - left);
 const topMin = clampFloatingValue(
 52, bounds.top, Math.max(bounds.top, bounds.bottom - FLOATING_PANEL_MIN_HEIGHT)
 );
-const bottom = Math.max(topMin + 1, bounds.bottom - 8);
+const bottom = bounds.bottom;
 const availH = Math.max(1, bottom - topMin);
 const widthScale = Math.min(scale, availW / FLOATING_PANEL_WIDTH);
 const heightScale = Math.min(scale, availH / FLOATING_PANEL_HEIGHT);
@@ -24529,7 +24634,7 @@ nextX = rect.x;
 const availableWidth = Math.max(1, bounds.right - nextX);
 nextWidth = clampFloatingValue(
 rect.width + dx,
-Math.min(FLOATING_PANEL_MIN_WIDTH, availableWidth),
+Math.min(FLOATING_PANEL_MIN_WIDTH, rect.width, availableWidth),
 availableWidth
 );
 } else if (resizeLeft) {
@@ -24537,7 +24642,7 @@ const rightEdge = rect.x + rect.width;
 const availableWidth = Math.max(1, rightEdge - bounds.left);
 nextWidth = clampFloatingValue(
 rect.width - dx,
-Math.min(FLOATING_PANEL_MIN_WIDTH, availableWidth),
+Math.min(FLOATING_PANEL_MIN_WIDTH, rect.width, availableWidth),
 availableWidth
 );
 nextX = rightEdge - nextWidth;
@@ -24549,7 +24654,7 @@ nextY = rect.y;
 const availableHeight = Math.max(1, bounds.bottom - nextY);
 nextHeight = clampFloatingValue(
 rect.height + dy,
-Math.min(FLOATING_PANEL_MIN_HEIGHT, availableHeight),
+Math.min(FLOATING_PANEL_MIN_HEIGHT, rect.height, availableHeight),
 availableHeight
 );
 } else if (resizeTop) {
@@ -24557,24 +24662,39 @@ const bottomEdge = rect.y + rect.height;
 const availableHeight = Math.max(1, bottomEdge - bounds.top);
 nextHeight = clampFloatingValue(
 rect.height - dy,
-Math.min(FLOATING_PANEL_MIN_HEIGHT, availableHeight),
+Math.min(FLOATING_PANEL_MIN_HEIGHT, rect.height, availableHeight),
 availableHeight
 );
 nextY = bottomEdge - nextHeight;
 }
-preferredRect = { x: nextX, y: nextY, width: nextWidth, height: nextHeight };
+const changedX =
+(resizeLeft || resizeRight) && (nextX !== rect.x || nextWidth !== rect.width);
+const changedY =
+(resizeTop || resizeBottom) && (nextY !== rect.y || nextHeight !== rect.height);
+gesture.changed = changedX || changedY;
+preferredRect = gesture.changed
+? {
+x: changedX ? nextX : initialRect.x,
+y: changedY ? nextY : initialRect.y,
+width: changedX ? nextWidth : initialRect.width,
+height: changedY ? nextHeight : initialRect.height,
+}
+: gesture.previousRect;
 } else {
 const fitted = fitFloatingRect({ ...rect, x: rect.x + dx, y: rect.y + dy }, bounds);
-preferredRect = { ...initialRect, x: fitted.x, y: fitted.y };
+gesture.changed = fitted.x !== rect.x || fitted.y !== rect.y;
+preferredRect = gesture.changed
+? { ...initialRect, x: fitted.x, y: fitted.y }
+: gesture.previousRect;
 }
 reflow();
 }
 function endGesture(commit) {
 if (!gesture) return;
-const { moved, target, pointerId, previousRect } = gesture;
+const { moved, changed, target, pointerId, previousRect } = gesture;
 gesture = null;
 if (target.hasPointerCapture?.(pointerId)) target.releasePointerCapture(pointerId);
-if (moved && commit) {
+if (moved && commit && changed) {
 hasDeferredExternalState = false;
 deferredExternalState = undefined;
 persist({ rect: preferredRect });
@@ -24616,6 +24736,7 @@ rect: lastLayout,
 initialRect: rect,
 previousRect: preferredRect,
 moved: false,
+changed: false,
 };
 };
 const onUp = (event) => {

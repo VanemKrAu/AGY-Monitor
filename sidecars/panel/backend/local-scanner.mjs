@@ -1965,8 +1965,17 @@ export async function enumerateAndSyncConversations({
   requestedConvId = '',
   forceRefresh = false,
   endpoint = null,
+  remoteDeadlineMs = 0,
+  remoteConnGen = 0,
 }) {
   const isRemote = Boolean(endpoint && endpoint.isRemote);
+  const expectedRemoteConnGen = isRemote
+    ? Number(remoteConnGen > 0 ? remoteConnGen : endpoint.connectionGen || 0)
+    : 0;
+  const isStaleRemoteConn = () =>
+    isRemote &&
+    expectedRemoteConnGen > 0 &&
+    Number(endpoint.connectionGen || 0) !== expectedRemoteConnGen;
   const cacheStore = getEndpointCacheStore(endpoint);
   const getEntry = cacheStore.getCachedTrajectory;
   const getEntryCaseInsensitive = (cid) =>
@@ -1977,12 +1986,42 @@ export async function enumerateAndSyncConversations({
     typeof cacheStore.getHydratedTrajectory === 'function'
       ? cacheStore.getHydratedTrajectory
       : getEntry;
-  const setEntry = cacheStore.setCachedTrajectory;
+  const setEntry = (...args) => {
+    if (isStaleRemoteConn()) return;
+    return cacheStore.setCachedTrajectory(...args);
+  };
   const listEntries = cacheStore.listCachedTrajectoryEntries;
   const hasPendingSave = cacheStore.hasPendingTrajectoryCacheSave;
-  const persistCacheIfNeeded = cacheStore.persistTrajectoryCacheIfNeeded;
-  const activeCooldownMap = isRemote ? endpoint.failedFetchCooldownMap : failedFetchCooldownMap;
-  const activeLiveActivityMemo = isRemote ? endpoint.liveActivityMemo : liveActivityMemo;
+  const persistCacheIfNeeded = (...args) => {
+    if (isStaleRemoteConn()) return;
+    return cacheStore.persistTrajectoryCacheIfNeeded(...args);
+  };
+  const rawCooldownMap = isRemote ? endpoint.failedFetchCooldownMap : failedFetchCooldownMap;
+  const activeCooldownMap = isRemote
+    ? {
+        get: (k) => rawCooldownMap.get(k),
+        has: (k) => rawCooldownMap.has(k),
+        entries: () => rawCooldownMap.entries(),
+        set: (k, v) => (isStaleRemoteConn() ? rawCooldownMap : rawCooldownMap.set(k, v)),
+        delete: (k) => (isStaleRemoteConn() ? false : rawCooldownMap.delete(k)),
+        clear: () => {
+          if (!isStaleRemoteConn()) rawCooldownMap.clear();
+        },
+      }
+    : rawCooldownMap;
+  const rawLiveActivityMemo = isRemote ? endpoint.liveActivityMemo : liveActivityMemo;
+  const activeLiveActivityMemo = isRemote
+    ? {
+        get: (k) => rawLiveActivityMemo.get(k),
+        has: (k) => rawLiveActivityMemo.has(k),
+        entries: () => rawLiveActivityMemo.entries(),
+        set: (k, v) => (isStaleRemoteConn() ? rawLiveActivityMemo : rawLiveActivityMemo.set(k, v)),
+        delete: (k) => (isStaleRemoteConn() ? false : rawLiveActivityMemo.delete(k)),
+        clear: () => {
+          if (!isStaleRemoteConn()) rawLiveActivityMemo.clear();
+        },
+      }
+    : rawLiveActivityMemo;
   const maxConcurrentRpc = isRemote ? 1 : MAX_CONCURRENT_RPC;
   let remoteConsecutiveTimeouts = 0;
   let remainingRemoteBackgroundBudget = REMOTE_BACKGROUND_FETCH_LIMIT;
@@ -1990,13 +2029,19 @@ export async function enumerateAndSyncConversations({
 
   const getRemoteRemainingBudgetMs = () => {
     if (!isRemote) return Infinity;
-    if (remoteFetchStartedAtMs <= 0) return REMOTE_POLL_TRAJECTORY_BUDGET_MS;
-    return Math.max(0, REMOTE_POLL_TRAJECTORY_BUDGET_MS - (Date.now() - remoteFetchStartedAtMs));
+    const localBudgetRemaining =
+      remoteFetchStartedAtMs <= 0
+        ? REMOTE_POLL_TRAJECTORY_BUDGET_MS
+        : Math.max(0, REMOTE_POLL_TRAJECTORY_BUDGET_MS - (Date.now() - remoteFetchStartedAtMs));
+    const sharedDeadlineRemaining =
+      remoteDeadlineMs > 0 ? Math.max(0, remoteDeadlineMs - Date.now()) : Infinity;
+    return Math.min(localBudgetRemaining, sharedDeadlineRemaining);
   };
 
   const isRemoteFetchHalted = () =>
     isRemote &&
-    (remoteConsecutiveTimeouts >= REMOTE_CONSECUTIVE_TIMEOUT_BREAKER ||
+    (isStaleRemoteConn() ||
+      remoteConsecutiveTimeouts >= REMOTE_CONSECUTIVE_TIMEOUT_BREAKER ||
       getRemoteRemainingBudgetMs() < REMOTE_MIN_REMAINING_BUDGET_MS);
 
   const nowSweepMs = Date.now();
@@ -2133,7 +2178,9 @@ export async function enumerateAndSyncConversations({
     : summariesByLower.size > 0 || localSummaryByLower.size > 0 || diskConvMap.size > 0;
   if (hasAuthoritativeSourceSnapshot) {
     if (isRemote && endpoint) {
-      endpoint.lastKnownLiveCascadeIds = observedLiveIds;
+      if (!isStaleRemoteConn()) {
+        endpoint.lastKnownLiveCascadeIds = observedLiveIds;
+      }
     } else if (!isRemote) {
       lastKnownLocalLiveCascadeIds = observedLiveIds;
     }
